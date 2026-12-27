@@ -52,7 +52,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
@@ -702,21 +701,32 @@ fun HeroCarousel(
                         if (item.type == ContentType.LIVE) LiveBadge()
                     }
                 }
-                Row(
+                // No IntrinsicSize.Min here (v1.2.286 crash fix,
+                // same class as v1.2.192 Settings crash): intrinsic
+                // measurement reaches GradientButton(fitText=true),
+                // whose BoxWithConstraints cannot answer intrinsic
+                // queries and crashes composition — Home opens
+                // straight into Featured, so the app crashed on
+                // open. The editorial rail is an overlay matched
+                // to the measured info column instead.
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
                         .padding(horizontal = 18.dp, vertical = 16.dp),
                 ) {
                     Box(
                         modifier = Modifier
+                            .align(Alignment.CenterStart)
                             .width(4.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(50))
                             .background(NovaColors.accentGradientVertical),
                     )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp),
+                    ) {
                         Text(
                             L10n.t(
                                 when (item.type) {

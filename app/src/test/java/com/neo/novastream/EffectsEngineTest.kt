@@ -213,6 +213,12 @@ class EffectsEngineTest {
         assertTrue(hero.contains("Orbit Editorial Rail"))
         assertTrue(hero.contains("accentGradientVertical"))
         assertTrue(hero.contains("distance * 0.48f"))
+        // v1.2.286 crash-on-open regression: intrinsic
+        // measurement reaches GradientButton's
+        // BoxWithConstraints and crashes composition
+        // (same class as v1.2.192). Rail must stay overlay.
+        assertTrue(!hero.contains(".height(IntrinsicSize"))
+        assertTrue(!hero.contains("import androidx.compose.foundation.layout.IntrinsicSize"))
     }
 
     @Test
