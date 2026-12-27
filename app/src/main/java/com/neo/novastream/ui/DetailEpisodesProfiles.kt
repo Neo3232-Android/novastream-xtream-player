@@ -401,6 +401,37 @@ internal fun SeasonPicker(
     }
 }
 
+/** Shared episode gradient (v1.2.308): was allocated
+ *  fresh per episode row composition x3. Same colours. */
+private val episodeGradientBrush = Brush.horizontalGradient(
+    listOf(
+        Color(0xFFFF5CA8),
+        Color(0xFFB388FF),
+        Color(0xFF4DD8FF),
+    ),
+)
+
+/** Bounded episode-title layout cache (v1.2.308): the
+ *  multi-scale measured fit was remembered only while
+ *  composed, so scrolling back re-measured every title.
+ *  Keyed by title/badge/width/fontScale; same layout. */
+private object EpisodeTitleLayoutCache {
+    private val cache = object :
+        LinkedHashMap<String, Pair<Float, List<String>>>(
+            64, 0.75f, true,
+        ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<
+                String, Pair<Float, List<String>>>,
+        ): Boolean = size > 256
+    }
+    @Synchronized fun get(key: String) = cache[key]
+    @Synchronized fun put(
+        key: String,
+        value: Pair<Float, List<String>>,
+    ) { cache[key] = value }
+}
+
 /**
  * Episode title with the E badge beside its first line and any
  * following lines flowing full width UNDER the badge (Mohammed,
@@ -430,13 +461,7 @@ internal fun EpisodeTitleText(title: String, episodeNum: Int) {
             fontSize = 15.sp,
             lineHeight = 19.sp,
             fontWeight = FontWeight.Bold,
-            brush = Brush.horizontalGradient(
-                listOf(
-                    Color(0xFFFF5CA8),
-                    Color(0xFFB388FF),
-                    Color(0xFF4DD8FF),
-                ),
-            ),
+            brush = episodeGradientBrush,
         )
     }
     val badgeLabel = "E$episodeNum"
@@ -454,6 +479,11 @@ internal fun EpisodeTitleText(title: String, episodeNum: Int) {
         // the title to two lines; a freak-long title wraps to more
         // lines at the smallest scale instead of cutting off.
         val layout = remember(display, baseStyle, fullPx, density.fontScale) {
+            val cacheKey = "$display|$episodeNum|$fullPx|" +
+                "${density.fontScale}|${baseStyle.fontSize}"
+            EpisodeTitleLayoutCache.get(cacheKey)?.let {
+                return@remember it
+            }
             val words = display.split(Regex("\\s+"))
                 .filter { it.isNotEmpty() }
                 .ifEmpty { listOf(display) }
@@ -517,6 +547,7 @@ internal fun EpisodeTitleText(title: String, episodeNum: Int) {
                 chosen = candidate to lines.ifEmpty { listOf(display) }
                 if (lines.size <= 2) break
             }
+            EpisodeTitleLayoutCache.put(cacheKey, chosen)
             chosen
         }
         val (scale, lines) = layout
@@ -698,13 +729,7 @@ internal fun EpisodeRow(
                                 .clip(RoundedCornerShape(50))
                                 .border(
                                     width = 1.dp,
-                                    brush = Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0xFFFF5CA8),
-                                            Color(0xFFB388FF),
-                                            Color(0xFF4DD8FF),
-                                        ),
-                                    ),
+                                    brush = episodeGradientBrush,
                                     shape = RoundedCornerShape(50),
                                 )
                                 .padding(horizontal = 10.dp, vertical = 3.dp),
@@ -715,13 +740,7 @@ internal fun EpisodeRow(
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    brush = Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0xFFFF5CA8),
-                                            Color(0xFFB388FF),
-                                            Color(0xFF4DD8FF),
-                                        ),
-                                    ),
+                                    brush = episodeGradientBrush,
                                 ),
                                 maxLines = 1,
                                 softWrap = false,
@@ -777,13 +796,7 @@ internal fun EpisodeRow(
                         append("  ")
                         withStyle(
                             SpanStyle(
-                                brush = Brush.horizontalGradient(
-                                    listOf(
-                                        Color(0xFFFF5CA8),
-                                        Color(0xFFB388FF),
-                                        Color(0xFF4DD8FF),
-                                    ),
-                                ),
+                                brush = episodeGradientBrush,
                                 fontWeight = FontWeight.Bold,
                             ),
                         ) { append("Read more") }

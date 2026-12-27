@@ -107,12 +107,14 @@ data class UiArtDecision(
      *  picture share one Coil entry (no re-download, no
      *  placeholder loss), while a changed picture gets a
      *  new key instead of serving stale art forever. */
-    val pictureKey: String
-        get() = PictureKeyCache.keyFor(url)
-    val cacheKey: String
-        get() = "$identityKey|${slot.key}$keySuffix|$pictureKey"
-    val placeholderCacheKey: String
-        get() = placeholderKeyOverride.ifBlank {
+    // Stored, not computed getters (v1.2.308): cacheKey was
+    // rebuilt (synchronized LRU lookup + concat) on every
+    // access, ~5x per entering card on Main.
+    val pictureKey: String = PictureKeyCache.keyFor(url)
+    val cacheKey: String =
+        "$identityKey|${slot.key}$keySuffix|$pictureKey"
+    val placeholderCacheKey: String =
+        placeholderKeyOverride.ifBlank {
             "$identityKey|${slot.placeholderKey}|$pictureKey"
         }
 

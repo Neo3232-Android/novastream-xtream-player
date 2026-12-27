@@ -55,21 +55,46 @@ object RefreshRate {
             // Same resolution only; never fall back to a
             // different-resolution mode (that renegotiates
             // the panel and can break the user's cap).
-            val best = modes
-                .filter {
-                    current == null ||
-                        (it.physicalWidth == current.physicalWidth &&
-                            it.physicalHeight == current.physicalHeight)
+            // Candidates include each mode's alternative
+            // refresh rates (LTPO panels expose 90/60 only
+            // there). Pick the highest rate at or under the
+            // target. If the best is far under the target
+            // (90 on a 60/120 panel, 60 on a 120-only
+            // panel), pin NOTHING and let the ARR vote ask
+            // for the rate — pinning 60 would cap the panel
+            // below what the vote could reach, and a stale
+            // pin from a previous setting must never
+            // survive (v1.2.308).
+            val sameRes = modes.filter {
+                current == null ||
+                    (it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight)
+            }
+            val candidates = sameRes.flatMap { mode ->
+                val rates = if (
+                    android.os.Build.VERSION.SDK_INT >= 31
+                ) {
+                    listOf(mode.refreshRate) +
+                        mode.alternativeRefreshRates.toList()
+                } else {
+                    listOf(mode.refreshRate)
                 }
-                .filter { it.refreshRate <= target + 1f }
-                .maxByOrNull { it.refreshRate }
-                ?: return
+                rates.map { mode to it }
+            }
+            val best = candidates
+                .filter { it.second <= target + 1f }
+                .maxByOrNull { it.second }
+                ?.takeIf {
+                    target == Float.MAX_VALUE ||
+                        it.second >= target * 0.8f
+                }
             val attrs = activity.window.attributes
             // Idempotent: re-assigning attributes on every
             // resume schedules a traversal/relayout hitch
             // even when nothing changed.
-            if (attrs.preferredDisplayModeId != best.modeId) {
-                attrs.preferredDisplayModeId = best.modeId
+            val bestId = best?.first?.modeId ?: 0
+            if (attrs.preferredDisplayModeId != bestId) {
+                attrs.preferredDisplayModeId = bestId
                 activity.window.attributes = attrs
             }
         }
@@ -108,6 +133,18 @@ object RefreshRate {
             if (attrs.preferredDisplayModeId != best.modeId) {
                 attrs.preferredDisplayModeId = best.modeId
                 activity.window.attributes = attrs
+            }
+            // ARR vote must agree with the matched mode
+            // (v1.2.308): the decor vote still said HIGH /
+            // 90 / 60 from the browse setting, fighting the
+            // film-rate mode pin. Vote the matched rate and
+            // opt out of power-savings balancing; the browse
+            // apply() on player exit restores the setting.
+            if (android.os.Build.VERSION.SDK_INT >= 35) {
+                activity.window.decorView.requestedFrameRate =
+                    best.refreshRate
+                activity.window
+                    .isFrameRatePowerSavingsBalanced = false
             }
         }
     }

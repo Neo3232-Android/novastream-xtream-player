@@ -107,7 +107,7 @@ object DataUiBridge : UiDataBridge {
         ArtRecordResolver.markSuspect(item)
 
     override suspend fun awaitBackgroundIdle() =
-        BackgroundWorkGate.awaitIdle()
+        BackgroundWorkGate.awaitIdleStrict()
 
     override suspend fun awaitNotScrolling() =
         BackgroundWorkGate.awaitNotScrolling()

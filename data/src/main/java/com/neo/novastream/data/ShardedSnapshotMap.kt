@@ -9,13 +9,16 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
  * rating / logo landing invalidated every composed card
  * reader (30-60 on Home) several times a second while
  * slow-scrolling. Sharding by key hash into 64 snapshot
- * maps cuts that fanout ~64x; a card only re-reads when
+ * maps cuts that fanout ~512x (64 until v1.2.308: with
+ * ~30-60 composed cards reading 3 maps each, shard
+ * collisions still recomposed settled cards on unrelated
+ * landings); a card only re-reads when
  * its own shard changes. Same Map API for callers;
  * [entries]/[size] read every shard (persist/snapshot
  * paths only, never per card).
  */
 class ShardedSnapshotMap<V>(
-    private val shardCount: Int = 64,
+    private val shardCount: Int = 512,
 ) : AbstractMutableMap<String, V>() {
     private val shards: List<SnapshotStateMap<String, V>> =
         List(shardCount) { mutableStateMapOf() }

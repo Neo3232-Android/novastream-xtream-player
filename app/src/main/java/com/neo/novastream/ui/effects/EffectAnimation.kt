@@ -163,18 +163,19 @@ internal fun rememberEffectAnimation(
                             SharedEffectClock.timeSeconds
                         var lastWriteNanos = 0L
                         while (true) {
+                            // Sleep to just before the next
+                            // ~30Hz quantum, then resync on
+                            // one frame (v1.2.308): waking on
+                            // every vsync (120x/s) to write
+                            // 30x/s competed with scroll
+                            // frames. Phase is frame-time
+                            // based, so the light is identical.
                             withFrameNanos { frame ->
                                 if (startNanos < 0L) {
                                     startNanos = frame
                                     baseSeconds =
                                         SharedEffectClock.timeSeconds
                                 }
-                                // Quantize to ~30Hz (perf
-                                // audit): breathing/drift/
-                                // sheen periods are seconds
-                                // long, 30Hz is visually
-                                // identical. Lean/bloom keep
-                                // their own clocks.
                                 if (frame - lastWriteNanos >=
                                     32_000_000L
                                 ) {
@@ -185,6 +186,7 @@ internal fun rememberEffectAnimation(
                                         1_000_000_000f
                                 }
                             }
+                            kotlinx.coroutines.delay(28)
                         }
                     }
                 } finally {

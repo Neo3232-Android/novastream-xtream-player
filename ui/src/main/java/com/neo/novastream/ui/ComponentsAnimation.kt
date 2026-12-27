@@ -436,16 +436,23 @@ fun Modifier.pressBounce(interaction: MutableInteractionSource, pressedScale: Fl
 /** Heart icon that pops with spring overshoot when toggled. */
 @Composable
 fun FavoriteHeart(isFavorite: Boolean, modifier: Modifier = Modifier, onDark: Boolean = true) {
-    // One Animatable (v1.2.57): tilt derives from pop progress.
-    val scale = remember { Animatable(1f) }
+    // No Animatable until the first toggle (v1.2.308):
+    // every grid card paid for one + an effect even when
+    // the heart was never touched. Same pop when toggled.
     var first by remember { mutableStateOf(true) }
     var popping by remember { mutableStateOf(false) }
+    val scale = remember(popping) {
+        Animatable(if (popping) 0.18f else 1f)
+    }
     LaunchedEffect(isFavorite) {
         if (first) {
             first = false
         } else if (AnimationPrefs.bouncy) {
             popping = true
-            scale.snapTo(0.18f)
+        }
+    }
+    if (popping) {
+        LaunchedEffect(scale) {
             scale.animateTo(1f, AnimationPrefs.popSpec())
             popping = false
         }

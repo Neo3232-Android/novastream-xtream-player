@@ -121,23 +121,44 @@ object IdentityMetadata {
     private suspend fun <T> withBudget(
         priority: Boolean,
         block: suspend () -> T,
-    ): T? = withTimeoutOrNull(BUDGET_WAIT_MS) {
+    ): T? {
         if (priority) {
-            totalBudget.withPermit { block() }
-        } else {
-            // Gate BEFORE permits: holding 1 of 3 total
-            // slots while waiting out a fling squeezed
-            // visible/detail. The inner recheck is short:
-            // permits are held while it waits.
-            BackgroundWorkGate.awaitIdle()
-            backgroundBudget.withPermit {
-                totalBudget.withPermit {
-                    BackgroundWorkGate.awaitIdle(
-                        maxWaitMs = 15_000L,
-                    )
-                    block()
+            return withTimeoutOrNull(BUDGET_WAIT_MS) {
+                totalBudget.withPermit { block() }
+            }
+        }
+        // Background (v1.2.308): strict gate BEFORE permits
+        // and rechecked AFTER acquiring them, looping instead
+        // of the old 15s inner bound that started a fetch
+        // mid-scroll while holding both permits. The permit
+        // wait itself stays bounded (wedged holder degrades
+        // to a transient empty bundle, retried next entry);
+        // scroll time never burns that bound.
+        while (true) {
+            BackgroundWorkGate.awaitIdleStrict()
+            var ran = false
+            val result = withTimeoutOrNull(BUDGET_WAIT_MS) {
+                backgroundBudget.withPermit {
+                    totalBudget.withPermit {
+                        if (BackgroundWorkGate.canRunNow()) {
+                            ran = true
+                            block()
+                        } else {
+                            null
+                        }
+                    }
                 }
             }
+            if (ran) return result
+            if (result == null &&
+                BackgroundWorkGate.canRunNow()
+            ) {
+                // Permit wait timed out while idle: wedged
+                // holder, degrade as before.
+                return null
+            }
+            // Scroll started while queueing for permits:
+            // loop back to the strict gate.
         }
     }
     private val inFlight =
@@ -294,7 +315,7 @@ object IdentityMetadata {
         val profileId = ArtRecordSnapshot.profileId
         scope.launch {
             try {
-                val bundle = fetch(item, detail = false, priority = true)
+                val bundle = fetch(item, detail = false, priority = false)
                 // Batch 6/6: visible fetch lands the art
                 // record too, not just the rating caches.
                 ArtRecordResolver.adoptFetched(

@@ -1058,10 +1058,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * it mid-scroll.
      */
     private suspend fun awaitBackgroundIdle() {
-        while (watchingNow ||
-            !com.neo.novastream.data.BackgroundWorkGate.canRunNow()
-        ) {
-            delay(250)
+        // Signal-driven strict gate (v1.2.308): was a 250ms
+        // poll on Main per catalog pass, and the bounded
+        // gate could release passes into a long scroll.
+        while (true) {
+            while (watchingNow) delay(1_000)
+            com.neo.novastream.data.BackgroundWorkGate
+                .awaitIdleStrict()
+            if (!watchingNow) return
         }
     }
 

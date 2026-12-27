@@ -57,11 +57,31 @@ object CanonicalId {
         return ""
     }
 
-    private val validPattern = Regex(
-        """imdb:tt\d{7,10}|tmdb:(movie|tv):[1-9]\d*|tmdb:[1-9]\d*"""
-    )
-
-    fun isValid(value: String): Boolean = validPattern.matches(value)
+    // Manual check, exact same acceptance as the old regex
+    // (imdb:tt + 7-10 digits | tmdb:(movie|tv):[1-9]digits |
+    // tmdb:[1-9]digits): isValid runs at least twice per art
+    // decision per entering card, and Regex.matches on Main
+    // during a fling is pure overhead (v1.2.308).
+    fun isValid(value: String): Boolean {
+        fun digits(from: Int, min: Int, max: Int): Boolean {
+            val n = value.length - from
+            if (n < min || n > max) return false
+            for (i in from until value.length) {
+                if (!value[i].isDigit()) return false
+            }
+            return true
+        }
+        fun positiveDigits(from: Int): Boolean =
+            from < value.length && value[from] in '1'..'9' &&
+                digits(from, 1, Int.MAX_VALUE)
+        return when {
+            value.startsWith("imdb:tt") -> digits(7, 7, 10)
+            value.startsWith("tmdb:movie:") -> positiveDigits(11)
+            value.startsWith("tmdb:tv:") -> positiveDigits(8)
+            value.startsWith("tmdb:") -> positiveDigits(5)
+            else -> false
+        }
+    }
 
     /**
      * True when a TMDB canonical id names the opposite kind:

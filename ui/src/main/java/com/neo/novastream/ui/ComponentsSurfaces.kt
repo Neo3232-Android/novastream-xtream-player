@@ -137,6 +137,16 @@ fun GlassCard(
  */
 @Composable
 fun Modifier.novaFocusRing(shape: Shape): Modifier {
+    // TV/D-pad only (v1.2.308): on touch phones every card
+    // paid a remember + onFocusChanged node x2-3 for a ring
+    // that can never show. Resting design identical.
+    val uiMode = androidx.compose.ui.platform
+        .LocalConfiguration.current.uiMode
+    val television = (uiMode and
+        android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+        android.content.res.Configuration
+            .UI_MODE_TYPE_TELEVISION
+    if (!television) return this
     var focused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { focused = it.hasFocus }

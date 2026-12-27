@@ -1588,8 +1588,38 @@ L10n.date(entry.createdAt),
                     "No downloads yet. Use the download button on a movie or episode."
                 )
             } else {
+                // Entrance gate + cache window (v1.2.308):
+                // same Browse pattern; group keys already
+                // match card motion keys (type_itemId).
+                val downloadsVisibleKeys = remember {
+                    mutableStateOf<Set<String>>(emptySet())
+                }
+                LaunchedEffect(downloadsGridState) {
+                    androidx.compose.runtime.snapshotFlow {
+                        val info = downloadsGridState
+                            .layoutInfo.visibleItemsInfo
+                        (info.firstOrNull()?.index ?: -1) to
+                            (info.lastOrNull()?.index ?: -1)
+                    }.collect {
+                        downloadsVisibleKeys.value =
+                            downloadsGridState.layoutInfo
+                                .visibleItemsInfo
+                                .mapNotNull { it.key as? String }
+                                .toSet()
+                    }
+                }
+                CompositionLocalProvider(
+                    com.neo.novastream.ui
+                        .LocalEntranceVisibleKeys provides
+                        downloadsVisibleKeys,
+                ) {
                 LazyVerticalGrid(
                     state = downloadsGridState,
+                    cacheWindow = androidx.compose.foundation
+                        .lazy.layout.LazyLayoutCacheWindow(
+                            aheadFraction = 0.5f,
+                            behindFraction = 0.25f,
+                        ),
                     columns = GridCells.Fixed(
                         state.settings.gridColumns.coerceIn(2, 6)
                     ),
@@ -1659,6 +1689,7 @@ L10n.date(entry.createdAt),
                             )
                         }
                     }
+                }
                 }
             }
         }

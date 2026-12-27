@@ -917,9 +917,52 @@ fun SearchScreen(
             )
         }
 
+        // Entrance gate + cache window (v1.2.308, same
+        // pattern Browse proved): composition spreads half
+        // a viewport ahead instead of bursting at the edge,
+        // and Animation v2 starts at partial visibility —
+        // same spring, never finished offscreen on a slow
+        // scroll. Grid keys are live_/vod_/series_; card
+        // motion keys are LIVE_/VOD_/SERIES_.
+        val searchVisibleKeys = remember {
+            mutableStateOf<Set<String>>(emptySet())
+        }
+        LaunchedEffect(uiState.gridState) {
+            snapshotFlow {
+                val info = uiState.gridState.layoutInfo
+                    .visibleItemsInfo
+                (info.firstOrNull()?.index ?: -1) to
+                    (info.lastOrNull()?.index ?: -1)
+            }.collect {
+                searchVisibleKeys.value = uiState.gridState
+                    .layoutInfo.visibleItemsInfo
+                    .mapNotNull { it.key as? String }
+                    .map { key ->
+                        when {
+                            key.startsWith("live_") ->
+                                "LIVE_" + key.removePrefix("live_")
+                            key.startsWith("vod_") ->
+                                "VOD_" + key.removePrefix("vod_")
+                            key.startsWith("series_") ->
+                                "SERIES_" +
+                                    key.removePrefix("series_")
+                            else -> key
+                        }
+                    }.toSet()
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            com.neo.novastream.ui.LocalEntranceVisibleKeys
+                provides searchVisibleKeys,
+        ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(3),
             state = uiState.gridState,
+            cacheWindow = androidx.compose.foundation.lazy
+                .layout.LazyLayoutCacheWindow(
+                    aheadFraction = 0.5f,
+                    behindFraction = 0.25f,
+                ),
             contentPadding = PaddingValues(
                 start = 20.dp, end = 20.dp, top = 16.dp, bottom = 24.dp,
             ),
@@ -1130,6 +1173,7 @@ fun SearchScreen(
                     )
                 }
             }
+        }
         }
     }
 }

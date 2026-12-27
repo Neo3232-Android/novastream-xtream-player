@@ -1014,7 +1014,9 @@ fun HeroCarousel(
     // AnimatedContent re-entered) restores the same
     // virtual page — same title, same ghosts, no reset
     // to startPage and no jump.
-    val itemsKey = items.joinToString("|") { "${it.type}_${it.id}" }
+    val itemsKey = remember(items) {
+        items.joinToString("|") { "${it.type}_${it.id}" }
+    }
     var savedPage by rememberSaveable(itemsKey, key = "featured-page") {
         mutableIntStateOf(startPage)
     }
@@ -1048,42 +1050,57 @@ fun HeroCarousel(
     // page after an auto-advance/swipe, memory-hit skipped).
     val featuredContext =
         androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(pagerState.currentPage, items) {
-        prefetchArt(
-            featuredContext,
-            ArtPrefetch.featuredTier(items, realIndex(pagerState.currentPage)),
-            ArtSlot.BACKDROP_FEATURED,
-        )
+    // snapshotFlow, not effect keys (v1.2.308): reading
+    // currentPage/isScrollInProgress as LaunchedEffect keys
+    // recomposed the whole carousel (3 pages, gradient
+    // text, glow) on every swipe settle.
+    LaunchedEffect(pagerState, items) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            prefetchArt(
+                featuredContext,
+                ArtPrefetch.featuredTier(items, realIndex(page)),
+                ArtSlot.BACKDROP_FEATURED,
+            )
+        }
     }
     // Featured dwell warm (v1.2.134 episodes; batch 6/6 also
     // detail hero for movies): the hero does not use
     // cardMotion, so it needs its own hook.
-    LaunchedEffect(pagerState.currentPage, items) {
-        val item = items.getOrNull(realIndex(pagerState.currentPage))
-        if (item != null && item.type != ContentType.LIVE) {
-            kotlinx.coroutines.delay(500)
-            DetailPrefetcher.handler?.invoke(item, false)
-        }
+    LaunchedEffect(pagerState, items) {
+        snapshotFlow { pagerState.currentPage }
+            .collectLatest { page ->
+                val item = items.getOrNull(realIndex(page))
+                if (item != null && item.type != ContentType.LIVE) {
+                    kotlinx.coroutines.delay(500)
+                    DetailPrefetcher.handler?.invoke(item, false)
+                }
+            }
     }
     // Auto-switch every 8s; manual swipe changes currentPage and
     // restarts this effect, resetting the timer. Leaving Home (detail
     // open / section switch) cancels it, so it pauses when not visible.
-    LaunchedEffect(
-        items.size, pagerState.currentPage,
-        pagerState.isScrollInProgress, active,
-    ) {
-        if (active && items.size > 1 &&
-            !pagerState.isScrollInProgress &&
-            !DataSaverPrefs.enabled && AnimationPrefs.bouncy
-        ) {
-            kotlinx.coroutines.delay(8_000)
-            // Never auto-advance into a Home fling (v1.2.217).
-            while (ScrollGate.scrolling) {
-                kotlinx.coroutines.delay(400)
-            }
-            val next = pagerState.currentPage + 1
-            runCatching {
-                pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
+    LaunchedEffect(pagerState, items.size, active) {
+        snapshotFlow {
+            pagerState.currentPage to
+                pagerState.isScrollInProgress
+        }.collectLatest { (_, scrolling) ->
+            if (active && items.size > 1 && !scrolling &&
+                !DataSaverPrefs.enabled && AnimationPrefs.bouncy
+            ) {
+                kotlinx.coroutines.delay(8_000)
+                // Never auto-advance into a Home fling
+                // (v1.2.217).
+                while (ScrollGate.scrolling) {
+                    kotlinx.coroutines.delay(400)
+                }
+                val next = pagerState.currentPage + 1
+                runCatching {
+                    pagerState.animateScrollToPage(
+                        next,
+                        animationSpec =
+                            AnimationPrefs.springSpec(),
+                    )
+                }
             }
         }
     }
@@ -1185,6 +1202,14 @@ fun HeroCarousel(
         ) { page ->
             val item = items[realIndex(page)]
             val interaction = remember { MutableInteractionSource() }
+            // derivedStateOf: settledPage changes recompose
+            // only the two pages whose settled-ness flips,
+            // not all three composed pages (v1.2.308).
+            val isSettledPage by remember(page, pagerState) {
+                androidx.compose.runtime.derivedStateOf {
+                    page == pagerState.settledPage
+                }
+            }
             // Dynamic info colour (Mohammed approved preview
             // 2026-12-27): sequence-assigned from this
             // title's ranked poster colours, crossfaded in;
@@ -1379,7 +1404,7 @@ fun HeroCarousel(
                     // current card. Only the settled page
                     // exposes semantics.
                     .then(
-                        if (page != pagerState.settledPage) {
+                        if (!isSettledPage) {
                             Modifier.clearAndSetSemantics { }
                         } else {
                             Modifier
@@ -1650,13 +1675,30 @@ fun HeroCarousel(
             }
         }
         if (items.size > 1) {
+            FeaturedDots(
+                pagerState = pagerState,
+                count = items.size,
+                realIndex = { realIndex(it) },
+            )
+        }
+    }
+}
+
+/** Dots leaf (v1.2.308): currentPage is read HERE only, so
+ *  a swipe recomposes the dots row, not the carousel. */
+@Composable
+private fun FeaturedDots(
+    pagerState: androidx.compose.foundation.pager.PagerState,
+    count: Int,
+    realIndex: (Int) -> Int,
+) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
-                items.indices.forEach { i ->
+                (0 until count).forEach { i ->
                     val selected = realIndex(pagerState.currentPage) == i
                     val dotPop = animateFloatAsState(
                         targetValue = if (selected) 1.3f else 1f,
@@ -1681,8 +1723,6 @@ fun HeroCarousel(
                     )
                 }
             }
-        }
-    }
 }
 
 

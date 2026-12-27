@@ -1304,7 +1304,7 @@ class Store(rawContext: Context) {
                     // Audit2 #6: mirror save/delete/clear share
                     // one serialized process scope, in order.
                     MIRROR_SCOPE.launch {
-                        BackgroundWorkGate.awaitIdle()
+                        BackgroundWorkGate.awaitIdleStrict()
                         if (shouldCommit()) {
                             runCatching {
                                 catalogRoom.save(hash, stored, startedAtMs)

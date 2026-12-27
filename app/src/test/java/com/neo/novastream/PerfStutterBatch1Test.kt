@@ -20,7 +20,7 @@ class PerfStutterBatch1Test {
             "data/src/main/java/com/neo/novastream/data/" +
                 "IdentityMetadata.kt",
         )
-        assertTrue(source.contains("BackgroundWorkGate.awaitIdle()"))
+        assertTrue(source.contains("BackgroundWorkGate.awaitIdleStrict()"))
         assertTrue(source.contains("priority = true"))
     }
 

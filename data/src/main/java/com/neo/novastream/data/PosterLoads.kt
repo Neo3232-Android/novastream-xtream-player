@@ -59,8 +59,12 @@ object PosterLoads {
         if (!memoryCacheHit) {
             lastActivityMs.set(System.currentTimeMillis())
         }
-        // Wake waiters only when the last poster finishes.
-        if (remaining == 0) {
+        // Wake waiters only when the last REAL poster load
+        // finishes. Memory-cache hits during a cached-poster
+        // scroll oscillated pending 0->1->0 per card and woke
+        // every gate waiter (dozens of badge/art coroutines)
+        // on Main repeatedly mid-fling (v1.2.308).
+        if (remaining == 0 && !memoryCacheHit) {
             BackgroundWorkGate.onPosterActivity()
         }
     }
@@ -131,9 +135,12 @@ object BackgroundWorkGate {
     fun onScrollingChanged(value: Boolean) {
         scrolling.set(value)
         // Both edges count as activity: the settle window runs
-        // from the moment the fling actually ends.
+        // from the moment the fling actually ends. Only the
+        // stop edge signals waiters: waking every suspended
+        // badge/art coroutine at scroll START (when none can
+        // run) was a main-thread herd at the worst moment.
         lastScrollActivityMs.set(System.currentTimeMillis())
-        activityVersion.value += 1
+        if (!value) activityVersion.value += 1
     }
 
     fun isScrolling(): Boolean = scrolling.get()
@@ -182,15 +189,27 @@ object BackgroundWorkGate {
     const val MAX_WAIT_MS = 90_000L
 
     /** Suspend until idle+settled; signal-driven, no
-     *  polling, bounded by [maxWaitMs]. */
+     *  polling. [strict] (background work, v1.2.308): the
+     *  bound never forces work into an active scroll — a
+     *  heavy-scroll session longer than 90s used to release
+     *  every background queue mid-fling at once. The bound
+     *  only counts while NOT scrolling (stuck playback /
+     *  poster flags), so a wedged flag still cannot strand
+     *  work forever once the finger stops. */
     suspend fun awaitIdle(
         urgent: Boolean = false,
         maxWaitMs: Long = MAX_WAIT_MS,
+        strict: Boolean = false,
     ) {
-        val deadline = System.currentTimeMillis() + maxWaitMs
+        var deadline = System.currentTimeMillis() + maxWaitMs
         while (!canRunNow(urgent)) {
             val now = System.currentTimeMillis()
-            if (now >= deadline) return
+            if (strict && scrolling.get()) {
+                // Scrolling time does not burn the bound.
+                deadline = now + maxWaitMs
+            } else if (now >= deadline) {
+                return
+            }
             val seen = activityVersion.value
             val remaining = maxOf(
                 SETTLE_MS - (now - lastScrollActivityMs.get()),
@@ -204,7 +223,11 @@ object BackgroundWorkGate {
                 if (scrolling.get() || playbackActive.get() ||
                     PosterLoads.pending.get() > 0
                 ) {
-                    5_000L
+                    // Signal-driven wake on scroll stop /
+                    // last poster; the periodic recheck only
+                    // covers stale-pending expiry, so 30s is
+                    // plenty and stops the 5s waiter herd.
+                    30_000L
                 } else {
                     remaining.coerceAtLeast(1L)
                 },
@@ -214,6 +237,9 @@ object BackgroundWorkGate {
             }
         }
     }
+
+    /** Background-work gate: never releases into a scroll. */
+    suspend fun awaitIdleStrict() = awaitIdle(strict = true)
 
     /** Wait only for scrolling to stop (visible-art fetches
      *  that must not wait out the full poster settle).

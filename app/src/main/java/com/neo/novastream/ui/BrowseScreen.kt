@@ -406,16 +406,25 @@ fun BrowseScreen(
         // Previous counts stay while recomputing (v1.2.135):
         // produceState reset to emptyMap, flashing 0 counts.
         var categoryCounts by uiState::categoryCounts
-        val countsKey = "${catalog.fetchedAt}|$type|$hideAdult|" +
-            com.neo.novastream.data.BrowseSnapshotLogic
-                .setFingerprint(browseHiddenKeys)
+        // Remembered (v1.2.308): setFingerprint sorts +
+        // SHA-256s on the main thread; it ran on EVERY
+        // Browse recomposition, including each +150 window
+        // expansion mid-fling, for a value that only
+        // changes with these inputs.
+        val countsKey = remember(
+            catalog.fetchedAt, type, hideAdult, browseHiddenKeys,
+        ) {
+            "${catalog.fetchedAt}|$type|$hideAdult|" +
+                com.neo.novastream.data.BrowseSnapshotLogic
+                    .setFingerprint(browseHiddenKeys)
+        }
         LaunchedEffect(countsKey) {
             if (uiState.categoryCountsKey == countsKey &&
                 categoryCounts.isNotEmpty()
             ) return@LaunchedEffect
             // Picker counts are not first-paint work: never scan
             // 32k titles during a tab transition / first fling.
-            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict()
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
@@ -510,18 +519,31 @@ fun BrowseScreen(
         // exact-input cache hit seeds the list in the first frame.
         // Read directly (not remember) so a snapshot seed/verify
         // swap landing after entry repaints via the state map.
-        val browseCacheKey = BrowseResultCache.key(
+        // Remembered for the same reason: key() fingerprints
+        // three sets with SHA-256 per recomposition.
+        val browseCacheKey = remember(
             type, slice.activeProfileId, slice.activeViewerId,
             selectedCategory, query, sort, hideAdult,
-            browseHiddenKeys,
-            if (type == ContentType.LIVE) {
-                Discovery.BrowseFilters(dedupe = false)
-            } else {
-                filters
-            },
-            if (type == ContentType.LIVE) emptySet() else tasteHiddenKeys,
+            browseHiddenKeys, filters, tasteHiddenKeys,
             watchedFilterKeys, downloadedFilterKeys,
-        )
+        ) {
+            BrowseResultCache.key(
+                type, slice.activeProfileId, slice.activeViewerId,
+                selectedCategory, query, sort, hideAdult,
+                browseHiddenKeys,
+                if (type == ContentType.LIVE) {
+                    Discovery.BrowseFilters(dedupe = false)
+                } else {
+                    filters
+                },
+                if (type == ContentType.LIVE) {
+                    emptySet()
+                } else {
+                    tasteHiddenKeys
+                },
+                watchedFilterKeys, downloadedFilterKeys,
+            )
+        }
         val cachedEntry = BrowseResultCache.entry(browseCacheKey, catalog)
         val cachedBrowse = cachedEntry?.result
         LaunchedEffect(cachedEntry) {
@@ -645,7 +667,7 @@ fun BrowseScreen(
             ) {
                 return@LaunchedEffect
             }
-            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict()
             withContext(Dispatchers.Default) {
                 sorted.take(150)
                     .filter { CatalogQuery.knownRating(it) <= 0.0 }
@@ -674,7 +696,7 @@ fun BrowseScreen(
             snapshotFlow { cacheSize() }.collect { size ->
                 if (size == lastSize) return@collect
                 // Zero-stutter: never re-sort 32k mid-fling.
-                com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+                com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict()
                 delay(700)
                 val latest = cacheSize()
                 if (latest == lastSize) return@collect
@@ -906,7 +928,7 @@ fun BrowseScreen(
                 // Enqueue filtering itself is background work:
                 // while scrolling this effect keeps restarting,
                 // so only the settled window ever enqueues.
-                com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+                com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict()
                 // Bounded copy only (polish pass): drop() built a
                 // ~30k-item list on the main thread at every window
                 // expansion, exactly mid-fling.

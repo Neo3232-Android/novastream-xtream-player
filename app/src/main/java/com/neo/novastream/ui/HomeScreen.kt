@@ -301,10 +301,17 @@ fun HomeScreen(
             value = it
             return@produceState
         }
-        // Posters/scroll win the cold seconds; bounded so the
-        // rows cannot be starved by a long fling.
-        withTimeoutOrNull(6_000) {
-            com.neo.novastream.data.BackgroundWorkGate.awaitIdle()
+        // Posters/scroll win the cold seconds (v1.2.308):
+        // the old 6s bound forced the full-pool compute into
+        // a long first fling. Wait for stillness + poster
+        // quiet instead; rows land the moment he pauses.
+        while (true) {
+            com.neo.novastream.data.BackgroundWorkGate
+                .awaitNotScrolling()
+            if (!com.neo.novastream.data.PosterLoads
+                    .shouldYieldNow()
+            ) break
+            kotlinx.coroutines.delay(150)
         }
         val computed = withContext(Dispatchers.Default) {
             val profileId = state.activeProfileId
@@ -1713,7 +1720,7 @@ fun HomeScreen(
                 "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
         if ("smart" !in hiddenRows) smartCollections.forEach { collection ->
-            item(key = "smart_header_${collection.title}", contentType = "home-${collection.title}") {
+            item(key = "smart_header_${collection.title}", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
                         SectionHeader(collection.title)
@@ -1721,7 +1728,7 @@ fun HomeScreen(
                     SeeAllButton(onClick = { seeAll = collection.title to collection.items })
                 }
             }
-            item(key = "smart_row_${collection.title}", contentType = "home-${collection.title}") {
+            item(key = "smart_row_${collection.title}", contentType = "home-row") {
                 LazyRow(
                     state = homeRowState("smart_${collection.title}"),
                     contentPadding = PaddingValues(horizontal = 20.dp),

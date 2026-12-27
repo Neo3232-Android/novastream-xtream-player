@@ -27,6 +27,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.FrameRateCategory
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.shadow
@@ -1481,7 +1483,23 @@ fun NovaApp(vm: AppViewModel) {
             }
         }
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Compose ARR vote (v1.2.308): the decorView vote
+        // alone let ColorOS/LTPO vote the Compose surface
+        // down between touches — Mohammed's "not really
+        // 120Hz while scrolling". The browse root now votes
+        // too: High for Auto/120, exact 90/60 caps. Player
+        // is outside this root, so film-rate matching is
+        // never fought by the browse vote.
+        val frameRateModifier = when (state.settings.refreshRate) {
+            "90" -> Modifier.preferredFrameRate(90f)
+            "60" -> Modifier.preferredFrameRate(60f)
+            else -> Modifier.preferredFrameRate(
+                FrameRateCategory.High,
+            )
+        }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize().then(frameRateModifier),
+        ) {
             val wide = maxWidth >= 840.dp
             // Aurora design: lights move behind the WHOLE app
             // (v1.2.35); Classic/data-saver stay static inside.

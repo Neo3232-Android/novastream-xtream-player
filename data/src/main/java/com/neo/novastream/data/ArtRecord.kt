@@ -1244,7 +1244,12 @@ object ArtRecordResolver {
                     while (true) {
                         BackgroundWorkGate.awaitNotScrolling()
                         kotlinx.coroutines.delay(350)
-                        if (!BackgroundWorkGate.isScrolling()) break
+                        // Poster-quiet too (v1.2.308): a herd
+                        // of visible resolves released into
+                        // the next drag's poster decode.
+                        if (!BackgroundWorkGate.isScrolling() &&
+                            !PosterLoads.shouldYieldNow()
+                        ) break
                     }
                 }
                 // Visible/pending + detail never queue behind
@@ -1438,7 +1443,7 @@ object ArtRecordResolver {
                 delay(5_000)
                 gateWaitMs += 5_000L
             }
-            BackgroundWorkGate.awaitIdle()
+            BackgroundWorkGate.awaitIdleStrict()
             val records = coroutineScope {
                 chunk.map { item ->
                     async {
