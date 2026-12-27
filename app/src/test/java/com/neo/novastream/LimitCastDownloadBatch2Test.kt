@@ -359,9 +359,18 @@ class LimitCastDownloadBatch2Test {
         override fun dispatch(request: RecordedRequest): MockResponse {
             val range = request.getHeader("Range")
             if (range == null) {
-                return MockResponse().setResponseCode(200)
+                // Single-stream download sends no Range on a
+                // fresh part: throttle this branch too, or the
+                // whole body lands instantly on localhost.
+                val response = MockResponse().setResponseCode(200)
                     .setHeader("Content-Type", "video/mp4")
                     .setBody(Buffer().write(body))
+                if (throttle) {
+                    response.throttleBody(
+                        64L * 1024, 500, TimeUnit.MILLISECONDS,
+                    )
+                }
+                return response
             }
             val match = Regex("""bytes=(\d+)-(\d*)""").find(range)!!
             val start = match.groupValues[1].toInt()
@@ -474,10 +483,17 @@ class LimitCastDownloadBatch2Test {
                 )
                 try {
                     val outcome = withTimeout(10_000) { job.await() }
-                    assertEquals(DownloadOutcome.YIELDED, outcome)
+                    assertEquals(
+                        "outcome=$outcome requests=" +
+                            server.requestCount,
+                        DownloadOutcome.YIELDED, outcome,
+                    )
                     // Cancelled socket, no reconnect stealing
                     // the slot back from playback.
-                    assertEquals(2, server.requestCount)
+                    assertEquals(
+                        "requests after cancel",
+                        2, server.requestCount,
+                    )
                 } finally {
                     playback.close()
                 }
