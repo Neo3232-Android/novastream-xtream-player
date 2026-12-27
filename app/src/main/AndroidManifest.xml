@@ -125,17 +125,21 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Recording alarm + re-arm after reboot / app update.
-             System broadcasts only; exported is required for
-             BOOT_COMPLETED. -->
+        <!-- Audit1 #8: boot re-arm is exported (system broadcasts);
+             the recording-start alarm receiver is NOT exported, so
+             another app cannot forge a start for a guessed job id. -->
         <receiver
-            android:name=".ui.RecordingAlarmReceiver"
+            android:name=".ui.RecordingBootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".ui.RecordingAlarmReceiver"
+            android:exported="false" />
 
         <!-- EPG reminder re-arm on boot / app replacement. System
              broadcasts only; exported is required for BOOT_COMPLETED. -->

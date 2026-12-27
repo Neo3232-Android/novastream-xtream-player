@@ -86,13 +86,33 @@ object PlaybackMediaCache {
     suspend fun prewarmHead(context: Context, url: String, userAgent: String, headers: Map<String,String> = emptyMap(), maxBytes: Long = 24L*1024*1024) {
         if (!url.startsWith("http") || url.contains(".m3u8", true) || url.contains(".mpd", true)) return
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching {
+            // Audit2 #18: CacheWriter.cache() blocks; the
+            // progress listener makes countdown cancellation
+            // actually stop pulling next-episode bytes.
+            val job = kotlinx.coroutines.currentCoroutineContext()[
+                kotlinx.coroutines.Job
+            ]
+            try {
                 val upstream = OkHttpDataSource.Factory(PlaybackNet.client)
                     .setUserAgent(userAgent)
                     .apply { if (headers.isNotEmpty()) setDefaultRequestProperties(headers) }
                 val dataSource = factory(context, upstream).createDataSource() as CacheDataSource
                 val spec = DataSpec.Builder().setUri(Uri.parse(url)).setLength(maxBytes).setKey(keyFor(url)).build()
-                CacheWriter(dataSource, spec, null, null).cache()
+                CacheWriter(
+                    dataSource, spec, null,
+                    CacheWriter.ProgressListener { _, _, _ ->
+                        if (job?.isCancelled == true) {
+                            throw kotlinx.coroutines
+                                .CancellationException(
+                                    "prewarm cancelled",
+                                )
+                        }
+                    },
+                ).cache()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Prewarm is best-effort warmth only.
             }
         }
     }

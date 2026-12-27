@@ -125,8 +125,8 @@ object PlaybackNet {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        .followRedirects(true)
-        .followSslRedirects(false)
+        .followRedirects(false)
+        .addInterceptor(CredentialRedirect.interceptor())
         .build()
 
     private val lastPreconnect = ConcurrentHashMap<String, Long>()

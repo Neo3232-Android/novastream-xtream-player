@@ -62,25 +62,40 @@ class SyncViewModel(
     private val _uiState = MutableStateFlow(BridgeUiState())
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
 
-    var local: BridgeLocalState = BridgeLocalState()
+    // Audit2 #9: mutated from UI + IO sync job; volatile so
+    // neither side reads a stale snapshot.
+    @Volatile var local: BridgeLocalState = BridgeLocalState()
         private set
-    var pairingCode: String = ""
+    @Volatile var pairingCode: String = ""
         private set
-    var ready = false
+    @Volatile var ready = false
         private set
-    private var openSyncQueued = false
-    private var job: Job? = null
-    private var scheduleJob: Job? = null
-    private var pending = false
-    var applying = false
-    private var generation = 0
-    private var lastFingerprint: String = ""
+    @Volatile private var openSyncQueued = false
+    @Volatile private var job: Job? = null
+    @Volatile private var scheduleJob: Job? = null
+    @Volatile private var pending = false
+    @Volatile var applying = false
+    @Volatile private var generation = 0
+    @Volatile private var lastFingerprint: String = ""
+    @Volatile private var lastAcceptedStored: BridgeLocalState? = null
     private var cachedShadow: BridgeState? = null
     private var cachedDeviceNames: List<String> = emptyList()
 
     /** Stored-state collector entry (AppViewModel init). */
     fun onStored(stored: BridgeLocalState, decryptedCode: String) {
-        if (ready && stored == local) return
+        if (ready && stored == local) {
+            lastAcceptedStored = stored
+            return
+        }
+        // Stale echo of an older save must not undo a newer
+        // local state not yet echoed back.
+        val accepted = lastAcceptedStored
+        if (accepted != null && local != accepted &&
+            stored != local
+        ) {
+            return
+        }
+        lastAcceptedStored = stored
         local = stored
         pairingCode = decryptedCode
         ready = true
@@ -252,13 +267,14 @@ class SyncViewModel(
             return
         }
         pending = false
+        lateinit var selfJob: Job
         val startGeneration = generation
         val code = pairingCode
         val localAtStart = local
         val snapshotAtStart = host.snapshot()
         local = local.copy(status = "syncing", error = "")
         publish(syncing = true)
-        job = host.scope.launch(Dispatchers.IO) {
+        selfJob = host.scope.launch(Dispatchers.IO) {
             try {
                 val prepared = withContext(Dispatchers.Default) {
                     BridgeSync.prepareLocal(
@@ -266,7 +282,12 @@ class SyncViewModel(
                         System.currentTimeMillis(),
                     )
                 }
-                val result = syncRepository.syncNow(code, prepared.state)
+                val result = syncRepository.syncNow(
+                    code, prepared.state,
+                    // Join: typo'd code fails, never creates.
+                    requireExisting =
+                        localAtStart.preferRemoteOnFirstSync,
+                )
                 ensureActive()
                 if (startGeneration != generation ||
                     !local.enabled || code != pairingCode
@@ -371,7 +392,8 @@ class SyncViewModel(
                     }
                 }
             } finally {
-                job = null
+                // Only clear our own job, never a newer one.
+                if (job === selfJob) job = null
                 if (pending && local.enabled &&
                     !host.watching()
                 ) {
@@ -384,6 +406,7 @@ class SyncViewModel(
                 }
             }
         }
+        job = selfJob
     }
 
     private fun saveLocal() {

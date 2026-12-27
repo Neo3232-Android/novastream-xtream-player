@@ -29,6 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - id: diff
         run: |
@@ -53,6 +54,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       # Track E: the wrapper jar must be the genuine Gradle one.
       - name: Validate Gradle wrapper
@@ -261,10 +264,43 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-      # Coverage (audit E): AGP built-in JaCoCo, report-only, no
-      # threshold until a baseline number exists. Push/manual only
-      # so pull requests do not pay the instrumented re-run of the
-      # debug unit tests.
+  # Audit1 #10: signed packaging in a FRESH job. The general build
+  # job runs tests/lint/detekt/roborazzi (third-party code paths);
+  # the stable keystore must never be present in that job. This job
+  # re-checks-out main, and only main: a workflow_dispatch from any
+  # other ref cannot reach the signing secrets.
+  signing:
+    name: Signed release APK (main only)
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android platform 37
+        run: |
+          SDKMANAGER="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort | tail -1)"
+          echo "Using $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;37.0.0" || "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Set up Gradle (wrapper)
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+
       # Signed release packaging never runs on pull requests: fork PRs
       # get no secrets, and untrusted PR code must never see the stable
       # signing key. PRs still get lockfile verification plus debug and
@@ -277,7 +313,6 @@ jobs:
       # throwaway per-runner debug key again (that broke updates with
       # "package appears to be invalid").
       - name: Decode stable signing keystore
-        if: github.event_name != 'pull_request'
         env:
           STREAMORA_KEYSTORE_BASE64: ${{ secrets.STREAMORA_KEYSTORE_BASE64 }}
         run: |
@@ -288,7 +323,6 @@ jobs:
           echo "$STREAMORA_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/streamora.jks"
 
       - name: Assemble release APK (R8, non-debuggable)
-        if: github.event_name != 'pull_request'
         env:
           STREAMORA_KEYSTORE_PATH: ${{ runner.temp }}/streamora.jks
           STREAMORA_KEYSTORE_PASSWORD: ${{ secrets.STREAMORA_KEYSTORE_PASSWORD }}
@@ -305,7 +339,6 @@ jobs:
       # APK: apksigner verify --print-certs <apk> and copy the
       # "certificate SHA-256 digest" value (colons optional).
       - name: Verify APK signing certificate
-        if: github.event_name != 'pull_request'
         env:
           STREAMORA_CERT_SHA256: ${{ vars.STREAMORA_CERT_SHA256 || '18b189fe5a7d5d2a458cca2f5adc8d61ce93a0ea2d0c3788a01d9fc1696608b7' }}
         run: |
@@ -342,7 +375,6 @@ jobs:
       # bloat, fail only on a gross regression (e.g. unshrunk or
       # accidentally bundled assets). Signing/updater unaffected.
       - name: APK size guard
-        if: github.event_name != 'pull_request'
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           SIZE=$(stat -c%s "$APK")
@@ -401,7 +433,6 @@ jobs:
       # until the numbers prove stable. The hard 64 MiB ceiling
       # in the size guard above still fails gross bloat.
       - name: APK size report (analyzer, report-only)
-        if: github.event_name != 'pull_request'
         continue-on-error: true
         run: >-
           python3 .github/scripts/apk-size-report.py
@@ -411,7 +442,6 @@ jobs:
           --summary-md "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK size report
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: apk-size-report
@@ -420,7 +450,6 @@ jobs:
           retention-days: 3
 
       - name: Upload APK
-        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: novastream-release-apk
@@ -428,17 +457,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # Audit1 #10: never leave the decoded keystore on the runner.
+      - name: Delete decoded keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/streamora.jks"
+
+
   smoke:
     name: Emulator launch smoke test
     # Needs the signed release APK, which pull requests never build.
     # Heavy emulator work only when UI/player/catalog code changed.
     if: github.event_name != 'pull_request' && needs.changes.outputs.ui == 'true'
-    needs: [build, changes]
+    needs: [signing, changes]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Download APK
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -494,6 +531,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4

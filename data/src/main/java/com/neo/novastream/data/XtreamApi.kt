@@ -39,7 +39,13 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-open class ApiException(message: String) : Exception(message)
+open class ApiException(
+    message: String,
+    /** HTTP status when the failure came from a response. */
+    val httpCode: Int = 0,
+    /** Retry-After horizon in ms (Audit2 #13), 0 when absent. */
+    val retryAfterMs: Long = 0L,
+) : Exception(message)
 
 data class AuthTestOutcome(
     val account: AccountInfo,
@@ -68,9 +74,11 @@ class XtreamApi(private val userAgent: String) {
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
-        .followRedirects(true)
-        // Never let an https server downgrade credential-bearing URLs to http.
-        .followSslRedirects(false)
+        // Audit2 #10: manual credential-aware redirects (no
+        // https downgrade, no cross-host query-credential bounce,
+        // same-host http->https upgrade allowed).
+        .followRedirects(false)
+        .addInterceptor(CredentialRedirect.interceptor())
         .callTimeout(600, TimeUnit.SECONDS)
         .build()
 
@@ -111,13 +119,24 @@ class XtreamApi(private val userAgent: String) {
             if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) {
                 s = "http://$s"
             }
-            // Strip any path the user pasted (e.g. /player_api.php or /c/)
+            // Audit2 #14: preserve a reverse-proxy base path
+            // (host/xtream/...); strip only known panel suffixes
+            // the user may have pasted.
             val url = s.toHttpUrlOrNull() ?: return s
             val portPart = if ((url.scheme == "http" && url.port != 80) ||
                 (url.scheme == "https" && url.port != 443)
             ) ":${url.port}" else ""
             val host = if (url.host.contains(':')) "[${url.host}]" else url.host
-            return "${url.scheme}://$host$portPart"
+            var path = url.encodedPath.trimEnd('/')
+            for (suffix in listOf(
+                "/player_api.php", "/get.php", "/c", "/portal.php",
+            )) {
+                if (path.endsWith(suffix, ignoreCase = true)) {
+                    path = path.dropLast(suffix.length).trimEnd('/')
+                    break
+                }
+            }
+            return "${url.scheme}://$host$portPart$path"
         }
 
         /**
@@ -264,6 +283,21 @@ class XtreamApi(private val userAgent: String) {
         val cloudflareRayPresent: Boolean,
     )
 
+    /** Retry-After seconds (or HTTP-date) -> ms, bounded. */
+    private fun retryAfterMs(response: okhttp3.Response): Long {
+        val raw = response.header("Retry-After")?.trim() ?: return 0L
+        raw.toLongOrNull()?.let {
+            return (it * 1000L).coerceIn(0L, 120_000L)
+        }
+        return runCatching {
+            val date = java.text.SimpleDateFormat(
+                "EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US,
+            ).parse(raw)?.time ?: return 0L
+            (date - System.currentTimeMillis())
+                .coerceIn(0L, 120_000L)
+        }.getOrDefault(0L)
+    }
+
     private fun redirectCount(response: okhttp3.Response): Int {
         var count = 0
         var prior = response.priorResponse
@@ -334,7 +368,9 @@ class XtreamApi(private val userAgent: String) {
                 }
                 throw ApiException(
                     "$label: server returned HTTP ${response.code} " +
-                        "(content-type ${response.header("Content-Type") ?: "unknown"})"
+                        "(content-type ${response.header("Content-Type") ?: "unknown"})",
+                    httpCode = response.code,
+                    retryAfterMs = retryAfterMs(response),
                 )
             }
             if (body == null) {
@@ -450,6 +486,7 @@ class XtreamApi(private val userAgent: String) {
         url: String,
         label: String = "Catalog",
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        maxBytes: Long = MAX_CATALOG_BYTES,
         parser: (InputStream) -> T,
     ): T = withContext(Dispatchers.IO) {
         val request = Request.Builder()
@@ -467,19 +504,21 @@ class XtreamApi(private val userAgent: String) {
                 if (!response.isSuccessful) {
                     throw ApiException(
                         "$label: server returned HTTP ${response.code} " +
-                            "(content-type ${response.header("Content-Type") ?: "unknown"})"
+                            "(content-type ${response.header("Content-Type") ?: "unknown"})",
+                        httpCode = response.code,
+                        retryAfterMs = retryAfterMs(response),
                     )
                 }
                 val body = response.body
                     ?: throw ApiException("$label: empty response from server")
                 val total = body.contentLength()
-                if (total > MAX_CATALOG_BYTES) {
+                if (total > maxBytes) {
                     throw ApiException("Server response is too large")
                 }
                 onBytes(0L, total)
                 val counting = CountingInputStream(
                     maybeDecompress(body.byteStream(), response.header("Content-Encoding")),
-                    MAX_CATALOG_BYTES, job,
+                    maxBytes, job,
                 ) { received -> onBytes(received, total) }
                 val result = try {
                     parser(counting)
@@ -520,7 +559,12 @@ class XtreamApi(private val userAgent: String) {
             File.createTempFile("streamora-legacy-", ".json")
         }
         try {
-            getParsed(url, label, onBytes = onBytes) { input ->
+            // Audit2 #13: cap DURING the copy, not after a
+            // catalog-sized download already hit disk.
+            getParsed(
+                url, label, onBytes = onBytes,
+                maxBytes = MAX_LEGACY_BYTES,
+            ) { input ->
                 tmp.outputStream().buffered(128 * 1024).use { out ->
                     input.copyTo(out, 128 * 1024)
                 }
@@ -569,8 +613,14 @@ class XtreamApi(private val userAgent: String) {
         else -> JsonArray(emptyList())
     }
 
-    /** One retry for transient network/5xx failures on huge endpoints. */
-    private suspend fun <T> withRetry(block: suspend () -> T): T {
+    /** One retry for transient network/5xx/429 failures.
+     *  Honors Retry-After (bounded 30s); [mayRetry] lets the
+     *  catalog path skip a second full download when substantial
+     *  bytes already arrived and the legacy fallback is next. */
+    private suspend fun <T> withRetry(
+        mayRetry: () -> Boolean = { true },
+        block: suspend () -> T,
+    ): T {
         var lastError: Throwable? = null
         repeat(2) { attempt ->
             try {
@@ -580,9 +630,14 @@ class XtreamApi(private val userAgent: String) {
             } catch (e: Throwable) {
                 lastError = e
                 val retryable = e is IOException ||
-                    (e is ApiException && e.message?.contains("HTTP 5") == true)
-                if (!retryable || attempt == 1) throw e
-                delay(1_500)
+                    (e is ApiException &&
+                        (e.httpCode in 500..599 || e.httpCode == 429))
+                if (!retryable || attempt == 1 || !mayRetry()) throw e
+                val wait = (e as? ApiException)?.retryAfterMs ?: 0L
+                delay(
+                    if (wait > 0) wait.coerceAtMost(30_000L)
+                    else 1_500L,
+                )
             }
         }
         throw lastError ?: ApiException("Request failed")
@@ -649,6 +704,14 @@ class XtreamApi(private val userAgent: String) {
         // auth arrives as 1 / "1" / true; some panels omit it entirely.
         val authRaw = userInfo.str("auth").lowercase()
         if (authRaw in setOf("0", "0.0", "false", "no")) {
+            throw ApiException("Login failed — check username and password")
+        }
+        // Audit2 #14: no auth AND no status is not a login —
+        // some error shapes carry user_info with neither. Panels
+        // omitting auth but returning a status still pass.
+        if (authRaw.isBlank() &&
+            userInfo.str("status").isBlank()
+        ) {
             throw ApiException("Login failed — check username and password")
         }
         when (userInfo.str("status").lowercase()) {
@@ -785,9 +848,19 @@ class XtreamApi(private val userAgent: String) {
                         ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                         .orEmpty()
                 },
+                categoryIds = o["category_ids"].arr().mapNotNull {
+                    (it as? kotlinx.serialization.json.JsonPrimitive)
+                        ?.content?.takeIf { v -> v.isNotBlank() }
+                }.distinct(),
+                directUrl = o.str("direct_source").takeIf {
+                    it.startsWith("http://", true) ||
+                        it.startsWith("https://", true)
+                }.orEmpty().take(2_048),
                 type = type,
                 ext = o.str("container_extension"),
-                rating = CatalogQuery.normalizeRating(o.double("rating")),
+                rating = CatalogQuery.normalizeRating(
+                    JsonUtil.ratingDouble(o.str("rating")),
+                ),
                 added = o.long("added"),
                 // Catalog list items stay lean (see CatalogStreamParser):
                 // plot/castMembers are fetched per title on detail screens.
@@ -842,7 +915,10 @@ class XtreamApi(private val userAgent: String) {
     ): T {
         var received = 0L
         val streamingError: Throwable = try {
-            val result = withRetry {
+            // Audit2 #13: after substantial bytes, a retry is a
+            // second full section download; the legacy fallback
+            // is already the second attempt. Bound total work.
+            val result = withRetry(mayRetry = { received < 2_000_000L }) {
                 getParsed(url, label, onBytes = { r, t ->
                     received = r
                     onBytes(r, t)
@@ -857,6 +933,16 @@ class XtreamApi(private val userAgent: String) {
             throw e
         } catch (e: Throwable) {
             e
+        }
+        // Audit2 #13: HTTP 429/5xx will not succeed by
+        // immediately re-downloading the same URL through the
+        // legacy parser; surface the error (previous-section
+        // fallback in fetchCatalog still applies).
+        if (streamingError is ApiException &&
+            (streamingError.httpCode == 429 ||
+                streamingError.httpCode in 500..599)
+        ) {
+            throw streamingError
         }
         return try {
             var legacyReceived = 0L
@@ -907,17 +993,40 @@ class XtreamApi(private val userAgent: String) {
             type: ContentType,
             fallback: List<Category>?,
         ): List<Category> = try {
-            fetchWithLegacyFallback(
+            val result = fetchWithLegacyFallback(
                 label = "${type.name.lowercase().replaceFirstChar { it.uppercase() }} categories",
                 url = apiUrl(profile, password, action),
-                streamParse = { input -> CatalogStreamParser.parseCategories(input, type) },
-                legacyParse = { root -> parseCategories(legacyArray(root), type) },
-                isEmpty = { it.isEmpty() },
+                streamParse = { input ->
+                    CatalogStreamParser.parseCategoriesResult(input, type)
+                },
+                legacyParse = { root ->
+                    CatalogStreamParser.ParseResult(
+                        parseCategories(legacyArray(root), type),
+                        truncated = false,
+                    )
+                },
+                isEmpty = { it.items.isEmpty() },
             )
+            // Audit2 #11/#12: empty or truncated categories must
+            // not silently replace a good previous list.
+            if ((result.items.isEmpty() || result.truncated) &&
+                !fallback.isNullOrEmpty()
+            ) {
+                throw ApiException("categories returned incomplete")
+            }
+            if (result.truncated) usedFallback = true
+            result.items
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (fallback != null) { usedFallback = true; fallback } else throw e
+            if (fallback != null) {
+                usedFallback = true
+                onWarning(
+                    "Categories could not refresh — kept your " +
+                        "previous categories."
+                )
+                fallback
+            } else throw e
         }
 
         suspend fun section(
@@ -927,17 +1036,37 @@ class XtreamApi(private val userAgent: String) {
             type: ContentType,
             fallback: List<StreamItem>?,
         ): List<StreamItem> = try {
-            val items = fetchWithLegacyFallback(
+            val result = fetchWithLegacyFallback(
                 label = label,
                 url = apiUrl(profile, password, action),
                 onBytes = { received, total -> onBytes(step, received, total) },
                 onCompleteBytes = { bytes -> onSectionBytes(step, bytes) },
-                streamParse = { input -> CatalogStreamParser.parseStreams(input, type) },
-                legacyParse = { root -> parseStreams(legacyArray(root), type) },
-                isEmpty = { it.isEmpty() },
+                streamParse = { input ->
+                    CatalogStreamParser.parseStreamsResult(input, type)
+                },
+                legacyParse = { root ->
+                    CatalogStreamParser.ParseResult(
+                        parseStreams(legacyArray(root), type),
+                        truncated = false,
+                    )
+                },
+                isEmpty = { it.items.isEmpty() },
             )
+            val items = result.items
             if (items.isEmpty() && !fallback.isNullOrEmpty()) {
                 throw ApiException("$label returned empty")
+            }
+            // Audit2 #12: truncated section never counts fresh;
+            // previous data wins when it exists.
+            if (result.truncated && !fallback.isNullOrEmpty()) {
+                throw ApiException("$label returned incomplete data")
+            }
+            if (result.truncated) {
+                usedFallback = true
+                onWarning(
+                    "$label arrived incomplete — showing what " +
+                        "loaded; refresh will retry."
+                )
             }
             onProgress(step, items.size)
             items
@@ -1122,9 +1251,15 @@ class XtreamApi(private val userAgent: String) {
             val title = o.firstStr("title", "name", "episode_title")
             val code = Regex("""(?i)\bS(\d{1,2})[\s._-]*E(\d{1,3})\b""")
                 .find(title)
+            // Audit2 #15: explicit season 0 (specials) is a
+            // real season, not Season 1. Presence of the field
+            // distinguishes explicit 0 from missing.
             val season = listOf("season", "season_number", "season_num")
-                .firstNotNullOfOrNull { o.int(it).takeIf { n -> n > 0 } }
-                ?: groupSeason?.takeIf { it > 0 }
+                .firstNotNullOfOrNull { key ->
+                    o.str(key).takeIf { it.isNotBlank() }
+                        ?.let { o.int(key) }
+                }
+                ?: groupSeason
                 ?: code?.groupValues?.get(1)?.toIntOrNull()
                 ?: 1
             val episodeNum = listOf(
@@ -1183,7 +1318,7 @@ class XtreamApi(private val userAgent: String) {
             // A bare key is a season only when small; long numeric
             // keys are episode ids in the flat id-keyed shape.
             return digits.toIntOrNull()?.takeIf {
-                digits.length <= 2 && it in 1..99
+                digits.length <= 2 && it in 0..99
             }
         }
 
@@ -1196,8 +1331,9 @@ class XtreamApi(private val userAgent: String) {
                         nested != null && !looksLikeEpisode(node) -> {
                             val season = listOf(
                                 "season_number", "season", "season_num", "number",
-                            ).firstNotNullOfOrNull {
-                                node.int(it).takeIf { n -> n > 0 }
+                            ).firstNotNullOfOrNull { key ->
+                                node.str(key).takeIf { it.isNotBlank() }
+                                    ?.let { node.int(key) }
                             } ?: groupSeason
                             walk(nested, season)
                         }
@@ -1226,8 +1362,9 @@ class XtreamApi(private val userAgent: String) {
                     is JsonArray -> node.forEach { collectSeasons(it) }
                     is JsonObject -> {
                         listOf("season_number", "season", "number")
-                            .firstNotNullOfOrNull {
-                                node.int(it).takeIf { n -> n > 0 }
+                            .firstNotNullOfOrNull { key ->
+                                node.str(key).takeIf { it.isNotBlank() }
+                                    ?.let { node.int(key) }
                             }?.let { meta.add(it) }
                         node.values.forEach { collectSeasons(it) }
                     }
@@ -1444,6 +1581,21 @@ class XtreamApi(private val userAgent: String) {
 
     private fun parseEpgDate(raw: String): Long {
         if (raw.isBlank()) return 0L
+        // Explicit-offset forms first (honored exactly); naive
+        // forms keep the device-timezone reading panels expect.
+        val offsetFormats = listOf(
+            "yyyy-MM-dd HH:mm:ss XXX", "yyyy-MM-dd HH:mm XXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd HH:mm:ss Z",
+        )
+        for (f in offsetFormats) {
+            try {
+                val sdf = SimpleDateFormat(f, Locale.US)
+                sdf.isLenient = false
+                return (sdf.parse(raw.trim())?.time ?: 0L) / 1000
+            } catch (e: Exception) {
+                // try next
+            }
+        }
         val formats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")
         for (f in formats) {
             try {
@@ -1454,6 +1606,86 @@ class XtreamApi(private val userAgent: String) {
             }
         }
         return 0L
+    }
+
+    /** Audit2 #14: M3U/XMLTV charset sniff. BOM or strict-UTF8
+     *  head bytes -> UTF-8; otherwise windows-1256 (Arabic
+     *  playlists that mojibake under UTF-8). Pure + tested. */
+    fun sniffCharset(head: ByteArray): java.nio.charset.Charset {
+        if (head.size >= 3 &&
+            head[0] == 0xEF.toByte() && head[1] == 0xBB.toByte() &&
+            head[2] == 0xBF.toByte()
+        ) return Charsets.UTF_8
+        // Trim a possibly-split trailing UTF-8 sequence.
+        var end = head.size
+        var back = 0
+        while (end > 0 && back < 4 &&
+            (head[end - 1].toInt() and 0xC0) == 0x80
+        ) {
+            end--; back++
+        }
+        if (end > 0 && (head[end - 1].toInt() and 0x80) != 0) end--
+        val strict = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(
+                    java.nio.charset.CodingErrorAction.REPORT,
+                )
+                .onUnmappableCharacter(
+                    java.nio.charset.CodingErrorAction.REPORT,
+                )
+                .decode(
+                    java.nio.ByteBuffer.wrap(head, 0, end),
+                )
+            true
+        }.getOrDefault(false)
+        return if (strict) Charsets.UTF_8
+        else java.nio.charset.Charset.forName("windows-1256")
+    }
+
+    /** Reader over [input] using the sniffed charset. */
+    fun sniffedReader(input: InputStream): BufferedReader {
+        val pushback = PushbackInputStream(input, 8192)
+        val head = ByteArray(8192)
+        var read = 0
+        while (read < head.size) {
+            val n = pushback.read(head, read, head.size - read)
+            if (n < 0) break
+            read += n
+        }
+        if (read > 0) pushback.unread(head, 0, read)
+        return BufferedReader(
+            InputStreamReader(
+                pushback, sniffCharset(head.copyOf(read)),
+            ),
+            64 * 1024,
+        )
+    }
+
+    /** Audit2 #14: M3U item type from URL shape/group/ext. */
+    fun m3uType(url: String, group: String): ContentType {
+        val path = url.substringBefore('?').lowercase()
+        val g = group.lowercase()
+        return when {
+            "/series/" in path -> ContentType.SERIES
+            "/movie/" in path -> ContentType.VOD
+            "series" in g -> ContentType.SERIES
+            "movie" in g || "film" in g || "vod" in g ->
+                ContentType.VOD
+            path.endsWith(".mkv") || path.endsWith(".mp4") ||
+                path.endsWith(".avi") || path.endsWith(".mov") ->
+                ContentType.VOD
+            else -> ContentType.LIVE
+        }
+    }
+
+    /** Stable M3U identity (SHA-256, not 32-bit hashCode). */
+    fun m3uId(url: String, name: String, group: String): String {
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest("$url|$name|$group".toByteArray(Charsets.UTF_8))
+        return "m3u_" + digest.joinToString("") {
+            "%02x".format(it)
+        }.take(16)
     }
 
     /** Short EPG (now/next) for a live channel. */
@@ -1495,21 +1727,13 @@ class XtreamApi(private val userAgent: String) {
                 }
                 onBytes(file.length(), file.length())
                 file.inputStream().use { input ->
-                    parseM3uLines(
-                        BufferedReader(
-                            InputStreamReader(input, Charsets.UTF_8),
-                            64 * 1024,
-                        ).lineSequence()
-                    )
+                    parseM3uLines(sniffedReader(input).lineSequence())
                 }
             }
         }
         return withRetry {
             getParsed(url, label = "Playlist", onBytes = onBytes) { input ->
-                parseM3uLines(
-                    BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024)
-                        .lineSequence()
-                )
+                parseM3uLines(sniffedReader(input).lineSequence())
             }
         }
     }
@@ -1527,9 +1751,7 @@ class XtreamApi(private val userAgent: String) {
         return runCatching {
             getParsed(epgUrl, label = "EPG") { input ->
                 M3uEpg.parseProgrammes(
-                    BufferedReader(
-                        InputStreamReader(input, Charsets.UTF_8), 64 * 1024,
-                    ).lineSequence(),
+                    sniffedReader(input).lineSequence(),
                     channelId,
                     limit,
                     includePast = includePast,
@@ -1554,9 +1776,7 @@ class XtreamApi(private val userAgent: String) {
         return runCatching {
             getParsed(epgUrl, label = "EPG") { input ->
                 M3uEpg.parseGuide(
-                    BufferedReader(
-                        InputStreamReader(input, Charsets.UTF_8), 64 * 1024,
-                    ).lineSequence(),
+                    sniffedReader(input).lineSequence(),
                     fromEpochSec,
                     toEpochSec,
                 )
@@ -1567,7 +1787,8 @@ class XtreamApi(private val userAgent: String) {
     fun parseM3uLines(lines: Sequence<String>): Catalog {
         var sawExtinf = false
         val items = mutableListOf<StreamItem>()
-        val categoryNames = linkedSetOf<String>()
+        val categoryNames = linkedMapOf<ContentType, LinkedHashSet<String>>()
+        var unsupported = 0
         var epgUrl = ""
         var extGroup = ""
         var pendingName = ""
@@ -1650,22 +1871,51 @@ class XtreamApi(private val userAgent: String) {
                     if (pendingName.isBlank()) pendingName = attr(line, "tvg-name")
                 }
                 line.isNotEmpty() && !line.startsWith("#") &&
-                    (line.startsWith("http://", true) || line.startsWith("https://", true) ||
-                        line.startsWith("rtmp://", true) || line.startsWith("rtsp://", true)) -> {
+                    (line.startsWith("http://", true) ||
+                        line.startsWith("https://", true) ||
+                        line.startsWith("rtmp://", true) ||
+                        line.startsWith("rtsp://", true)) -> {
+                    // Audit2 #14: no RTMP/RTSP engine is bundled;
+                    // drop honestly instead of dead channels.
+                    if (line.startsWith("rtmp://", true) ||
+                        line.startsWith("rtsp://", true)
+                    ) {
+                        unsupported++
+                        pendingName = ""; pendingGroup = ""
+                        pendingHeaders = linkedMapOf()
+                    } else {
+                    // Pipe headers: url|User-Agent=..&Referer=..
+                    val pipe = line.indexOf('|')
+                    val streamUrl =
+                        if (pipe > 0) line.substring(0, pipe) else line
+                    if (pipe > 0) {
+                        parseHeaderOption(
+                            "inputstream.adaptive.stream_headers=" +
+                                line.substring(pipe + 1),
+                        ).forEach { (k, v) ->
+                            if (k !in pendingHeaders) {
+                                pendingHeaders[k] = v
+                            }
+                        }
+                    }
                     val group = pendingGroup.ifBlank { extGroup }
                         .ifBlank { "Playlist" }
-                    categoryNames.add(group)
-                    val baseId = "m3u_" + Integer.toHexString(line.hashCode())
+                    val itemType = m3uType(streamUrl, group)
+                    categoryNames.getOrPut(itemType) {
+                        linkedSetOf()
+                    }.add(group)
+                    val displayName = pendingName.ifBlank { "Channel" }
+                    val baseId = m3uId(streamUrl, displayName, group)
                     val dup = seenIds.getOrDefault(baseId, 0)
                     seenIds[baseId] = dup + 1
                     items.add(
                         StreamItem(
                             id = if (dup == 0) baseId else "${baseId}_$dup",
-                            name = pendingName.ifBlank { "Channel" },
+                            name = displayName,
                             icon = pendingLogo,
                             categoryId = group,
-                            type = ContentType.LIVE,
-                            directUrl = line,
+                            type = itemType,
+                            directUrl = streamUrl,
                             epgChannelId = pendingTvgId,
                             tvArchive = pendingCatchupDays > 0,
                             archiveDurationDays = pendingCatchupDays,
@@ -1684,14 +1934,31 @@ class XtreamApi(private val userAgent: String) {
                     pendingCatchupType = ""; pendingCatchupSource = ""
                     pendingCatchupCorrection = 0.0
                     pendingHeaders = linkedMapOf()
+                    }
                 }
             }
         }
         if (!sawExtinf) throw ApiException("That URL did not return an M3U playlist")
-        if (items.isEmpty()) throw ApiException("No channels found in that playlist")
+        if (items.isEmpty()) {
+            throw ApiException(
+                if (unsupported > 0) {
+                    "That playlist only has RTMP/RTSP streams, " +
+                        "which Streamora cannot play"
+                } else {
+                    "No channels found in that playlist"
+                }
+            )
+        }
+        fun cats(type: ContentType) =
+            categoryNames[type].orEmpty()
+                .map { Category(it, it, type) }
         return Catalog(
-            liveCategories = categoryNames.map { Category(it, it, ContentType.LIVE) },
-            live = items,
+            liveCategories = cats(ContentType.LIVE),
+            vodCategories = cats(ContentType.VOD),
+            seriesCategories = cats(ContentType.SERIES),
+            live = items.filter { it.type == ContentType.LIVE },
+            vod = items.filter { it.type == ContentType.VOD },
+            series = items.filter { it.type == ContentType.SERIES },
             fetchedAt = System.currentTimeMillis(),
             epgUrl = epgUrl,
         )

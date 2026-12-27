@@ -370,6 +370,10 @@ fun PlayerScreen(
         useDelayProcessor, useSubtitleDelayRenderer,
         useFfmpegFallback, request.httpHeaders,
         settings.backgroundAudio, request.type, request.isCatchup,
+        // Audit2 #20: cache eligibility/MIME decide the data
+        // source; a zap VOD->HLS must rebuild, not reuse.
+        PlaybackTuning.mimeTypeFor(request.url),
+        (request.type != ContentType.LIVE || request.isCatchup),
     ) {
         // Host reuse: identical construction config returns the
         // SAME player across zap/episode (no codec/session cold
@@ -524,10 +528,14 @@ fun PlayerScreen(
             // from data it already has. Live keeps exact
             // (live-edge) behaviour.
             .apply {
+                // Explicit both ways: a reused player must not
+                // keep VOD tolerance on the live/HLS path.
                 if (hostConfig.usePlaybackCache) {
                     setSeekParameters(
                         SeekParameters(2_000_000L, 2_000_000L)
                     )
+                } else {
+                    setSeekParameters(SeekParameters.EXACT)
                 }
             }
             .setMediaSourceFactory(
@@ -951,7 +959,14 @@ fun PlayerScreen(
         mutableStateOf(session.subtitleLanguage)
     }
     var lastSubtitleLanguage by lastSubtitleLanguageState
-    var sessionTracksApplied by remember(request.url) { mutableStateOf(false) }
+    // Audit2 #17: per-type; late HLS tracks of one type must
+    // not be skipped because the other type arrived first.
+    var sessionAudioApplied by remember(request.url) {
+        mutableStateOf(false)
+    }
+    var sessionTextApplied by remember(request.url) {
+        mutableStateOf(false)
+    }
     var audioUnsupportedHintShown by remember(request.url) {
         mutableStateOf(false)
     }
@@ -2174,7 +2189,15 @@ fun PlayerScreen(
                 dlnaDurationState.value.coerceAtLeast(lastDurationState.value)
         }
         if (!castActiveUpdated.value) {
-            return localPos.coerceAtLeast(lastPositionState.value) to
+            // Audit2 #19: seek-back + exit saves the actual
+            // position, not the furthest ever reached. Only a
+            // not-yet-started player falls back to last known.
+            val pos = if (localPos > 0L || hasPlayedThisTitle) {
+                localPos
+            } else {
+                lastPositionState.value
+            }
+            return pos to
                 localDur.coerceAtLeast(lastDurationState.value)
         }
         val session = CastSupport.currentSession(context)
@@ -2274,7 +2297,8 @@ fun PlayerScreen(
                         }.getOrDefault(0L),
                         durationMs = runCatching {
                             player.duration
-                        }.getOrDefault(0L),
+                        }.getOrDefault(0L).takeIf { it > 0L }
+                            ?: lastDurationState.value,
                     ) == PlaybackRecovery.EndedDecision.RECOVER &&
                     attemptRecovery("ended")
                 ) {
@@ -2383,14 +2407,15 @@ fun PlayerScreen(
                 // renderers OFF (MediaCodec only) at the same
                 // spot. Network errors never take this path, so
                 // normal recovery/buffering is untouched.
+                // Audit2 #20: FIRST decoder error disables
+                // FFmpeg and rebuilds the SAME chosen copy;
+                // only a second error moves to alternate-copy
+                // recovery. (Old order could abandon the chosen
+                // copy before the FFmpeg-off retry.)
                 if (useFfmpegFallback && decoderErrorCount == 0 &&
                     PlaybackRecovery.isDecoderError(error.errorCode)
                 ) {
                     decoderErrorCount += 1
-                    if (attemptRecovery(
-                            "decoder", error.errorCode,
-                        )
-                    ) return
                     rebuildResumeMs =
                         runCatching { player.currentPosition }
                             .getOrDefault(0L).takeIf { it > 0L } ?: -1L
@@ -2399,16 +2424,10 @@ fun PlayerScreen(
                     isBuffering = true
                     return
                 }
-                if (useFfmpegFallback &&
-                    PlaybackRecovery.isDecoderError(error.errorCode)
+                if (PlaybackRecovery.isDecoderError(error.errorCode) &&
+                    decoderErrorCount > 0 &&
+                    attemptRecovery("decoder", error.errorCode)
                 ) {
-                    // Second decoder error: now flip FFmpeg off.
-                    rebuildResumeMs =
-                        runCatching { player.currentPosition }
-                            .getOrDefault(0L).takeIf { it > 0L } ?: -1L
-                    useFfmpegFallback = false
-                    errorText = null
-                    isBuffering = true
                     return
                 }
                 // HTTP status first: a 404 proves this copy is
@@ -2532,22 +2551,23 @@ fun PlayerScreen(
                 // language, never by index (track order differs
                 // per episode). Guard flag prevents a loop when
                 // applying overrides re-fires this callback.
-                if (!sessionTracksApplied &&
-                    (session.audioTrackLanguage.isNotBlank() ||
+                if ((!sessionAudioApplied &&
+                        session.audioTrackLanguage.isNotBlank()) ||
+                    (!sessionTextApplied &&
                         session.subtitleTrackLanguage.isNotBlank())
                 ) {
-                    sessionTracksApplied = true
                     runCatching {
                         val builder = player.trackSelectionParameters.buildUpon()
-                        fun applyChoice(type: Int, wanted: String) {
-                            if (wanted.isBlank()) return
+                        // Done only when this type is present with
+                        // supported tracks (matched or not); an
+                        // absent type keeps waiting for late
+                        // tracks instead of being marked applied.
+                        fun applyChoice(type: Int, wanted: String): Boolean {
+                            if (wanted.isBlank()) return true
                             val entries = newTracks.groups
                                 .filter { it.type == type }
                                 .flatMap { group ->
                                     (0 until group.length)
-                                        // Never re-apply an
-                                        // unsupported track: it
-                                        // would silence the title.
                                         .filter { group.isTrackSupported(it) }
                                         .map { i ->
                                             Triple(
@@ -2557,6 +2577,7 @@ fun PlayerScreen(
                                             )
                                         }
                                 }
+                            if (entries.isEmpty()) return false
                             val match = PlayerSession.matchTrackLanguage(
                                 entries.map { it.third }, wanted,
                             )
@@ -2569,14 +2590,22 @@ fun PlayerScreen(
                                     )
                                 )
                             }
+                            return true
                         }
-                        applyChoice(C.TRACK_TYPE_AUDIO, session.audioTrackLanguage)
-                        if (!session.subtitlesOff &&
+                        if (!sessionAudioApplied) {
+                            sessionAudioApplied = applyChoice(
+                                C.TRACK_TYPE_AUDIO,
+                                session.audioTrackLanguage,
+                            )
+                        }
+                        if (!sessionTextApplied &&
+                            !session.subtitlesOff &&
                             !(externalActive &&
                                 externalCues.isNotEmpty())
                         ) {
-                            applyChoice(
-                                C.TRACK_TYPE_TEXT, session.subtitleTrackLanguage,
+                            sessionTextApplied = applyChoice(
+                                C.TRACK_TYPE_TEXT,
+                                session.subtitleTrackLanguage,
                             )
                         }
                         player.trackSelectionParameters = builder.build()
@@ -2673,8 +2702,9 @@ fun PlayerScreen(
             val (pos, dur) = currentPersistProgress()
             saveContinueState.value(pos, dur)
             player.removeListener(listener)
-            PlayerHolder.reset()
-            activity?.clearAutoPipParams()
+            // Audit2 #21: zap/rebuild dispose must not kill
+            // auto-PiP for the screen's life; the screen-level
+            // DisposableEffect(Unit) owns leaving-player reset.
         }
     }
 
@@ -2770,14 +2800,24 @@ fun PlayerScreen(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    DisposableEffect(request.url) {
+    val errorTextState = rememberUpdatedState(errorText)
+    val activeUrlState = rememberUpdatedState(activePlaybackUrl)
+    val localStoppedState =
+        rememberUpdatedState(localStoppedForHandoff)
+    DisposableEffect(player, request.url) {
         NetworkMonitor.ensureStarted(context)
         var wasConnected = NetworkMonitor.snapshot.connected
         val listener: (com.neo.novastream.data.NetSnapshot) -> Unit = { snap ->
             applyAdaptiveCap()
-            if (!wasConnected && snap.connected && errorText != null && player.playWhenReady && !localStoppedForHandoff) {
+            if (!wasConnected && snap.connected &&
+                errorTextState.value != null &&
+                player.playWhenReady &&
+                !localStoppedState.value
+            ) {
                 Diagnostics.event("network_regain_retry")
-                loadPlaybackUrl(activePlaybackUrl, recoveryResumeMs())
+                loadPlaybackUrl(
+                    activeUrlState.value, recoveryResumeMs(),
+                )
             }
             wasConnected = snap.connected
         }

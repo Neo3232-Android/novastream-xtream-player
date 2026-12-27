@@ -57,6 +57,7 @@ class WatchTogetherClient(
     @Volatile private var mqttFlushing = false
     @Volatile private var stopped = false
     private var packetId = 1
+    @Volatile private var pendingSubscribeId = -1
     private var mqttGeneration = 0
     private var mqttReconnectAttempt = 0
     private val framer = MqttPacketFramer()
@@ -438,10 +439,12 @@ class WatchTogetherClient(
                     scheduleMqttReconnect(gen)
                     return
                 }
+                // Audit2 #32: not connected until SUBACK —
+                // flushing/hello before subscribe succeeds
+                // loses messages silently.
                 synchronized(lock) {
-                    mqttConnected = true
-                    mqttFlushing = true
                     packetId = packetId % 65_535 + 1
+                    pendingSubscribeId = packetId
                 }
                 lastMqttRxMs = System.currentTimeMillis()
                 mqttStableJob?.cancel()
@@ -461,9 +464,34 @@ class WatchTogetherClient(
                     scheduleMqttReconnect(gen)
                     return
                 }
-                // Flush anything queued before CONNACK, in order.
-                // Publishes arriving mid-flush keep queueing (the
-                // flushing flag) so sequence order is preserved.
+            }
+            0x90 -> { // SUBACK
+                // Packet: 0x90 len idHi idLo returnCode.
+                val subId = if (data.size >= 5) {
+                    ((data[2].toInt() and 0xFF) shl 8) or
+                        (data[3].toInt() and 0xFF)
+                } else {
+                    -1
+                }
+                val returnCode = if (data.size >= 5) {
+                    data[4].toInt() and 0xFF
+                } else {
+                    0x80
+                }
+                if (subId != pendingSubscribeId) return
+                pendingSubscribeId = -1
+                if (returnCode == 0x80) {
+                    runCatching { ws.cancel() }
+                    scheduleMqttReconnect(gen)
+                    return
+                }
+                synchronized(lock) {
+                    mqttConnected = true
+                    mqttFlushing = true
+                }
+                lastMqttRxMs = System.currentTimeMillis()
+                // Flush queued publishes in order; mid-flush
+                // publishes keep queueing (flushing flag).
                 while (true) {
                     val packets = synchronized(lock) {
                         val drained = mqttPublishQueue.drainEntries()
@@ -488,6 +516,9 @@ class WatchTogetherClient(
             }
             0x30 -> { // PUBLISH QoS0
                 if (data[0].toInt() and 0x06 != 0) return // QoS must be 0
+                // Audit2 #32: retained messages are stale
+                // replays from the broker, never live room state.
+                if (data[0].toInt() and 0x01 != 0) return
                 if (!mqttInboundLimiter.tryAcquire(
                         System.currentTimeMillis(),
                     )
@@ -526,7 +557,7 @@ class WatchTogetherClient(
                 )
                 handleEncryptedPayload(payload)
             }
-            else -> Unit // SUBACK / PINGRESP / anything else: no-op
+            else -> Unit // PINGRESP / anything else: no-op
         }
     }
 
@@ -633,6 +664,9 @@ class WatchTogetherClient(
             runCatching { cloudflareWs.close(1000, "bye") }
         }
         scope.cancel()
+        // Audit2 #32: per-client HTTP resources die with it.
+        runCatching { httpClient.dispatcher.executorService.shutdown() }
+        runCatching { httpClient.connectionPool.evictAll() }
     }
 
     val isConnected: Boolean get() = mqttConnected || cloudflareConnected

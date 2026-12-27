@@ -93,9 +93,17 @@ class WatchTogetherRoomGuard(
         roles[selfMemberId] = Role.HOST
     }
 
-    /** Deterministic successor: smallest known member id. */
+    /** Deterministic successor (audit1 #25 mitigation):
+     *  smallest SHA-256(roomCode|candidate) — a self-chosen
+     *  memberId can no longer simply be "aaaa" to win every
+     *  election; winning requires grinding against the room
+     *  code. Full host-claim redesign is a protocol decision. */
     fun electSuccessor(candidates: Collection<String>): String? =
-        candidates.filter { it.isNotBlank() }.minOrNull()
+        candidates.filter { it.isNotBlank() }.minByOrNull { id ->
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest("$roomCode|$id".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }
 
     /** Re-pin host after handover/election (known signed guest). */
     @Synchronized

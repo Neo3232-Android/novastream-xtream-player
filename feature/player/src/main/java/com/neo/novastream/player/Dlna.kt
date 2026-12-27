@@ -9,7 +9,11 @@ import java.net.MulticastSocket
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -112,6 +116,7 @@ object Dlna {
         val sensitiveKeys = listOf(
             "password=", "passwd=", "token=", "auth=",
             "apikey=", "api_key=", "secret=", "username=",
+            "user=", "pass=",
         )
         if (sensitiveKeys.any { it in query }) return true
         val segments = parsed.path.orEmpty()
@@ -160,6 +165,16 @@ object Dlna {
             "<(?:[^:>]+:)?service>(.*?)</(?:[^:>]+:)?service>",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         ).findAll(xml).map { it.groupValues[1] }.toList()
+        // Audit2 #25: honour URLBase (same private host only);
+        // service blocks already cover embedded devices.
+        val urlBase = xmlTag(xml, "URLBase")
+        val base = if (urlBase.isNotBlank() &&
+            isPrivateLanUrl(urlBase) && sameHost(location, urlBase)
+        ) {
+            urlBase
+        } else {
+            location
+        }
         var avTransport = ""
         var rendering = ""
         var connectionManager = ""
@@ -169,11 +184,11 @@ object Dlna {
             if (control.isBlank()) continue
             when {
                 type.contains("AVTransport", ignoreCase = true) ->
-                    avTransport = resolveUrl(location, control)
+                    avTransport = resolveUrl(base, control)
                 type.contains("RenderingControl", ignoreCase = true) ->
-                    rendering = resolveUrl(location, control)
+                    rendering = resolveUrl(base, control)
                 type.contains("ConnectionManager", ignoreCase = true) ->
-                    connectionManager = resolveUrl(location, control)
+                    connectionManager = resolveUrl(base, control)
             }
         }
         if (avTransport.isBlank()) return null
@@ -501,17 +516,37 @@ object Dlna {
                                     packet.data, 0, packet.length,
                                     Charsets.UTF_8,
                                 )
-                                parseSsdpLocation(text)?.let(locations::add)
+                                // Audit2 #25: responder must be
+                                // private LAN and LOCATION host
+                                // must be the responder itself.
+                                val sourceHost =
+                                    packet.address?.hostAddress.orEmpty()
+                                if (locations.size < 32 &&
+                                    isPrivateLanUrl(
+                                        "http://$sourceHost/",
+                                    )
+                                ) {
+                                    parseSsdpLocation(text)
+                                        ?.takeIf {
+                                            runCatching {
+                                                URL(it).host.equals(
+                                                    sourceHost, true,
+                                                )
+                                            }.getOrDefault(false)
+                                        }?.let(locations::add)
+                                }
                             }
                     }
                 }
-                locations.mapNotNull { location ->
-                    runCatching {
-                        val request = Request.Builder().url(location).build()
-                        val xml = PlaybackNetClient.newCall(request)
-                            .execute().use { com.neo.novastream.data.BoundedBody.readString(it.body, com.neo.novastream.data.BoundedBody.SMALL_BYTES).orEmpty() }
-                        parseDeviceDescription(location, xml)
-                    }.getOrNull()
+                // Parallel, per-location timeout (audit2 #25).
+                coroutineScope {
+                    locations.map { location ->
+                        async {
+                            withTimeoutOrNull(4_000L) {
+                                fetchDescription(location)
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }.distinctBy { it.avTransportUrl }
             } finally {
                 runCatching { if (lock?.isHeld == true) lock.release() }
@@ -571,8 +606,18 @@ object Dlna {
                                     packet.data, 0, packet.length,
                                     Charsets.UTF_8,
                                 )
-                                parseSsdpLocation(text)
-                                    ?.let(locations::add)
+                                val sourceHost =
+                                    packet.address?.hostAddress.orEmpty()
+                                if (locations.size < 8) {
+                                    parseSsdpLocation(text)
+                                        ?.takeIf {
+                                            runCatching {
+                                                URL(it).host.equals(
+                                                    sourceHost, true,
+                                                )
+                                            }.getOrDefault(false)
+                                        }?.let(locations::add)
+                                }
                             }
                     }
                 }
@@ -602,10 +647,14 @@ object Dlna {
             probeAddress(RememberedTv.hostOf(device.avTransportUrl)) !=
             null
         if (!found) return RememberedTv.checkResult(false, false, false)
-        val commands = runCatching { transportState(device) }
-            .isSuccess
-        if (!commands) {
+        val state = runCatching { transportState(device) }
+            .getOrNull()
+        if (state == null) {
             return RememberedTv.checkResult(true, false, false)
+        }
+        // Audit2 #25: never hijack a TV already playing.
+        if (state == "PLAYING" || state == "TRANSITIONING") {
+            return RememberedTv.checkResult(true, true, false)
         }
         val tvHost = RememberedTv.hostOf(device.avTransportUrl)
         val phoneIp = DlnaRelay.lanAddressFor(tvHost)
@@ -844,7 +893,11 @@ object Dlna {
                 device.avTransportUrl, AV_TRANSPORT, "Play",
                 "<InstanceID>0</InstanceID><Speed>1</Speed>",
             )
-            if (!awaitPlaying(device, isLive)) {
+            if (!awaitPlaying(
+                    device, isLive,
+                    requireFlow = DlnaRelay.isRunning &&
+                        fetchUrl.contains("/s/"),
+                )) {
                 Result.failure(
                     IllegalStateException(
                         "TV couldn't play this format over DLNA.",
@@ -1024,8 +1077,11 @@ object Dlna {
      * app claimed success while the TV showed its error dialog.
      */
     private suspend fun awaitPlaying(
-        device: Device, isLive: Boolean = false,
+        device: Device,
+        isLive: Boolean = false,
+        requireFlow: Boolean = false,
     ): Boolean {
+        val flowBaseline = DlnaRelay.bytesServedTotal()
         var sawTransition = false
         var lastState = ""
         repeat(CAST_POLL_TRIES) {
@@ -1044,8 +1100,10 @@ object Dlna {
             }
             // Live PLAYING with zero relayed bytes is the TV
             // showing its error over a dead fetch, not success.
-            val flowing = !isLive ||
-                DlnaRelay.bytesServedTotal() > LIVE_FLOW_BYTES
+            // Audit2 #25: relay byte-flow proof for VOD too.
+            val flowing = !(isLive || requireFlow) ||
+                DlnaRelay.bytesServedTotal() >
+                flowBaseline + LIVE_FLOW_BYTES
             when {
                 state == "PLAYING" && flowing -> return true
                 status.contains("ERROR") -> return false
@@ -1058,7 +1116,9 @@ object Dlna {
         // benefit of the doubt rather than restarting playback.
         // Live only when bytes really flowed.
         return sawTransition &&
-            (!isLive || DlnaRelay.bytesServedTotal() > LIVE_FLOW_BYTES)
+            (!(isLive || requireFlow) ||
+                DlnaRelay.bytesServedTotal() >
+                flowBaseline + LIVE_FLOW_BYTES)
     }
 
     suspend fun pause(device: Device) {
@@ -1121,7 +1181,10 @@ object Dlna {
      */
     fun seekMoved(fromMs: Long, targetMs: Long, nowMs: Long, durationMs: Long): Boolean {
         if (nowMs < 0L) return false
-        val tolerance = maxOf(20_000L, durationMs / 100L)
+        // Audit2 #25: 20s-off is not "moved".
+        val tolerance = maxOf(
+            5_000L, minOf(durationMs / 200L, 15_000L),
+        )
         if (kotlin.math.abs(nowMs - targetMs) > tolerance) return false
         val jump = targetMs - fromMs
         if (kotlin.math.abs(jump) <= 15_000L) {
@@ -1301,7 +1364,7 @@ object Dlna {
                 device.avTransportUrl, AV_TRANSPORT, "Play",
                 "<InstanceID>0</InstanceID><Speed>1</Speed>",
             )
-            awaitPlaying(device)
+            awaitPlaying(device, requireFlow = true)
         }.getOrDefault(false)
         if (ok) {
             DlnaRelay.noteSeek(

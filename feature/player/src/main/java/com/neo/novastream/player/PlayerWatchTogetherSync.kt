@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import com.neo.novastream.data.CanonicalId
 import com.neo.novastream.data.CatalogQuery
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.SubtitleSearch
@@ -47,6 +48,10 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
             season = episode?.season,
             episode = episode?.episodeNum,
             runtimeSecs = (refs.durationMs / 1000L).coerceAtLeast(0L),
+            // Audit2 #32: broadcast IMDb so guests match the
+            // exact title, not a same-name remake.
+            imdbId = CanonicalId.imdbId(refs.request.canonicalId)
+                ?: "",
             aliases = listOf(refs.request.title, baseTitle).distinct(),
         )
     }
@@ -92,6 +97,22 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
     // the host moves (resolved from this device's own catalog /
     // account; ambiguous matches never switch silently).
     var wtAppliedSeq by remember { mutableLongStateOf(-1L) }
+    // Audit2 #32: guest manual pause + drift-seek guard.
+    var wtGuestManualPause by remember(refs.request.url) {
+        mutableStateOf(false)
+    }
+    var wtPrevHostPlaying by remember(refs.request.url) {
+        mutableStateOf(false)
+    }
+    var wtLastHardSeekAt by remember(refs.request.url) {
+        mutableLongStateOf(0L)
+    }
+    var wtSeekTimes by remember(refs.request.url) {
+        mutableStateOf<List<Long>>(emptyList())
+    }
+    var wtAcceptedOffsetMs by remember(refs.request.url) {
+        mutableLongStateOf(0L)
+    }
     var wtSwitchAttempted by remember {
         mutableStateOf<Set<String>>(emptySet())
     }
@@ -153,17 +174,54 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
                 return@LaunchedEffect
             WatchTogether.GuestSwitch.NONE -> Unit
         }
+        // Guest pressed pause while host plays: respect it
+        // until guest plays or host pauses+plays (audit2 #32).
+        if (!host.playing) {
+            wtGuestManualPause = false
+            wtAcceptedOffsetMs = 0L
+            wtSeekTimes = emptyList()
+        } else if (refs.player.playWhenReady) {
+            wtGuestManualPause = false
+        } else if (wtPrevHostPlaying && !refs.isBuffering &&
+            refs.wtSession.scheduledPauseAtLocalMs == 0L &&
+            !refs.wtSession.roomPausedForBuffering
+        ) {
+            wtGuestManualPause = true
+        }
+        wtPrevHostPlaying = host.playing
+        if (wtGuestManualPause && host.playing) {
+            return@LaunchedEffect
+        }
+        val adjustedHostPosition =
+            hostPositionNow + wtAcceptedOffsetMs
         when (
             WatchTogether.syncDecision(
                 guestPositionMs = refs.player.currentPosition,
                 guestPlaying = refs.player.isPlaying,
-                hostPositionMs = hostPositionNow,
+                hostPositionMs = adjustedHostPosition,
                 hostPlaying = host.playing,
             )
         ) {
             WatchTogether.SyncAction.PAUSE -> refs.player.pause()
             WatchTogether.SyncAction.HARD_SEEK -> {
-                refs.exactPhoneSeekTo(hostPositionNow, toleranceMs = 0L)
+                val nowMs = System.currentTimeMillis()
+                // Cooldown + constant-offset acceptance: never
+                // seek-loop, never speed-correct (Mohammed).
+                if (nowMs - wtLastHardSeekAt >= 10_000L) {
+                    wtLastHardSeekAt = nowMs
+                    wtSeekTimes = (wtSeekTimes + nowMs)
+                        .filter { nowMs - it <= 60_000L }
+                    if (wtSeekTimes.size >= 3) {
+                        wtAcceptedOffsetMs =
+                            refs.player.currentPosition -
+                            hostPositionNow
+                        wtSeekTimes = emptyList()
+                    } else {
+                        refs.exactPhoneSeekTo(
+                            adjustedHostPosition, toleranceMs = 0L,
+                        )
+                    }
+                }
             }
             WatchTogether.SyncAction.SCHEDULED_RESUME -> {
                 // Pre-buffer paused at the future host position, then

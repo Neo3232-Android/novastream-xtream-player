@@ -388,10 +388,15 @@ internal fun AppViewModel.startDownload(
         context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
     var fileName = reuseEntry?.fileName ?: "$safeTitle.$ext"
     if (reuseEntry == null) {
+        // Reserve against disk AND existing entries (an entry
+        // whose file is not on disk yet still owns its name).
+        val taken = _downloadsState.value.downloads
+            .map { it.fileName }.toSet()
         var suffix = 2
-        while (moviesDir != null &&
-            (java.io.File(moviesDir, fileName).exists() ||
-                java.io.File(moviesDir, "$fileName.part").exists())
+        while (fileName in taken ||
+            (moviesDir != null &&
+                (java.io.File(moviesDir, fileName).exists() ||
+                    java.io.File(moviesDir, "$fileName.part").exists()))
         ) {
             fileName = "$safeTitle ($suffix).$ext"
             suffix++
@@ -406,6 +411,42 @@ internal fun AppViewModel.startDownload(
     val ownId = reuseEntry?.downloadId?.takeIf { it < 0 }
         ?: -(System.currentTimeMillis() * 1000L +
             downloadIdCounter.incrementAndGet() % 1000L)
+    // Audit2 #23: entry first (state + persist + filename
+    // reservation), then start the service. A service that
+    // starts before its entry exists can complete/fail into a
+    // void the UI never shows.
+    if (reuseEntry == null) {
+        val updated = (listOf(
+            DownloadEntry(
+                ownId, request.title, fileName,
+                System.currentTimeMillis(),
+                poster = request.icon, itemId = request.itemId,
+                type = request.type,
+                profileId = _state.value.activeProfileId,
+                categoryId = request.categoryId,
+                isAdult = request.isAdult,
+                episodeId = episode?.id ?: "",
+                season = episode?.season ?: 0,
+                episodeNum = episode?.episodeNum ?: 0,
+                packId = packId, queueOrder = queueOrder,
+                canonicalId = request.canonicalId,
+                releaseYear = request.releaseYear,
+            )
+        ) + _downloadsState.value.downloads).take(1000)
+        _downloadsState.update { it.copy(downloads = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadsRepository.saveEntries(updated)
+        }
+    }
+    fun removeNewEntry() {
+        if (reuseEntry != null) return
+        val updated = _downloadsState.value.downloads
+            .filterNot { it.downloadId == ownId }
+        _downloadsState.update { it.copy(downloads = updated) }
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadsRepository.saveEntries(updated)
+        }
+    }
     if (MediaDownloadService.start(
             context, ownId, request.url, request.title, fileName,
             _state.value.settings.effectiveUserAgent(),
@@ -442,26 +483,6 @@ internal fun AppViewModel.startDownload(
             }
         }
         if (reuseEntry == null) {
-            val updated = (listOf(
-                DownloadEntry(
-                    ownId, request.title, fileName,
-                    System.currentTimeMillis(),
-                    poster = request.icon, itemId = request.itemId,
-                    type = request.type,
-                    profileId = _state.value.activeProfileId,
-                    categoryId = request.categoryId,
-                    isAdult = request.isAdult,
-                    episodeId = episode?.id ?: "",
-                    season = episode?.season ?: 0,
-                    episodeNum = episode?.episodeNum ?: 0,
-                    packId = packId, queueOrder = queueOrder,
-                    canonicalId = request.canonicalId, releaseYear = request.releaseYear,
-                )
-            ) + _downloadsState.value.downloads).take(1000)
-            _downloadsState.update { it.copy(downloads = updated) }
-            viewModelScope.launch(Dispatchers.IO) {
-                downloadsRepository.saveEntries(updated)
-            }
             bundleDownloadSubtitle(ownId, request)
         }
         return true
@@ -479,6 +500,7 @@ internal fun AppViewModel.startDownload(
         settings.downloadFolderUri.isNotBlank() ||
         !gateAllowed(GateAction.DOWNLOAD)
     ) {
+        removeNewEntry()
         return false
     }
     val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -491,22 +513,14 @@ internal fun AppViewModel.startDownload(
     request.httpHeaders.forEach { (name, value) ->
         if (value.isNotBlank()) dmRequest.addRequestHeader(name, value)
     }
-    val id = runCatching { dm.enqueue(dmRequest) }.getOrElse { return false }
-    val updated = (listOf(
-        DownloadEntry(
-            id, request.title, fileName, System.currentTimeMillis(),
-            poster = request.icon, itemId = request.itemId,
-            type = request.type,
-            profileId = _state.value.activeProfileId,
-            categoryId = request.categoryId,
-            isAdult = request.isAdult,
-            episodeId = episode?.id ?: "",
-            season = episode?.season ?: 0,
-            episodeNum = episode?.episodeNum ?: 0,
-            packId = packId, queueOrder = queueOrder,
-            canonicalId = request.canonicalId, releaseYear = request.releaseYear,
-        )
-    ) + _downloadsState.value.downloads).take(1000)
+    val id = runCatching { dm.enqueue(dmRequest) }.getOrElse {
+        removeNewEntry()
+        return false
+    }
+    // Point the pre-created entry at the DownloadManager id.
+    val updated = _downloadsState.value.downloads.map {
+        if (it.downloadId == ownId) it.copy(downloadId = id) else it
+    }
     _downloadsState.update { it.copy(downloads = updated) }
     viewModelScope.launch(Dispatchers.IO) { downloadsRepository.saveEntries(updated) }
     return true

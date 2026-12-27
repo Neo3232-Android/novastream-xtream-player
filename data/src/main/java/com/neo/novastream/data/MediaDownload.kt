@@ -282,8 +282,14 @@ object MediaDownloads {
             clearPaused(id)
             jobs[id]?.takeIf { it.isActive }
         }
+        // Audit2 #22: cancel sockets first (reads can block
+        // 20s), then wait long enough for writers to unwind
+        // before a delete races them.
+        ids.distinct().forEach {
+            SegmentedDownloader.cancelActiveCalls(it)
+        }
         activeJobs.forEach { it.cancel() }
-        withTimeoutOrNull(5_000L) { activeJobs.joinAll() }
+        withTimeoutOrNull(25_000L) { activeJobs.joinAll() }
     }
 }
 
@@ -325,6 +331,8 @@ object SegmentedDownloader {
         // A stalled read trips this and the segment resumes fresh.
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        .followRedirects(false)
+        .addInterceptor(CredentialRedirect.interceptor())
         .build()
 
     /**
@@ -447,6 +455,9 @@ object SegmentedDownloader {
         /** [partIdentity] of the source URL; "" = legacy v1 meta,
          *  which proves nothing and is never resumed. */
         val identity: String = "",
+        /** Audit2 #22: hash of ETag/Last-Modified/total from the
+         *  probe; a changed validator discards the part. */
+        val validator: String = "",
     )
 
     /**
@@ -500,8 +511,26 @@ object SegmentedDownloader {
     }
 
     fun encodePartMeta(meta: PartMeta): String =
-        "v2 ${meta.total} ${meta.segments} ${meta.identity} " +
+        "v3 ${meta.total} ${meta.segments} ${meta.identity} " +
+            "${meta.validator.ifBlank { "-" }} " +
             meta.completedSegments.sorted().joinToString(",")
+
+    /** Validator hash from probe headers; "" when none given. */
+    fun validatorHash(
+        etag: String?,
+        lastModified: String?,
+        total: Long,
+    ): String {
+        val raw = listOf(
+            etag.orEmpty().trim(), lastModified.orEmpty().trim(),
+        ).filter { it.isNotBlank() }
+        if (raw.isEmpty()) return ""
+        return MessageDigest.getInstance("SHA-256")
+            .digest(
+                (raw.joinToString("|") + "|" + total)
+                    .toByteArray(Charsets.UTF_8),
+            ).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
 
     fun decodePartMeta(text: String?): PartMeta? {
         val parts = text?.trim()?.split(" ") ?: return null
@@ -524,6 +553,19 @@ object SegmentedDownloader {
                     total, segments,
                     parseCompleted(parts.getOrNull(4), segments),
                     identity,
+                )
+            }
+            "v3" -> {
+                val identity = parts.getOrNull(3)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                    ?: return null
+                val validator = parts.getOrNull(4)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                    .orEmpty()
+                PartMeta(
+                    total, segments,
+                    parseCompleted(parts.getOrNull(5), segments),
+                    identity, validator,
                 )
             }
             else -> null
@@ -550,9 +592,17 @@ object SegmentedDownloader {
         total: Long,
         segments: Int,
         identity: String,
+        validator: String = "",
     ): Boolean {
         if (meta == null || identity.isBlank() ||
             meta.identity != identity
+        ) {
+            return false
+        }
+        // Replaced file at the same URL: both validators known
+        // and different -> never splice.
+        if (validator.isNotBlank() && meta.validator.isNotBlank() &&
+            validator != meta.validator
         ) {
             return false
         }
@@ -579,7 +629,28 @@ object SegmentedDownloader {
     }.getOrNull()
 
     private fun writeMeta(part: File, meta: PartMeta) {
-        runCatching { metaFile(part).writeText(encodePartMeta(meta)) }
+        // Atomic: temp + sync + rename, so a crash never leaves
+        // a torn meta trusting unwritten segments.
+        runCatching {
+            val target = metaFile(part)
+            val tmp = File(part.parentFile, target.name + ".tmp")
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(encodePartMeta(meta).toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun syncPart(part: File) {
+        runCatching {
+            RandomAccessFile(part, "rw").use {
+                it.channel.force(false)
+            }
+        }
     }
 
     private fun deletePart(part: File) {
@@ -671,6 +742,9 @@ object SegmentedDownloader {
         /** Download id owning this transfer, so pause can
          *  cancel its socket (see [cancelActiveCalls]). */
         ownerId: Long = 0L,
+        /** Audit2 #22: SAF copy may coexist with the app copy;
+         *  reserve multiplier for the space check. */
+        spaceReserveMultiplier: Int = 1,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
         val context = TransferContext(ownerId)
@@ -691,6 +765,7 @@ object SegmentedDownloader {
             val first = downloadFrom(
                 url, dest, userAgent, headers, maxConnections,
                 gate, limiter, context, onProgress,
+                spaceReserveMultiplier = spaceReserveMultiplier,
             )
             if (first == DownloadOutcome.SUCCESS ||
                 first == DownloadOutcome.NO_SPACE ||
@@ -699,10 +774,14 @@ object SegmentedDownloader {
             ) {
                 return first
             }
+            // Audit2 #22: fallback uses its OWN part file; the
+            // primary partial survives for a later retry.
             return downloadFrom(
                 fallbackUrl, dest, userAgent, headers,
                 maxConnections, gate, limiter, context,
                 onProgress,
+                partSuffix = ".fb.part",
+                spaceReserveMultiplier = spaceReserveMultiplier,
             )
         } finally {
             budgetListener.close()
@@ -722,14 +801,21 @@ object SegmentedDownloader {
         limiter: RateLimiter?,
         context: TransferContext,
         onProgress: (done: Long, total: Long) -> Unit,
+        partSuffix: String = ".part",
+        spaceReserveMultiplier: Int = 1,
     ): DownloadOutcome {
         dest.parentFile?.mkdirs()
-        val part = File(dest.parentFile, dest.name + ".part")
+        val part = File(dest.parentFile, dest.name + partSuffix)
         return try {
             // Gate BEFORE any socket (audit2 #2): a blocked
             // download must not even probe the provider.
             gate?.invoke()
             val probe = probe(url, userAgent, headers, context)
+            // Audit2 #22: definitive probe errors fail fast so
+            // the fallback source is tried, not a full retry loop.
+            if (probe.code in setOf(401, 403, 404, 410)) {
+                return DownloadOutcome.FAILED
+            }
             if (probe.code != 206 && isHtmlContentType(probe.contentType)) {
                 // Login/block page, not media: never save it, and
                 // drop any part it may have poisoned earlier.
@@ -751,6 +837,7 @@ object SegmentedDownloader {
             val meta = readMeta(part)
             if (part.exists() && !isPartReusable(
                     meta, part.length(), total, segments, identity,
+                    probe.validator,
                 )
             ) {
                 deletePart(part)
@@ -784,13 +871,21 @@ object SegmentedDownloader {
                 }
                 val usable = dest.parentFile?.usableSpace ?: -1L
                 if (!DownloadStorage.hasEnoughSpace(
-                        usable, total - alreadyHave,
+                        usable,
+                        (total - alreadyHave) *
+                            spaceReserveMultiplier.coerceAtLeast(1),
                     )
                 ) {
                     return DownloadOutcome.NO_SPACE
                 }
             }
-            writeMeta(part, PartMeta(total, segments, completed, identity))
+            writeMeta(
+                part,
+                PartMeta(
+                    total, segments, completed, identity,
+                    probe.validator,
+                ),
+            )
             // Already-complete part from an attempt that died
             // before the rename: finalize without re-downloading.
             if (segments == 1 && total > 0 && part.exists() &&
@@ -807,6 +902,7 @@ object SegmentedDownloader {
                 downloadParallel(
                     url, part, total, segments, completed, identity,
                     userAgent, headers, done, gate, limiter, context,
+                    probe.validator,
                 ) { onProgress(done.get(), total) }
             } else {
                 downloadSingle(
@@ -863,6 +959,7 @@ object SegmentedDownloader {
         total: Long,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
+        syncPart(part)
         // Never destroy a previous complete file until the new
         // one is safely in place.
         val backup = File(dest.parentFile, dest.name + ".old")
@@ -889,6 +986,7 @@ object SegmentedDownloader {
         val rangeSupported: Boolean,
         val contentType: String?,
         val code: Int = -1,
+        val validator: String = "",
     )
 
     /** Range probe: total bytes (or -1), range support, type. */
@@ -907,16 +1005,27 @@ object SegmentedDownloader {
             runCatching {
                 call.execute().use { response ->
                     val type = response.header("Content-Type")
+                    val total206 = parseContentRangeTotal(
+                        response.header("Content-Range")
+                    )
+                    val total200 =
+                        response.body?.contentLength() ?: -1L
                     when (response.code) {
                         206 -> Probe(
-                            parseContentRangeTotal(
-                                response.header("Content-Range")
+                            total206, true, type, 206,
+                            validatorHash(
+                                response.header("ETag"),
+                                response.header("Last-Modified"),
+                                total206,
                             ),
-                            true, type, 206,
                         )
                         200 -> Probe(
-                            response.body?.contentLength() ?: -1L,
-                            false, type, 200,
+                            total200, false, type, 200,
+                            validatorHash(
+                                response.header("ETag"),
+                                response.header("Last-Modified"),
+                                total200,
+                            ),
                         )
                         else -> Probe(
                             -1L, false, type, response.code,
@@ -942,6 +1051,7 @@ object SegmentedDownloader {
         gate: (suspend () -> Unit)?,
         limiter: RateLimiter?,
         context: TransferContext,
+        validator: String = "",
         report: () -> Unit,
     ): Boolean {
         RandomAccessFile(part, "rw").use { it.setLength(total) }
@@ -963,6 +1073,8 @@ object SegmentedDownloader {
                                 url, part, range, userAgent, headers,
                                 done, gate, limiter, context, report,
                             )
+                            // Sync bytes before meta trusts them.
+                            syncPart(part)
                             synchronized(completed) {
                                 completed.add(index)
                                 writeMeta(
@@ -970,6 +1082,7 @@ object SegmentedDownloader {
                                     PartMeta(
                                         total, segments,
                                         completed.toSet(), identity,
+                                        validator,
                                     ),
                                 )
                             }
@@ -1625,6 +1738,12 @@ class MediaDownloadService : Service() {
                         gate = { gateSession.awaitAllowed(yieldSocket = true) },
                         limiter = gateSession.limiter,
                         ownerId = id,
+                        spaceReserveMultiplier = if (
+                            runCatching {
+                                store.settings.first()
+                                    .downloadFolderUri.isNotBlank()
+                            }.getOrDefault(false)
+                        ) 2 else 1,
                     ) { doneBytes, totalBytes ->
                         MediaDownloads.update(
                             id,
@@ -1969,8 +2088,13 @@ class MediaDownloadService : Service() {
         stopSelf()
     }
 
-    private fun notificationId(id: Long): Int =
-        7000 + ((id and 0xFFFF).toInt())
+    private fun notificationId(id: Long): Int {
+        // Full-id mix into positive range (16-bit truncation
+        // collided downloads into one notification).
+        var h = id xor (id ushr 32)
+        h *= -7046029254386353131L
+        return 7000 + ((h ushr 33).toInt() and 0x3FFF_FFFF)
+    }
 
     private fun notificationManager(): NotificationManager =
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -2014,6 +2138,9 @@ class MediaDownloadService : Service() {
         val openPending = PendingIntent.getActivity(
             this, notificationId(id),
             Intent().setClassName(packageName, "com.neo.novastream.MainActivity")
+                .setData(android.net.Uri.parse(
+                    "streamora://download/$id/open",
+                ))
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -2028,6 +2155,9 @@ class MediaDownloadService : Service() {
                 this, notificationId(id) + requestOffset,
                 Intent(this, MediaDownloadService::class.java)
                     .setAction(action)
+                    .setData(android.net.Uri.parse(
+                        "streamora://download/$id/$action",
+                    ))
                     .putExtra(EXTRA_ID, id),
                 PendingIntent.FLAG_UPDATE_CURRENT or
                     PendingIntent.FLAG_IMMUTABLE,

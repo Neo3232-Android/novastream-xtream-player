@@ -94,6 +94,10 @@ class ReminderReceiver : BroadcastReceiver() {
 
         // By class name: :data must not depend on :app/MainActivity.
         val openIntent = Intent().setClassName(context.packageName, "com.neo.novastream.MainActivity")
+            .setData(android.net.Uri.parse(
+                "streamora://reminder/" +
+                    android.net.Uri.encode(reminderId) + "/open",
+            ))
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -109,6 +113,11 @@ class ReminderReceiver : BroadcastReceiver() {
             context, notificationId + 1,
             Intent(context, ReminderReceiver::class.java)
                 .setAction(ACTION_DISMISS)
+                .setData(android.net.Uri.parse(
+                    "streamora://reminder/" +
+                        android.net.Uri.encode(reminderId) +
+                        "/dismiss",
+                ))
                 .putExtra(EXTRA_NOTIFICATION_ID, notificationId),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
@@ -155,10 +164,12 @@ class ReminderReceiver : BroadcastReceiver() {
             reminderId: String,
             channelName: String,
             title: String,
-        ): Int = if (reminderId.isNotBlank()) {
-            9000 + (reminderId.hashCode() and 0xFFFF)
-        } else {
-            (channelName + title).hashCode()
+        ): Int {
+            val key = reminderId.ifBlank { channelName + title }
+            var h = key.hashCode().toLong()
+            h = h xor (h ushr 16)
+            h *= 2246822519L
+            return 9000 + ((h ushr 20).toInt() and 0x3FFF_FFFF)
         }
     }
 }

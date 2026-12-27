@@ -245,6 +245,15 @@ object BridgeSync {
         if (scheme != "http" && scheme != "https") return ""
         if (uri.host.isNullOrBlank() || uri.userInfo != null) return ""
         val path = uri.path.orEmpty()
+        // Audit2 #29: /movie/user/pass/123.jpg carries stream
+        // credentials in the path despite the image extension.
+        val segments = path.split('/').filter { it.isNotBlank() }
+        if (segments.size >= 4 &&
+            segments[0].lowercase() in
+            setOf("live", "movie", "series", "timeshift")
+        ) {
+            return ""
+        }
         if (Regex("\\.(m3u8?|ts|mp4|mkv)$", RegexOption.IGNORE_CASE)
                 .containsMatchIn(path)
         ) {
@@ -1191,11 +1200,32 @@ object BridgeSync {
                 .take(2000).map { it.id }.toSet()
             return records.filterValues { !it.deleted || it.id in keep }
         }
+        // Audit2 #30: settings kinds were uncapped against the
+        // vault limit. Cap per kind+scope; excess tombstones.
+        fun capKind(
+            records: Map<String, BridgeRecord>,
+            kind: String,
+            limit: Int,
+            scoped: Boolean = true,
+        ): Map<String, BridgeRecord> = cap(records, limit) { record ->
+            if (record.data.str("kind") == kind) {
+                if (scoped) "$kind|${scopeOf(record)}" else kind
+            } else {
+                "other|${record.id}"
+            }
+        }
+        var settings = state.settings
+        settings = capKind(settings, "watched", 1_000)
+        settings = capKind(settings, "fav-group", 200)
+        settings = capKind(settings, "hidden-category", 500)
+        settings = capKind(settings, "taste", 10_000)
+        settings = capKind(settings, "device", 20, scoped = false)
+        settings = capKind(settings, "viewer", 200)
         return BridgeState(
             favorites = compact(favorites),
             progress = compact(progress),
             history = compact(history),
-            settings = compact(state.settings),
+            settings = compact(settings),
         ).normalized()
     }
 
@@ -1443,9 +1473,15 @@ object BridgeSync {
         val siblings = ViewerProfiles.forServer(viewers, profile.id)
         if (siblings.size >= ViewerProfiles.MAX_PER_SERVER) return null
         val name = ViewerProfiles.sanitizeName(data.str("viewerName"))
+        // Audit2 #30: remote viewer creation validates inputs —
+        // blank name or unknown maturity holds the record
+        // instead of minting an ADULT "Viewer".
+        if (name.isBlank()) return null
+        if (data.str("viewerSyncId").length > 128) return null
+        val maturityRaw = data.str("viewerMaturity")
         val maturity = ViewerMaturity.entries.firstOrNull {
-            it.name == data.str("viewerMaturity")
-        } ?: ViewerMaturity.ADULT
+            it.name == maturityRaw
+        } ?: return null
         // Ambiguous existing name+maturity: hold, do not duplicate.
         if (name.isNotBlank() && siblings.any {
                 normalizedName(it.name) == normalizedName(name) &&
@@ -1457,7 +1493,7 @@ object BridgeSync {
         val created = ViewerProfile(
             id = java.util.UUID.randomUUID().toString(),
             serverProfileId = profile.id,
-            name = name.ifBlank { "Viewer" },
+            name = name,
             avatar = ViewerAvatars.suggest(siblings),
             maturity = maturity,
             isDefault = siblings.isEmpty(),
@@ -1576,7 +1612,8 @@ object BridgeSync {
             }
 
         val currentFavoritesByIdentity = snapshot.favorites.associateBy {
-            "${it.type.name}|${it.itemId}|${normalizedName(it.name)}"
+            "${it.profileId}|${it.viewerId}|${it.type.name}|" +
+                "${it.itemId}|${normalizedName(it.name)}"
         }
         val favorites = if (snapshot.profiles.isEmpty()) {
             snapshot.favorites
@@ -1592,23 +1629,24 @@ object BridgeSync {
                     ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentFavoritesByIdentity[
-                        "${type.name}|${data.str("itemId")}|" +
+                        "${profile.id}|${viewer.id}|${type.name}|" +
+                            "${data.str("itemId")}|" +
                             normalizedName(data.str("name"))
                     ]
                     mark("favorites", record.id)
                     FavItem(
                         profileId = profile.id,
                         type = type,
-                        itemId = data.str("itemId"),
-                        name = data.str("name"),
+                        itemId = data.str("itemId").take(128),
+                        name = data.str("name").take(300),
                         icon = sanitizeArtUrl(data.str("icon"))
                             .ifBlank { current?.icon.orEmpty() },
-                        ext = data.str("ext"),
+                        ext = data.str("ext").take(16),
                         // Local-only: a synced record never carries it.
                         directUrl = current?.directUrl.orEmpty(),
                         addedAt = data.long("addedAt").takeIf { it > 0 }
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
@@ -1631,7 +1669,8 @@ object BridgeSync {
         }
 
         val currentHistoryByIdentity = snapshot.history.associateBy {
-            "${it.type.name}|${it.itemId}|${normalizedName(it.name)}"
+            "${it.profileId}|${it.viewerId}|${it.type.name}|" +
+                "${it.itemId}|${normalizedName(it.name)}"
         }
         val history = if (snapshot.profiles.isEmpty()) {
             snapshot.history
@@ -1647,25 +1686,26 @@ object BridgeSync {
                     ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentHistoryByIdentity[
-                        "${type.name}|${data.str("itemId")}|" +
+                        "${profile.id}|${viewer.id}|${type.name}|" +
+                            "${data.str("itemId")}|" +
                             normalizedName(data.str("name"))
                     ]
                     mark("history", record.id)
                     HistoryItem(
                         profileId = profile.id,
                         type = type,
-                        itemId = data.str("itemId"),
-                        name = data.str("name"),
+                        itemId = data.str("itemId").take(128),
+                        name = data.str("name").take(300),
                         icon = sanitizeArtUrl(data.str("icon"))
                             .ifBlank { current?.icon.orEmpty() },
-                        ext = data.str("ext"),
+                        ext = data.str("ext").take(16),
                         directUrl = current?.directUrl.orEmpty(),
                         watchedAt = data.long("watchedAt").takeIf { it > 0 }
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
                         finished = data["finished"]?.jsonPrimitive?.booleanOrNull,
                         positionMs = data.long("positionMs"),
                         durationMs = data.long("durationMs"),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
@@ -1685,7 +1725,8 @@ object BridgeSync {
         }
 
         val currentContinueByIdentity = snapshot.continueWatching.associateBy {
-            "${it.type.name}|${it.itemId}|${it.episodeId}|${normalizedName(it.title)}"
+            "${it.profileId}|${it.viewerId}|${it.type.name}|" +
+                "${it.itemId}|${it.episodeId}|${normalizedName(it.title)}"
         }
         val continueWatching = if (snapshot.profiles.isEmpty()) {
             snapshot.continueWatching
@@ -1701,7 +1742,8 @@ object BridgeSync {
                     ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentContinueByIdentity[
-                        "${type.name}|${data.str("itemId")}|" +
+                        "${profile.id}|${viewer.id}|${type.name}|" +
+                            "${data.str("itemId")}|" +
                             "${data.str("episodeId")}|" +
                             normalizedName(data.str("title"))
                     ]
@@ -1712,19 +1754,19 @@ object BridgeSync {
                             "${type.name}_${data.str("itemId")}_" +
                                 data.str("episodeId")
                         },
-                        title = data.str("title"),
+                        title = data.str("title").take(300),
                         icon = sanitizeArtUrl(data.str("icon"))
                             .ifBlank { current?.icon.orEmpty() },
                         type = type,
-                        itemId = data.str("itemId"),
-                        episodeId = data.str("episodeId"),
-                        ext = data.str("ext"),
+                        itemId = data.str("itemId").take(128),
+                        episodeId = data.str("episodeId").take(128),
+                        ext = data.str("ext").take(16),
                         directUrl = current?.directUrl.orEmpty(),
                         positionMs = data.long("positionMs"),
                         durationMs = data.long("durationMs"),
                         updatedAt = data.long("updatedAtMs").takeIf { it > 0 }
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
@@ -1772,7 +1814,8 @@ object BridgeSync {
             snapshot.watched
         } else {
             val currentByIdentity = snapshot.watched.associateBy {
-                "${it.type.name}|${it.itemId}|${normalizedName(it.name)}"
+                "${it.profileId}|${it.viewerId}|${it.type.name}|" +
+                    "${it.itemId}|${normalizedName(it.name)}"
             }
             watchedRecords.filter { !it.deleted }
                 .sortedByDescending {
@@ -1787,25 +1830,26 @@ object BridgeSync {
                     ) ?: return@mapNotNull null
                     val type = contentType(data.str("type"))
                     val current = currentByIdentity[
-                        "${type.name}|${data.str("itemId")}|" +
+                        "${profile.id}|${viewer.id}|${type.name}|" +
+                            "${data.str("itemId")}|" +
                             normalizedName(data.str("name"))
                     ]
                     mark("settings", record.id)
                     FavItem(
                         profileId = profile.id,
                         type = type,
-                        itemId = data.str("itemId"),
-                        name = data.str("name"),
+                        itemId = data.str("itemId").take(128),
+                        name = data.str("name").take(300),
                         icon = sanitizeArtUrl(data.str("icon"))
                             .ifBlank { current?.icon.orEmpty() },
-                        ext = data.str("ext"),
+                        ext = data.str("ext").take(16),
                         directUrl = current?.directUrl.orEmpty(),
                         addedAt = data.long("addedAt")
                             .takeIf { it > 0 }
                             ?: BridgeCrypto.timestampMs(
                                 record.updatedAt,
                             ),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                         isAdult = data.bool("isAdult"),
                         viewerId = viewer.id,
                         canonicalId = data.str("canonicalId")
@@ -1900,7 +1944,7 @@ object BridgeSync {
                     HiddenCategory(
                         profileId = profile.id,
                         type = contentType(data.str("type")),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                     )
                 }.distinct() + orphanRows(
                     snapshot.hiddenCategories,
@@ -1934,13 +1978,13 @@ object BridgeSync {
                     TasteEntry(
                         profileId = profile.id,
                         type = contentType(data.str("type")),
-                        itemId = data.str("itemId"),
-                        name = data.str("name"),
+                        itemId = data.str("itemId").take(128),
+                        name = data.str("name").take(300),
                         icon = sanitizeArtUrl(data.str("icon")),
                         genre = data.str("genre"),
                         cast = data.str("cast"),
                         director = data.str("director"),
-                        categoryId = data.str("categoryId"),
+                        categoryId = data.str("categoryId").take(128),
                         signal = runCatching {
                             TasteSignal.valueOf(data.str("signal"))
                         }.getOrDefault(TasteSignal.LIKE),

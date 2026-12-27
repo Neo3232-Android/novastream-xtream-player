@@ -16,6 +16,7 @@ import android.os.StatFs
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.neo.novastream.data.ConnectionBudget
+import com.neo.novastream.data.CredentialRedirect
 import com.neo.novastream.data.Crypto
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.RecordingJob
@@ -39,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -228,6 +230,24 @@ object RecordingEngine {
             store.saveRecordingJobs(jobs + created)
         }
         if (job.state != RecordingJobState.SCHEDULED) return
+        // Audit1 #8: never capture early (forged/stale alarm) or
+        // after the window. Early: re-arm. Late: fail honestly.
+        val nowSec = System.currentTimeMillis() / 1000
+        if (nowSec < job.occurrence.captureStartEpochSec - 60) {
+            RecordingEngine.armAlarm(this, job)
+            return
+        }
+        if (nowSec >= job.occurrence.captureEndEpochSec) {
+            updateJob(store, jobId) {
+                it.transition(
+                    RecordingJobState.FAILED,
+                    System.currentTimeMillis(),
+                    failureReason = "Recording window was missed.",
+                )
+            }
+            runCatching { RecordingEngine.scheduleAll(this) }
+            return
+        }
         val nowSec = System.currentTimeMillis() / 1000
         if (occurrence.captureStartEpochSec <= nowSec) {
             startCapture(context, job.id)
@@ -245,6 +265,10 @@ object RecordingEngine {
             job.id.hashCode(),
             Intent(context, RecordingAlarmReceiver::class.java)
                 .setAction(ACTION_START)
+                .setData(android.net.Uri.parse(
+                    "streamora://recording/" +
+                        android.net.Uri.encode(job.id),
+                ))
                 .putExtra(EXTRA_JOB_ID, job.id),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
@@ -279,6 +303,10 @@ object RecordingEngine {
             jobId.hashCode(),
             Intent(context, RecordingAlarmReceiver::class.java)
                 .setAction(ACTION_START)
+                .setData(android.net.Uri.parse(
+                    "streamora://recording/" +
+                        android.net.Uri.encode(jobId),
+                ))
                 .putExtra(EXTRA_JOB_ID, jobId),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
@@ -441,26 +469,33 @@ object RecordingEngine {
             }
 }
 
-/** Alarm + boot entry: re-arm rules, start due captures. */
+/** Boot entry (exported, system broadcasts only): re-arm rules. */
+class RecordingBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            return
+        }
+        val app = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                RecordingEngine.scheduleAll(app)
+            } catch (_: Exception) {
+                // Next app launch re-arms again.
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+/** Alarm entry (NOT exported): start a due capture. Audit1 #8. */
 class RecordingAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
         when (intent.action) {
-            Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
-            -> {
-                val pending = goAsync()
-                CoroutineScope(SupervisorJob() + Dispatchers.IO)
-                    .launch {
-                        try {
-                            RecordingEngine.scheduleAll(app)
-                        } catch (_: Exception) {
-                            // Next app launch re-arms again.
-                        } finally {
-                            pending.finish()
-                        }
-                    }
-            }
             RecordingEngine.ACTION_START -> {
                 val jobId = intent.getStringExtra(
                     RecordingEngine.EXTRA_JOB_ID,
@@ -527,6 +562,10 @@ object RecordingNotifications {
             job.id.hashCode() + 2,
             Intent(context, RecordingCaptureService::class.java)
                 .setAction(RecordingEngine.ACTION_STOP)
+                .setData(android.net.Uri.parse(
+                    "streamora://recording-stop/" +
+                        android.net.Uri.encode(job.id),
+                ))
                 .putExtra(RecordingEngine.EXTRA_JOB_ID, job.id),
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
@@ -611,6 +650,24 @@ class RecordingCaptureService : Service() {
             return START_NOT_STICKY
         }
         synchronized(lock) { latestStartId = startId }
+        // Audit2 #7: satisfy the FGS contract immediately, before
+        // any async job/rule check can early-return. Capture
+        // replaces this notification (same id) with the real one.
+        runCatching {
+            startForegroundCompat(
+                NOTIF_ID,
+                RecordingNotifications.recording(
+                    this,
+                    RecordingJob(
+                        id = jobId.ifBlank { "none" },
+                        occurrence = RecordingOccurrence(
+                            "", "", "Recording", 0, 0, 0, 0,
+                        ),
+                    ),
+                    0,
+                ),
+            )
+        }
         if (jobId.isBlank() ||
             synchronized(lock) { active.containsKey(jobId) }
         ) {
@@ -672,6 +729,17 @@ class RecordingCaptureService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    /** Audit2 #7: dataSync FGS time budget exhausted. Cancel
+     *  captures (their NonCancellable finalization persists the
+     *  outcome) instead of being killed mid-write. */
+    @androidx.annotation.RequiresApi(35)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        synchronized(lock) { active.values.toList() }
+            .forEach { it.cancel() }
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -800,6 +868,9 @@ class RecordingCaptureService : Service() {
         }
         lease.close()
         val size = if (file.exists()) file.length() else 0L
+        // Audit2 #7: a cancelled capture must still persist its
+        // final state and roll weekly rules forward.
+        withContext(NonCancellable) {
         updateJob(store, jobId) { current ->
             val now = System.currentTimeMillis()
             when {
@@ -821,6 +892,7 @@ class RecordingCaptureService : Service() {
         }
         // Weekly rules roll to their next occurrence.
         runCatching { RecordingEngine.scheduleAll(this) }
+        }
     }
 
     private class RecordingFailure(message: String) :
@@ -886,6 +958,8 @@ class RecordingCaptureService : Service() {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .addInterceptor(CredentialRedirect.interceptor())
         .build()
 
     private fun request(

@@ -178,10 +178,19 @@ object NetworkMonitor {
         listeners.remove(listener)
     }
 
+    private val mainHandler = android.os.Handler(
+        android.os.Looper.getMainLooper(),
+    )
+
     private fun publish(next: NetSnapshot) {
         if (next == snapshot) return
         snapshot = next
-        listeners.forEach { runCatching { it(next) } }
+        // Audit2 #16: ConnectivityManager callbacks arrive on a
+        // binder thread; listeners touch ExoPlayer/Compose and
+        // must run on main.
+        mainHandler.post {
+            listeners.forEach { runCatching { it(next) } }
+        }
     }
 
     /** Pure capabilities -> snapshot mapping (unit-tested). */

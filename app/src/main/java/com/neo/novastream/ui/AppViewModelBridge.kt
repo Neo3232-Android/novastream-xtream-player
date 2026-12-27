@@ -185,37 +185,73 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
         allFavGroups = applied.favGroups
         allTaste = applied.tasteSignals
         allViewers = applied.viewers
-        if (applied.profiles.isNotEmpty() &&
+        val profilesChanged = applied.profiles.isNotEmpty() &&
             applied.profiles != _state.value.profiles
-        ) {
+        if (profilesChanged) {
             _state.update { it.copy(profiles = applied.profiles) }
-            store.saveProfiles(applied.profiles)
         }
         globalSettings = applied.globalSettings
         invalidateContinueHistoryPersist(
             applied.continueWatching, applied.history,
         )
-        if (applied.hiddenCategories !=
+        val hiddenChanged = applied.hiddenCategories !=
             _state.value.hiddenCategories
-        ) {
+        if (hiddenChanged) {
             _state.update {
                 it.copy(
                     hiddenCategories = applied.hiddenCategories,
                 )
             }
-            store.saveHiddenCategories(applied.hiddenCategories)
-            if (_state.value.catalog != null) refreshDerived()
         }
         publishViewerState()
-        store.saveWatched(applied.watched)
-        store.saveFavGroups(applied.favGroups)
-        store.saveTasteSignals(applied.tasteSignals)
-        store.saveFavorites(applied.favorites)
-        store.saveContinueAndHistory(
-            applied.continueWatching, applied.history,
-        )
-        store.saveSettings(applied.globalSettings)
-        store.saveViewerProfiles(applied.viewers)
+        // Audit2 #9: one batch edit; if a local edit landed
+        // while it saved, re-save current state (bounded), so
+        // the apply never overwrites it on disk.
+        var snapshot = applied
+        for (attempt in 0 until 3) {
+            store.saveBridgeBatch(
+                profiles = if (profilesChanged) {
+                    _state.value.profiles
+                } else {
+                    null
+                },
+                hiddenCategories = _state.value.hiddenCategories,
+                watched = allWatched,
+                favGroups = allFavGroups,
+                tasteSignals = allTaste,
+                favorites = allFavorites,
+                continueWatching = allContinue,
+                history = allHistory,
+                settings = globalSettings,
+                viewers = allViewers,
+            )
+            val unchanged =
+                allFavorites == snapshot.favorites &&
+                    allHistory == snapshot.history &&
+                    allContinue == snapshot.continueWatching &&
+                    allWatched == snapshot.watched &&
+                    allFavGroups == snapshot.favGroups &&
+                    allTaste == snapshot.tasteSignals &&
+                    allViewers == snapshot.viewers &&
+                    globalSettings == snapshot.globalSettings &&
+                    _state.value.hiddenCategories ==
+                    snapshot.hiddenCategories
+            if (unchanged) break
+            snapshot = snapshot.copy(
+                favorites = allFavorites,
+                history = allHistory,
+                continueWatching = allContinue,
+                watched = allWatched,
+                favGroups = allFavGroups,
+                tasteSignals = allTaste,
+                viewers = allViewers,
+                globalSettings = globalSettings,
+                hiddenCategories = _state.value.hiddenCategories,
+            )
+        }
+        if (hiddenChanged && _state.value.catalog != null) {
+            refreshDerived()
+        }
     } finally {
         sync.applying = false
     }

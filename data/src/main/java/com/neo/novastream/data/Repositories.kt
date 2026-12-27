@@ -418,6 +418,7 @@ interface SyncRepository {
     suspend fun syncNow(
         code: String,
         localState: BridgeState,
+        requireExisting: Boolean = false,
     ): BridgeSyncResult
 }
 
@@ -434,5 +435,8 @@ class DefaultSyncRepository(
     override suspend fun syncNow(
         code: String,
         localState: BridgeState,
-    ): BridgeSyncResult = client.syncNow(code, localState)
+        requireExisting: Boolean,
+    ): BridgeSyncResult = client.syncNow(
+        code, localState, requireExisting = requireExisting,
+    )
 }

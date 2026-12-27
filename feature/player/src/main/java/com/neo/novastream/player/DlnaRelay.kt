@@ -107,6 +107,28 @@ object DlnaRelay {
         }
     }
 
+    /** Range against unknown total: start/end as asked
+     *  (end = Long.MAX_VALUE for open-ended), null if invalid
+     *  or suffix form (needs total). Pure. Audit2 #24. */
+    fun parseRangeUnknown(header: String?): ByteRange? {
+        if (header.isNullOrBlank()) return null
+        val spec = header.trim()
+            .removePrefix("bytes=").substringBefore(',').trim()
+        val dash = spec.indexOf('-')
+        if (dash <= 0) return null
+        val start = spec.substring(0, dash).trim()
+            .toLongOrNull() ?: return null
+        if (start < 0L) return null
+        val endPart = spec.substring(dash + 1).trim()
+        val end = if (endPart.isEmpty()) {
+            Long.MAX_VALUE
+        } else {
+            endPart.toLongOrNull() ?: return null
+        }
+        if (end < start) return null
+        return ByteRange(start, end)
+    }
+
     /** contentFeatures.dlna.org value matching our protocolInfo.
      *  OP=11 = time seek AND byte seek; OP=01 told Samsung time
      *  seek was off and it rejected REL_TIME Seek (v1.2.97). */
@@ -754,10 +776,37 @@ object DlnaRelay {
         Thread(runnable, "dlna-relay").apply { isDaemon = true }
     }
 
-    /** One upstream fetch at a time: max-1 accounts reject a
-     *  second connection, and the TV's newest request (seek,
-     *  probe-then-play) is always the one that matters. */
-    private val activeCall = AtomicReference<Call?>(null)
+    /** Audit2 #24: TV upstream calls tracked as a set — a new
+     *  TV request must not cancel the stream already playing.
+     *  Capped; oldest cancelled only beyond the cap. Clip
+     *  probes use their own slot and never touch TV streams. */
+    private val activeCalls =
+        java.util.Collections.newSetFromMap(
+            java.util.concurrent.ConcurrentHashMap<Call, Boolean>(),
+        )
+    private val activeCallOrder =
+        java.util.concurrent.ConcurrentLinkedQueue<Call>()
+    private val probeCall = AtomicReference<Call?>(null)
+
+    private fun registerActive(call: Call) {
+        activeCalls.add(call)
+        activeCallOrder.add(call)
+        while (activeCalls.size > 4) {
+            val oldest = activeCallOrder.poll() ?: break
+            if (activeCalls.remove(oldest) && oldest !== call) {
+                runCatching { oldest.cancel() }
+            }
+        }
+    }
+
+    private fun cancelAllActive() {
+        probeCall.getAndSet(null)?.let {
+            runCatching { it.cancel() }
+        }
+        activeCalls.forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
+        activeCallOrder.clear()
+    }
 
     /**
      * Single-claim ownership store (audit2 #1): exactly one
@@ -1128,7 +1177,9 @@ object DlnaRelay {
             serverSocket?.let { runCatching { it.close() } }
             clientSockets.forEach { runCatching { it.close() } }
             clientSockets.clear()
-            val socket = ServerSocket(0)
+            val socket = ServerSocket(
+                0, 50, java.net.InetAddress.getByName(lanIp),
+            )
             serverSocket = socket
             advertisedHostPort = "$lanIp:${socket.localPort}"
             log("Network changed: relay moved to $advertisedHostPort")
@@ -1225,8 +1276,10 @@ object DlnaRelay {
         isLive: Boolean,
         tvHost: String = "",
     ): Session? {
-        stop()
+        // Audit2 #24: check LAN first — a failed check must
+        // not kill a working cast.
         val lanIp = lanAddress(tvHost) ?: return null
+        stop()
         val cleanExt = ext.lowercase().filter { it.isLetterOrDigit() }
             .ifBlank {
                 upstreamUrl.substringBefore('?')
@@ -1257,7 +1310,9 @@ object DlnaRelay {
             lastPositionMs = 0L
             lastDurationMs = 0L
             startedAtMs = System.currentTimeMillis()
-            val socket = ServerSocket(0)
+            val socket = ServerSocket(
+                0, 50, java.net.InetAddress.getByName(lanIp),
+            )
             serverSocket = socket
             val port = socket.localPort
             advertisedHostPort = "$lanIp:$port"
@@ -1287,9 +1342,7 @@ object DlnaRelay {
             castStartedAtMs = 0L
             lastSeekAtMs = 0L
             discardWarmedLive()
-            activeCall.getAndSet(null)?.let {
-                runCatching { it.cancel() }
-            }
+            cancelAllActive()
             serverSocket?.let { runCatching { it.close() } }
             clientSockets.forEach { runCatching { it.close() } }
             clientSockets.clear()
@@ -1414,7 +1467,7 @@ object DlnaRelay {
             runCatching { requestBuilder.header(name, value) }
         }
         val call = relayClient.newCall(requestBuilder.build())
-        activeCall.getAndSet(call)?.let { previous ->
+        probeCall.getAndSet(call)?.let { previous ->
             if (previous !== call) runCatching { previous.cancel() }
         }
         return runCatching {
@@ -1423,6 +1476,15 @@ object DlnaRelay {
                 if (total > 0L) probedLength = total
                 if (!resp.isSuccessful) return@use null
                 if (start > 0L && resp.code != 206) return@use null
+                if (resp.code == 206) {
+                    val rangeStart = resp.header("Content-Range")
+                        ?.substringAfter("bytes ", "")
+                        ?.substringBefore('-')?.trim()
+                        ?.toLongOrNull()
+                    if (rangeStart != null && rangeStart != start) {
+                        return@use null
+                    }
+                }
                 val body = resp.body ?: return@use null
                 val cap = (endInclusive - start + 1)
                     .coerceIn(1L, 8_388_608L).toInt()
@@ -1735,9 +1797,7 @@ object DlnaRelay {
                 runCatching { requestBuilder.header(name, value) }
             }
             val call = relayClient.newCall(requestBuilder.build())
-            activeCall.getAndSet(call)?.let { previous ->
-                if (previous !== call) runCatching { previous.cancel() }
-            }
+            registerActive(call)
             val response = try {
                 call.execute()
             } catch (e: Exception) {
@@ -1795,9 +1855,7 @@ object DlnaRelay {
             runCatching { requestBuilder.header(name, value) }
         }
         val call = relayClient.newCall(requestBuilder.build())
-        activeCall.getAndSet(call)?.let { previous ->
-            if (previous !== call) runCatching { previous.cancel() }
-        }
+        registerActive(call)
         return call
     }
 
@@ -1984,9 +2042,7 @@ object DlnaRelay {
                 requestBuilder.header("Range", rangeHeader)
         }
         val call = relayClient.newCall(requestBuilder.build())
-        activeCall.getAndSet(call)?.let { previous ->
-            if (previous !== call) runCatching { previous.cancel() }
-        }
+        registerActive(call)
         val response = try {
             call.execute()
         } catch (e: Exception) {
@@ -2047,7 +2103,14 @@ object DlnaRelay {
             }
             val mime = Dlna.mimeFor(url, up.ext)
             val total = if (url == up.url) probedLength else -1L
+            // Audit2 #24: unknown total still honours the
+            // range (206 + Content-Range /*), never a 200 slice.
             val wanted = parseRange(rangeHeader, total)
+                ?: if (total <= 0L) {
+                    parseRangeUnknown(rangeHeader)
+                } else {
+                    null
+                }
             if (wanted != null && wanted.start > wanted.endInclusive) {
                 writeSimple(output, 416, "Range Not Satisfiable")
                 return true
@@ -2067,8 +2130,17 @@ object DlnaRelay {
                     status = 206
                     statusText = "Partial Content"
                     serveLength = body.contentLength()
+                    val end = if (
+                        wanted.endInclusive == Long.MAX_VALUE
+                    ) {
+                        wanted.start +
+                            body.contentLength().coerceAtLeast(1L) - 1
+                    } else {
+                        wanted.endInclusive
+                    }
                     contentRange = resp.header("Content-Range")
-                        ?: "bytes ${wanted.start}-${wanted.endInclusive}/$total"
+                        ?: "bytes ${wanted.start}-$end/" +
+                        if (total > 0L) "$total" else "*"
                 }
                 wanted != null -> {
                     // Server ignored Range and sent the whole
@@ -2077,9 +2149,23 @@ object DlnaRelay {
                     status = 206
                     statusText = "Partial Content"
                     skip = wanted.start
-                    serveLength = wanted.length
+                    serveLength = if (
+                        wanted.endInclusive == Long.MAX_VALUE
+                    ) {
+                        -1L
+                    } else {
+                        wanted.length
+                    }
+                    val endText = if (
+                        wanted.endInclusive == Long.MAX_VALUE
+                    ) {
+                        "*"
+                    } else {
+                        "${wanted.endInclusive}"
+                    }
                     contentRange =
-                        "bytes ${wanted.start}-${wanted.endInclusive}/$total"
+                        "bytes ${wanted.start}-$endText/" +
+                        if (total > 0L) "$total" else "*"
                     log("Server ignored Range; slicing on phone")
                 }
                 else -> {
@@ -2089,8 +2175,10 @@ object DlnaRelay {
             val chunked = !isHead && serveLength < 0L
             writeHeaders(
                 output, status, statusText, mime,
-                if (isHead) total.coerceAtLeast(0L) else serveLength,
+                // HEAD unknown total: omit length, never 0.
+                if (isHead) total else serveLength,
                 contentRange, up.isLive,
+                headOnly = isHead,
             )
             if (isHead) {
                 output.flush()
@@ -2177,13 +2265,14 @@ object DlnaRelay {
         contentRange: String?,
         isLive: Boolean,
         connectionClose: Boolean = false,
+        headOnly: Boolean = false,
     ) {
         val head = buildString {
             append("HTTP/1.1 $status $statusText\r\n")
             append("Content-Type: $mime\r\n")
             if (contentLength >= 0L) {
                 append("Content-Length: $contentLength\r\n")
-            } else {
+            } else if (!headOnly) {
                 append("Transfer-Encoding: chunked\r\n")
             }
             // Live advertises byte ranges over its finite

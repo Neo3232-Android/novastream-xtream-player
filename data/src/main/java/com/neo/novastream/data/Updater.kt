@@ -19,6 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -56,6 +58,10 @@ data class ReleaseInfo(
 // session install; split is audit item 10, not this fix.
 @Suppress("LargeClass")
 object Updater {
+
+    // Audit1 #9: serialize APK writers. Cancel-then-retap must
+    // never run two writers on the same .part/segments.
+    private val downloadMutex = Mutex()
 
     // Public download-only repo (no source); code repo is private.
     private const val HTTP_FORBIDDEN = 403
@@ -374,6 +380,14 @@ object Updater {
      * loop on bad bytes. Progress 0..100, seeded from disk.
      */
     suspend fun downloadApk(
+        context: Context,
+        release: ReleaseInfo,
+        onProgress: (Int) -> Unit,
+    ): File? = downloadMutex.withLock {
+        downloadApkLocked(context, release, onProgress)
+    }
+
+    private suspend fun downloadApkLocked(
         context: Context,
         release: ReleaseInfo,
         onProgress: (Int) -> Unit,
@@ -782,12 +796,20 @@ object Updater {
         val resolver = context.contentResolver
         val collection =
             MediaStore.Downloads.EXTERNAL_CONTENT_URI
-        // Remove our previous copy of the same name.
+        // Remove only OUR previous copy: exact name, exact
+        // Download/Streamora path, owned by this package
+        // (Audit1 #9 — never a LIKE sweep over other files).
         resolver.delete(
             collection,
             "${MediaStore.Downloads.DISPLAY_NAME}=? AND " +
-                "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-            arrayOf(displayName, "%Streamora%"),
+                "${MediaStore.Downloads.OWNER_PACKAGE_NAME}=? AND " +
+                "(${MediaStore.Downloads.RELATIVE_PATH}=? OR " +
+                "${MediaStore.Downloads.RELATIVE_PATH}=?)",
+            arrayOf(
+                displayName, context.packageName,
+                Environment.DIRECTORY_DOWNLOADS + "/Streamora",
+                Environment.DIRECTORY_DOWNLOADS + "/Streamora/",
+            ),
         )
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
@@ -841,7 +863,6 @@ object Updater {
         file: File,
         targetVersion: String = "",
         onProgress: (Int) -> Unit = {},
-        onFinished: (Boolean) -> Unit = {},
     ): InstallResult =
         withContext(Dispatchers.IO) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
@@ -906,6 +927,7 @@ object Updater {
                 onProgress(InstallStatusPolicy.STAGING_BAND)
                 InstallResult.Launched(-1)
             }.getOrElse { e ->
+                if (e is CancellationException) throw e
                 val reason = e.message?.takeIf {
                     it.isNotBlank()
                 } ?: e.javaClass.simpleName

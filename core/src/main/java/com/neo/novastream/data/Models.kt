@@ -155,7 +155,18 @@ data class StreamItem(
      * rest with the catalog cache and it is never logged/synced.
      */
     val stalkerCmd: String = "",
-)
+    /** Audit2 #14: every category the panel lists this item in
+     *  (category_ids); [categoryId] stays the first for compat. */
+    val categoryIds: List<String> = emptyList(),
+) {
+    fun belongsToCategory(id: String): Boolean =
+        categoryId == id || id in categoryIds
+
+    /** All category ids, primary first, de-duplicated. */
+    fun allCategoryIds(): List<String> =
+        (listOf(categoryId) + categoryIds)
+            .filter { it.isNotBlank() }.distinct()
+}
 
 @androidx.compose.runtime.Immutable
 @Serializable

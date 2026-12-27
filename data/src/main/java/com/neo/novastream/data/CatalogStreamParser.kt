@@ -24,6 +24,11 @@ class InvalidCatalogDataException(val firstCharClass: String) :
  */
 object CatalogStreamParser {
 
+    /** Audit2 #12: partial parse outcome. [truncated] means the
+     *  body ended early or the item cap dropped rows — the caller
+     *  must not mark such a catalog fresh. */
+    data class ParseResult<T>(val items: List<T>, val truncated: Boolean)
+
     private const val MAX_NAME = 300
     private const val MAX_URL = 1_000
     private const val MAX_CAST = 640
@@ -34,28 +39,54 @@ object CatalogStreamParser {
     private const val MAX_ITEMS = 250_000
     private const val MAX_CATEGORIES = 20_000
 
-    fun parseCategories(input: InputStream, type: ContentType): List<Category> {
+    fun parseCategories(input: InputStream, type: ContentType): List<Category> =
+        parseCategoriesResult(input, type).items
+
+    fun parseCategoriesResult(
+        input: InputStream,
+        type: ContentType,
+    ): ParseResult<Category> {
         val out = ArrayList<Category>()
         val seen = HashSet<String>()
-        readObjects(input) { fields, _ ->
-            val id = fields["category_id"].orEmpty().ifBlank { fields["id"].orEmpty() }
-            val name = fields["category_name"].orEmpty().ifBlank { fields["name"].orEmpty() }
-            if (out.size < MAX_CATEGORIES && id.isNotBlank() &&
-                name.isNotBlank() && seen.add(id.take(128))
-            ) {
-                out.add(Category(id.take(128), name.take(MAX_NAME), type))
+        var dropped = false
+        try {
+            readObjects(input) { fields, _ ->
+                val id = fields["category_id"].orEmpty().ifBlank { fields["id"].orEmpty() }
+                val name = fields["category_name"].orEmpty().ifBlank { fields["name"].orEmpty() }
+                if (id.isNotBlank() && name.isNotBlank() &&
+                    seen.add(id.take(128))
+                ) {
+                    if (out.size < MAX_CATEGORIES) {
+                        out.add(Category(id.take(128), name.take(MAX_NAME), type))
+                    } else {
+                        dropped = true
+                    }
+                }
             }
+        } catch (e: InvalidCatalogDataException) {
+            if (out.isEmpty() || !e.firstCharClass.contains("truncated")) {
+                throw e
+            }
+            return ParseResult(out, truncated = true)
         }
-        return out
+        return ParseResult(out, truncated = dropped)
     }
 
-    fun parseStreams(input: InputStream, type: ContentType): List<StreamItem> {
+    fun parseStreams(input: InputStream, type: ContentType): List<StreamItem> =
+        parseStreamsResult(input, type).items
+
+    fun parseStreamsResult(
+        input: InputStream,
+        type: ContentType,
+    ): ParseResult<StreamItem> {
         val out = ArrayList<StreamItem>()
         val seen = HashSet<String>()
+        var dropped = false
         val internPool = HashMap<String, String>()
         fun intern(s: String): String =
             if (s.isEmpty()) s else internPool.getOrPut(s) { s }
 
+        try {
         readObjects(input) { f, castNames ->
             val id = when (type) {
                 ContentType.SERIES ->
@@ -64,9 +95,13 @@ object CatalogStreamParser {
                 else -> f["stream_id"].orEmpty().ifBlank { f["id"].orEmpty() }
             }
             val name = f["name"].orEmpty().ifBlank { f["title"].orEmpty() }
-            if (out.size >= MAX_ITEMS || id.isBlank() || name.isBlank() ||
+            if (id.isBlank() || name.isBlank() ||
                 !seen.add(id.take(128))
             ) return@readObjects
+            if (out.size >= MAX_ITEMS) {
+                dropped = true
+                return@readObjects
+            }
             // Cast/director NAMES stay in list items (capped 8, interned)
             // so the people index can answer actor taps instantly.
             val cast = CatalogQuery.parseCastNames(
@@ -85,6 +120,14 @@ object CatalogStreamParser {
                     categoryId = intern(
                         f["category_id"].orEmpty().ifBlank { f["category_ids"].orEmpty() }
                     ),
+                    categoryIds = f["category_ids_all"].orEmpty()
+                        .split(',').map { intern(it.trim()) }
+                        .filter { it.isNotBlank() }.distinct(),
+                    directUrl = f["direct_source"].orEmpty()
+                        .takeIf {
+                            it.startsWith("http://", true) ||
+                                it.startsWith("https://", true)
+                        }.orEmpty().take(2_048),
                     type = type,
                     ext = intern(f["container_extension"].orEmpty().take(16)),
                     rating = CatalogQuery.normalizeRating(
@@ -115,7 +158,13 @@ object CatalogStreamParser {
                 )
             )
         }
-        return out
+        } catch (e: InvalidCatalogDataException) {
+            if (out.isEmpty() || !e.firstCharClass.contains("truncated")) {
+                throw e
+            }
+            return ParseResult(out, truncated = true)
+        }
+        return ParseResult(out, truncated = dropped)
     }
 
     /** TMDB backdrop paths ("/abc.jpg") become w1280 URLs; full URLs pass. */
@@ -132,17 +181,17 @@ object CatalogStreamParser {
 
     private fun isTruthy(raw: String?): Boolean {
         val s = raw?.trim()?.lowercase().orEmpty()
-        return s == "1" || s == "true" || s == "yes" || s == "on"
+        return s == "1" || s == "1.0" || s == "true" || s == "yes" ||
+            s == "on" || s == "y" || s == "t"
     }
 
     private fun parseDoubleLoose(raw: String?): Double? {
         val s = raw?.trim().orEmpty()
         if (s.isEmpty()) return null
         s.toDoubleOrNull()?.let { return it }
-        // "7.5/10", "75%", "7,5" and friends.
-        val cleaned = s.replace(',', '.')
-            .filter { it.isDigit() || it == '.' || it == '-' }
-        return cleaned.toDoubleOrNull()
+        // Audit2 #15: "7.5/10" is 7.5, "75%" is 7.5/10, "7,5" is 7.5.
+        val v = JsonUtil.ratingDouble(s)
+        return if (v != 0.0) v else null
     }
 
     private fun parseLongLoose(raw: String?): Long? {
@@ -150,8 +199,23 @@ object CatalogStreamParser {
         if (s.isEmpty()) return null
         s.toLongOrNull()?.let { return it }
         s.toDoubleOrNull()?.let { return it.toLong() }
-        val digits = s.filter { it.isDigit() }
-        return digits.toLongOrNull()
+        // Audit2 #15: date strings become epoch seconds, never
+        // glued digits ("2024-01-15" != 20240115).
+        for (f in listOf(
+            "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd", "dd-MM-yyyy",
+        )) {
+            try {
+                val sdf = java.text.SimpleDateFormat(
+                    f, java.util.Locale.US,
+                )
+                sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                sdf.isLenient = false
+                return (sdf.parse(s)?.time ?: 0L) / 1000
+            } catch (_: Exception) {
+                // try next format
+            }
+        }
+        return null
     }
 
     // ------------------------------------------------------------------
@@ -190,7 +254,7 @@ object CatalogStreamParser {
         "container_extension", "rating", "rating_5based", "added", "added_at", "last_modified",
         "genre", "releaseDate", "release_date", "youtube_trailer",
         "tv_archive", "tv_archive_duration", "epg_channel_id", "is_adult",
-        "backdrop_path", "tmdb_id", "imdb_id", "imdb", "tmdb",
+        "backdrop_path", "direct_source", "tmdb_id", "imdb_id", "imdb", "tmdb",
         "tmdbid", "imdbid", "themoviedb_id", "imdb_code", "tmdb_code",
     )
 
@@ -354,8 +418,12 @@ object CatalogStreamParser {
                         }
                     }
                     lowerKey == "category_ids" -> {
-                        val first = readScalarCoerced().orEmpty()
-                        if (first.isNotBlank()) fields["category_ids"] = first
+                        val all = readScalarList()
+                        if (all.isNotEmpty()) {
+                            fields["category_ids"] = all.first()
+                            fields["category_ids_all"] =
+                                all.joinToString(",")
+                        }
                     }
                     lowerKey in WANTED_FIELDS -> {
                         val value = readScalarCoerced()
@@ -536,6 +604,28 @@ object CatalogStreamParser {
                         raw.equals("false", true) -> "0"
                         else -> raw
                     }
+                }
+            }
+        }
+
+        /** All scalars of an array value (category_ids). */
+        fun readScalarList(): List<String> {
+            skipWhitespace()
+            if (peek() != '['.code) {
+                return listOfNotNull(readScalarCoerced())
+                    .filter { it.isNotBlank() }
+            }
+            next()
+            val out = ArrayList<String>()
+            while (true) {
+                skipWhitespace()
+                when (peek()) {
+                    ']'.code -> { next(); return out }
+                    -1 -> return out
+                    ','.code, ';'.code -> next()
+                    else -> readScalarCoerced()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { if (out.size < 64) out.add(it) }
                 }
             }
         }

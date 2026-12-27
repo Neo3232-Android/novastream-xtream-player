@@ -2368,7 +2368,7 @@ internal fun WatchTogetherJoinDialog(
                         )
                         else -> {
                             Text(
-                                if (WatchTogether.isUnambiguous(candidates)) {
+                                if (WatchTogether.isUnambiguous(candidates, identity)) {
                                     "Matched in your catalog:"
                                 } else {
                                     "Which one is “${identity.title}” in your catalog?"

@@ -739,8 +739,12 @@ object WatchTogether {
         // Dedupe same title copies, preferring FHD (never 4K if lighter).
         val byTitle = LinkedHashMap<String, Candidate>()
         for (candidate in scored.sortedByDescending { it.score }) {
+            // Audit2 #32: year in the dedupe key — a remake
+            // must not replace the correct-year copy.
             val key = CatalogQuery.titleKey(candidate.item.name)
-                .ifBlank { candidate.item.id }
+                .ifBlank { candidate.item.id } + "|" +
+                (CatalogQuery.yearOf(candidate.item)?.toString()
+                    ?: "")
             val existing = byTitle[key]
             if (existing == null ||
                 SmartCollections.qualityRank(candidate.item.name) <
@@ -752,9 +756,22 @@ object WatchTogether {
         return byTitle.values.sortedByDescending { it.score }.take(limit)
     }
 
-    /** True when the top match is clear enough to auto-pick. */
-    fun isUnambiguous(candidates: List<Candidate>): Boolean {
+    /** True when the top match is clear enough to auto-pick.
+     *  With [identity], a known year mismatch on the top
+     *  candidate is never unambiguous (audit2 #32). */
+    fun isUnambiguous(
+        candidates: List<Candidate>,
+        identity: Identity? = null,
+    ): Boolean {
         if (candidates.isEmpty()) return false
+        if (identity?.year != null) {
+            val topYear = CatalogQuery.yearOf(candidates[0].item)
+            if (topYear != null && topYear != identity.year &&
+                candidates[0].score < 200.0
+            ) {
+                return false
+            }
+        }
         if (candidates.size == 1) return candidates[0].score >= 80.0
         return candidates[0].score >= 95.0 &&
             candidates[0].score - candidates[1].score >= 15.0

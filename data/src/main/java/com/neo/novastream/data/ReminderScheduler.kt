@@ -41,6 +41,12 @@ object ReminderScheduler {
         reminder: EpgReminder,
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java)
+            .setData(
+                android.net.Uri.parse(
+                    "streamora://reminder/" +
+                        android.net.Uri.encode(reminder.id),
+                ),
+            )
             .apply {
                 putExtra(ReminderReceiver.EXTRA_CHANNEL, reminder.channelName)
                 putExtra(ReminderReceiver.EXTRA_TITLE, reminder.programTitle)

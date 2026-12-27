@@ -225,8 +225,13 @@ object CrossPlatformSync {
      * deleted rows cannot resurrect). Returns the winner.
      */
     fun winner(first: BridgeRecord, second: BridgeRecord): BridgeRecord {
-        if (first.updatedAt != second.updatedAt) {
-            return if (first.updatedAt > second.updatedAt) first else second
+        // Audit2 #30: clamp far-future clocks before comparing;
+        // clamped-equal falls to deviceId, never raw updatedAt.
+        val cap = System.currentTimeMillis() + 86_400_000L
+        val ta = minOf(BridgeCrypto.timestampMs(first.updatedAt), cap)
+        val tb = minOf(BridgeCrypto.timestampMs(second.updatedAt), cap)
+        if (ta != tb) {
+            return if (ta > tb) first else second
         }
         if (first.deviceId != second.deviceId) {
             return if (first.deviceId > second.deviceId) first else second

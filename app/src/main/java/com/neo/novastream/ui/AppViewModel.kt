@@ -389,6 +389,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     ) = catalogRepository.saveBrowseSnapshot(profileId, viewerId, snapshot)
     /** Profile whose catalog is currently published in state. */
     private var catalogProfileId: String = ""
+    /** Audit2 #4: publish generation; async adult-marking of an
+     *  older catalog/profile must never overwrite a newer one. */
+    private var catalogPublishSeq = 0L
+    // Audit2 #5: last collector-accepted value per collection.
+    // A local mutation not yet echoed makes current != accepted;
+    // a differing incoming value then is a stale echo, dropped.
+    private var acceptedFavorites: List<FavItem>? = null
+    private var acceptedSettings: AppSettings? = null
+    private var acceptedFavGroups: List<FavGroup>? = null
+    private var acceptedHidden: List<HiddenCategory>? = null
+    private var acceptedSearchHistory: List<String>? = null
+    private var acceptedWatched: List<FavItem>? = null
+    private var acceptedTaste: List<TasteEntry>? = null
+    private var acceptedReminders: List<EpgReminder>? = null
+
+    private fun <T> echoAcceptable(
+        incoming: T,
+        current: T,
+        lastAccepted: T?,
+    ): Boolean =
+        lastAccepted == null || current == lastAccepted ||
+            incoming == current
     internal var catalogJob: Job? = null
     /** Generation guard: stale loads never touch state/cache again. */
     internal val catalogVm = container.catalogViewModel()
@@ -1161,11 +1183,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.collect { q ->
                 // Full lists stay private; UiState gets only the
                 // active viewer's slice (publishViewerState).
-                allFavorites = q.d
+                if (echoAcceptable(q.d, allFavorites, acceptedFavorites)) {
+                    allFavorites = q.d
+                    acceptedFavorites = q.d
+                }
                 allHistory = authoritativeHistory(q.e)
-                globalSettings = q.c
-                Diagnostics.setEnabled(q.c.diagnosticsEnabled)
-                LocaleSupport.apply(q.c.appLanguage)
+                if (echoAcceptable(q.c, globalSettings, acceptedSettings)) {
+                    globalSettings = q.c
+                    acceptedSettings = q.c
+                }
+                Diagnostics.setEnabled(globalSettings.diagnosticsEnabled)
+                LocaleSupport.apply(globalSettings.appLanguage)
                 coreReady = true
                 // Art-record provider keys need the active
                 // profile before Home snapshot paints.
@@ -1326,12 +1354,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             store.favGroups.collect { list ->
+                if (!echoAcceptable(list, allFavGroups, acceptedFavGroups)) {
+                    return@collect
+                }
                 allFavGroups = list
+                acceptedFavGroups = list
                 publishViewerState()
             }
         }
         viewModelScope.launch {
             store.hiddenCategories.collect { list ->
+                if (!echoAcceptable(
+                        list, _state.value.hiddenCategories, acceptedHidden,
+                    )
+                ) return@collect
+                acceptedHidden = list
                 val before = Visibility.hiddenKeys(
                     _state.value.hiddenCategories, _state.value.activeProfileId,
                 )
@@ -1343,11 +1380,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            store.searchHistory.collect { list -> _state.update { it.copy(searchHistory = list) } }
+            store.searchHistory.collect { list ->
+                if (!echoAcceptable(
+                        list, _state.value.searchHistory,
+                        acceptedSearchHistory,
+                    )
+                ) return@collect
+                acceptedSearchHistory = list
+                _state.update { it.copy(searchHistory = list) }
+            }
         }
         viewModelScope.launch {
             store.watched.collect { list ->
+                if (!echoAcceptable(list, allWatched, acceptedWatched)) {
+                    return@collect
+                }
                 allWatched = list
+                acceptedWatched = list
                 publishViewerState()
             }
         }
@@ -1358,8 +1407,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // a tap that landed after the save started. The
                 // echo of the CURRENT full list is a no-op in
                 // publishViewerState's equality guard.
-                if (list == allTaste) return@collect
+                if (list == allTaste) {
+                    acceptedTaste = list
+                    return@collect
+                }
+                if (!echoAcceptable(list, allTaste, acceptedTaste)) {
+                    return@collect
+                }
                 allTaste = list
+                acceptedTaste = list
                 publishViewerState()
             }
         }
@@ -1377,7 +1433,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            store.reminders.collect { list -> _state.update { it.copy(reminders = list) } }
+            store.reminders.collect { list ->
+                if (!echoAcceptable(
+                        list, _state.value.reminders, acceptedReminders,
+                    )
+                ) return@collect
+                acceptedReminders = list
+                _state.update { it.copy(reminders = list) }
+            }
         }
         viewModelScope.launch {
             store.lastLiveKey.collect { key -> _state.update { it.copy(lastLiveKey = key) } }
@@ -2443,6 +2506,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
          */
         partial: Boolean = false,
     ) {
+        val publishSeq = ++catalogPublishSeq
         // Detail/episode ids are server-specific: a primary<->backup
         // routing change invalidates cached details.
         if (lastCatalogViaBackup != null &&
@@ -2463,7 +2527,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             .map { "${it.type}_${it.id}" }.toSet()
         fun mark(items: List<StreamItem>) = if (adultCats.isEmpty()) items else
             items.map {
-                if (!it.isAdult && "${it.type}_${it.categoryId}" in adultCats)
+                if (!it.isAdult && it.allCategoryIds().any { cat ->
+                        "${it.type}_$cat" in adultCats
+                    }
+                )
                     it.copy(isAdult = true) else it
             }
         if (adultCats.isNotEmpty() && !adultMarked) {
@@ -2477,11 +2544,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         series = mark(rawCatalog.series),
                     )
                 }
-                publishCatalog(
-                    marked, profileId, adultMarked = true,
-                    catalogRefresh = catalogRefresh,
-                    partial = partial,
-                )
+                // Drop if a newer catalog/profile published
+                // while marking ran (Audit2 #4).
+                if (publishSeq == catalogPublishSeq &&
+                    (profileId == _state.value.activeProfileId ||
+                        _state.value.activeProfileId.isBlank() ||
+                        profileId == catalogProfileId)
+                ) {
+                    publishCatalog(
+                        marked, profileId, adultMarked = true,
+                        catalogRefresh = catalogRefresh,
+                        partial = partial,
+                    )
+                }
             }
             return
         }

@@ -53,7 +53,7 @@ object ChannelDrawer {
                 .distinctBy { it.id }
         }
         if (!categoryId.isNullOrBlank()) {
-            pool = pool.filter { it.categoryId == categoryId }
+            pool = pool.filter { it.belongsToCategory(categoryId) }
         }
         val trimmed = query.trim()
         if (trimmed.isNotBlank()) {

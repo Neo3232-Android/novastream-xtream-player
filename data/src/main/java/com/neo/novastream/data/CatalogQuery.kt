@@ -1056,7 +1056,7 @@ object CatalogQuery {
     ): List<StreamItem> {
         val q = query.trim()
         val pool = items.filter { item ->
-            (categoryId == null || item.categoryId == categoryId) &&
+            (categoryId == null || item.belongsToCategory(categoryId)) &&
                 Visibility.isVisible(item, hideAdult, hiddenKeys)
         }
         if (q.isNotEmpty()) {

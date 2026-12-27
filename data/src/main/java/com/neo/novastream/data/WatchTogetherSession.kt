@@ -84,6 +84,136 @@ object WatchTogetherSession {
     private val outstandingPings = HashMap<Long, Long>()
     private val lastPongAtByMember = HashMap<String, Long>()
     private var localBuffering = false
+    // Audit2 #31: per-member buffering start + last-seen, so
+    // the 30s timeout is per member (host state every 2s no
+    // longer re-arms it forever) and silent members expire.
+    private val bufferingSinceByMember = HashMap<String, Long>()
+    private val lastSeenByMember = HashMap<String, Long>()
+    private var hostMemberId: String? = null
+    private var memberExpiryJob: kotlinx.coroutines.Job? = null
+    // Audit2 #32: stamp+enqueue atomically to one FIFO thread
+    // so wire order always matches seq order.
+    private val publishExecutor =
+        java.util.concurrent.Executors.newSingleThreadExecutor {
+            runnable ->
+            Thread(runnable, "wt-publish").apply { isDaemon = true }
+        }
+
+    /** Schedule clearing members buffering >30s. Lock held. */
+    private fun scheduleBufferingTimeoutLocked() {
+        bufferingTimeoutJob?.cancel()
+        val earliest = bufferingSinceByMember.values.minOrNull()
+            ?: return
+        val waitMs = (earliest + 30_000L -
+            System.currentTimeMillis()).coerceAtLeast(0L)
+        bufferingTimeoutJob = sessionScope.launch {
+            delay(waitMs)
+            synchronized(lock) {
+                val now = System.currentTimeMillis()
+                val expired = bufferingSinceByMember.entries
+                    .filter { now - it.value >= 30_000L }
+                    .map { it.key }
+                if (expired.isNotEmpty()) {
+                    expired.forEach {
+                        bufferingSinceByMember.remove(it)
+                    }
+                    val remaining =
+                        _state.value.bufferingMembers - expired.toSet()
+                    _state.value = _state.value.copy(
+                        bufferingMembers = remaining,
+                        roomPausedForBuffering =
+                            remaining.isNotEmpty(),
+                        hostBuffering =
+                            _state.value.hostBuffering &&
+                            hostMemberId !in expired,
+                    )
+                    if (memberId in expired) localBuffering = false
+                }
+                scheduleBufferingTimeoutLocked()
+            }
+        }
+    }
+
+    /** Sync bufferingSince with the state set. Lock held. */
+    private fun syncBufferingSinceLocked() {
+        val now = System.currentTimeMillis()
+        val current = _state.value.bufferingMembers
+        bufferingSinceByMember.keys.retainAll(current)
+        current.forEach {
+            bufferingSinceByMember.putIfAbsent(it, now)
+        }
+        scheduleBufferingTimeoutLocked()
+    }
+
+    /** Expire members silent >90s (audit2 #31). */
+    private fun ensureMemberExpiryLoop() {
+        if (memberExpiryJob?.isActive == true) return
+        memberExpiryJob = sessionScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                synchronized(lock) {
+                    if (client == null) return@synchronized
+                    val now = System.currentTimeMillis()
+                    val expired = lastSeenByMember.entries
+                        .filter {
+                            it.key != memberId &&
+                                now - it.value > 90_000L
+                        }.map { it.key }
+                    if (expired.isEmpty()) return@synchronized
+                    val roomGuard = guard
+                    var promoted = false
+                    var hostExpired = false
+                    expired.forEach { id ->
+                        lastSeenByMember.remove(id)
+                        bufferingSinceByMember.remove(id)
+                        roomGuard?.forget(id)
+                        if (id == hostMemberId && !ownIsHost) {
+                            hostExpired = true
+                        }
+                    }
+                    var members = _state.value.members - expired.toSet()
+                    val buffering =
+                        _state.value.bufferingMembers - expired.toSet()
+                    if (hostExpired && roomGuard != null) {
+                        val elected =
+                            roomGuard.electSuccessor(members.keys)
+                        if (elected == memberId) {
+                            promoted = true
+                            ownIsHost = true
+                            roomGuard.becomeHost()
+                            hostMemberId = memberId
+                            clockPingJob?.cancel()
+                            clockEstimator.clear()
+                            outstandingPings.clear()
+                        } else if (elected != null) {
+                            roomGuard.repinHost(elected)
+                            hostMemberId = elected
+                            clockEstimator.clear()
+                            outstandingPings.clear()
+                        }
+                    }
+                    _state.value = _state.value.copy(
+                        members = members,
+                        bufferingMembers = buffering,
+                        roomPausedForBuffering =
+                            buffering.isNotEmpty(),
+                        isHost = promoted || _state.value.isHost,
+                        status = if (promoted) {
+                            "You are now the host"
+                        } else {
+                            _state.value.status
+                        },
+                        hostBuffering = if (hostExpired) {
+                            false
+                        } else {
+                            _state.value.hostBuffering
+                        },
+                    )
+                    syncBufferingSinceLocked()
+                }
+            }
+        }
+    }
 
     fun start(code: String, isHost: Boolean, memberName: String) {
         synchronized(lock) {
@@ -148,6 +278,7 @@ object WatchTogetherSession {
         if (connected) {
             sendHello()
             ensureClockPingLoop()
+            synchronized(lock) { ensureMemberExpiryLoop() }
         }
     }
 
@@ -257,6 +388,7 @@ object WatchTogetherSession {
                         _state.value.hostBuffering
                     },
                 )
+                syncBufferingSinceLocked()
                 true
             }
         }
@@ -302,7 +434,23 @@ object WatchTogetherSession {
             // messages may touch session state.
             val accepted = roomGuard.accept(raw) ?: return
             val message = accepted.message
-            if (message.kind == "leave") roomGuard.forget(message.memberId)
+            if (message.kind == "leave") {
+                roomGuard.forget(message.memberId)
+                lastSeenByMember.remove(message.memberId)
+                bufferingSinceByMember.remove(message.memberId)
+            } else {
+                lastSeenByMember[message.memberId] = receivedAtMs
+            }
+            if (message.isHost &&
+                (message.kind == "hello" || message.kind == "state")
+            ) {
+                hostMemberId = message.memberId
+            }
+            if (message.kind == "handover" &&
+                message.successorMemberId.isNotBlank()
+            ) {
+                hostMemberId = message.successorMemberId
+            }
             val current = _state.value
             fun withMember(
                 members: Map<String, String>,
@@ -597,23 +745,10 @@ object WatchTogetherSession {
             // learns/pins the guest even if their first hello was
             // sent while the host was disconnected. Both terminate:
             // replies are not from new members / do not re-establish.
-            if (_state.value.bufferingMembers.isNotEmpty()) {
-                bufferingTimeoutJob?.cancel()
-                bufferingTimeoutJob = sessionScope.launch {
-                    delay(30_000L)
-                    synchronized(lock) {
-                        if (_state.value.bufferingMembers.isNotEmpty()) {
-                            _state.value = _state.value.copy(
-                                bufferingMembers = emptySet(),
-                                roomPausedForBuffering = false,
-                                hostBuffering = false,
-                            )
-                        }
-                    }
-                }
-            } else {
-                bufferingTimeoutJob?.cancel()
-            }
+            // Per-member timeout (audit2 #31): only newly
+            // buffering members start a clock; routine host
+            // state does not re-arm existing ones.
+            syncBufferingSinceLocked()
             replyHello =
                 (ownIsHost && message.kind == "hello" &&
                     accepted.isNewMember) ||
@@ -626,7 +761,8 @@ object WatchTogetherSession {
     }
 
     fun send(message: WatchTogether.Message) {
-        val stamped = synchronized(lock) {
+        synchronized(lock) {
+            val stamped = run {
             // One monotonic sequence for everything this member
             // sends (replay protection at receivers), regardless of
             // which UI surface produced the message.
@@ -655,8 +791,14 @@ object WatchTogetherSession {
                     !(ownIsHost && message.kind == "state" &&
                         localBuffering),
             )
+            }
+            val target = client
+            if (target != null) {
+                publishExecutor.execute {
+                    runCatching { target.publish(stamped) }
+                }
+            }
         }
-        client?.publish(stamped)
     }
 
     /**
@@ -765,8 +907,16 @@ object WatchTogetherSession {
                 )
             }
         }
-        client?.disconnect()
+        // Audit2 #32: let queued handover/leave flush before
+        // disconnect clears queues; state clears immediately.
+        val oldClient = client
         client = null
+        if (oldClient != null) {
+            sessionScope.launch {
+                delay(400L)
+                runCatching { oldClient.disconnect() }
+            }
+        }
         guard = null
         ownIsHost = false
         ownMemberName = ""
@@ -777,6 +927,11 @@ object WatchTogetherSession {
         lastPongAtByMember.clear()
         localBuffering = false
         bufferingTimeoutJob?.cancel()
+        memberExpiryJob?.cancel()
+        memberExpiryJob = null
+        bufferingSinceByMember.clear()
+        lastSeenByMember.clear()
+        hostMemberId = null
         _state.value = State()
     }
 

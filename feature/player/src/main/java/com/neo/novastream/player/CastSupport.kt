@@ -13,6 +13,8 @@ import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaSeekOptions
+import com.google.android.gms.cast.MediaStatus
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.cast.MediaTrack
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastContext
@@ -50,11 +52,13 @@ class CastOptionsProvider : OptionsProvider {
  * failure falls back to that consent gate, never silently.
  */
 /** Survives episode change so "cast next episode" can auto-load. */
+@Volatile
 var pendingCastNextEpisode: Boolean = false
 
 /** DLNA cast episode change in flight: the next player screen
  *  re-casts the new episode to the same TV instead of letting
  *  the phone autoplay while the TV keeps the old episode. */
+@Volatile
 var pendingDlnaEpisodeNav: Boolean = false
 
 /**
@@ -480,28 +484,41 @@ object CastSupport {
             Thread(runnable, "cast-init").apply { isDaemon = true }
         }
 
-    fun contentTypeFor(url: String, ext: String): String {
-        val lower = (url + "|" + ext).lowercase()
-        return when {
-            ".m3u8" in lower -> "application/x-mpegURL"
-            ".mpd" in lower -> "application/dash+xml"
-            ".mp4" in lower || "mp4" == ext.lowercase() -> "video/mp4"
-            ".webm" in lower -> "video/webm"
-            ".mkv" in lower || "mkv" == ext.lowercase() -> "video/x-matroska"
-            ".ts" in lower || "ts" == ext.lowercase() -> "video/mp2t"
-            else -> "video/mp4"
+    /** Exact extension (param first, else URL path) — never a
+     *  substring guess; unknown stays generic (audit2 #26). */
+    fun exactExt(url: String, ext: String): String {
+        val fromParam = ext.lowercase().trim().trimStart('.')
+        if (fromParam.isNotBlank() &&
+            fromParam.all { it.isLetterOrDigit() }
+        ) {
+            return fromParam
         }
+        val path = url.substringBefore('?').substringBefore('#')
+        return path.substringAfterLast('.', "")
+            .lowercase().filter { it.isLetterOrDigit() }
     }
 
+    fun contentTypeFor(url: String, ext: String): String =
+        when (exactExt(url, ext)) {
+            "m3u8" -> "application/x-mpegURL"
+            "mpd" -> "application/dash+xml"
+            "mp4", "m4v" -> "video/mp4"
+            "webm" -> "video/webm"
+            "mkv" -> "video/x-matroska"
+            "ts" -> "video/mp2t"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            else -> "video/*"
+        }
+
     fun formatWarning(url: String, ext: String): String? {
-        val lower = (url + "|" + ext).lowercase()
         return when {
             url.startsWith("file:") || url.startsWith("content:") ->
                 "Downloaded files can't be cast — Chromecast can't reach phone storage."
-            ".mkv" in lower || ext.equals("mkv", true) ->
+            exactExt(url, ext) == "mkv" ->
                 "MKV usually won't play on Chromecast's default receiver. " +
                     "Try an FHD/MP4 or HLS copy if your server has one."
-            ".ts" in lower || ext.equals("ts", true) ->
+            exactExt(url, ext) == "ts" ->
                 "Raw TS casting is unreliable. If it fails, switch Live " +
                     "format to HLS in Settings and cast again."
             else -> null
@@ -593,17 +610,65 @@ object CastSupport {
             onResult(false, "No Cast session")
             return
         }
+        // Audit2 #26: load success is not playback. Report
+        // success only when the receiver actually plays or
+        // buffers; idle-error or a 15s no-start is a failure.
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val handler = android.os.Handler(
+            android.os.Looper.getMainLooper(),
+        )
+        lateinit var callback: RemoteMediaClient.Callback
+        fun finish(ok: Boolean, message: String) {
+            if (!done.compareAndSet(false, true)) return
+            handler.removeCallbacksAndMessages(null)
+            runCatching { client.unregisterCallback(callback) }
+            onResult(ok, message)
+        }
+        callback = object : RemoteMediaClient.Callback() {
+            override fun onStatusUpdated() {
+                val status = client.mediaStatus ?: return
+                when {
+                    status.playerState ==
+                        MediaStatus.PLAYER_STATE_PLAYING ||
+                        status.playerState ==
+                        MediaStatus.PLAYER_STATE_BUFFERING ->
+                        finish(true, "Casting to TV")
+                    status.playerState ==
+                        MediaStatus.PLAYER_STATE_IDLE &&
+                        status.idleReason ==
+                        MediaStatus.IDLE_REASON_ERROR ->
+                        finish(
+                            false,
+                            "TV couldn't play this format. " +
+                                "Try an MP4 or HLS copy.",
+                        )
+                }
+            }
+        }
+        runCatching { client.registerCallback(callback) }
+        handler.postDelayed(
+            {
+                finish(
+                    false,
+                    "TV didn't start playback. " +
+                        "Try an MP4 or HLS copy.",
+                )
+            },
+            15_000L,
+        )
         client.load(request).setResultCallback { result ->
-            onResult(
-                result.status.isSuccess,
-                if (result.status.isSuccess) {
-                    "Casting to TV"
-                } else {
+            if (!result.status.isSuccess) {
+                finish(
+                    false,
                     "Cast load failed (${result.status.statusCode}). " +
                         "The TV may not support this format or the server " +
-                        "may block TV requests (CORS/headers)."
-                },
-            )
+                        "may block TV requests (CORS/headers).",
+                )
+            } else {
+                // Confirm from current status too (callback may
+                // have fired before registration settled).
+                callback.onStatusUpdated()
+            }
         }
     }
 

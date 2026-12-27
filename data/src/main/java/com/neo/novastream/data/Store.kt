@@ -87,7 +87,7 @@ class Store(rawContext: Context) {
     // would otherwise keep that component (and its window /
     // view hierarchy) alive for the whole process.
     private val context: Context = rawContext.applicationContext
-    private val catalogRoom by lazy { CatalogRoomStore(context) }
+    private val catalogRoom by lazy { CatalogRoomStore.get(context) }
 
     private object Keys {
         val PROFILES = stringPreferencesKey("profiles")
@@ -919,6 +919,68 @@ class Store(rawContext: Context) {
         }
     }
 
+    /** Audit2 #9: Bridge apply in ONE DataStore edit instead
+     *  of ~8 sequential whole-list saves an edit could race. */
+    suspend fun saveBridgeBatch(
+        profiles: List<Profile>?,
+        hiddenCategories: List<HiddenCategory>,
+        watched: List<FavItem>,
+        favGroups: List<FavGroup>,
+        tasteSignals: List<TasteEntry>,
+        favorites: List<FavItem>,
+        continueWatching: List<ContinueItem>,
+        history: List<HistoryItem>,
+        settings: AppSettings,
+        viewers: List<ViewerProfile>,
+    ) {
+        fun <T> encodeList(
+            list: List<T>,
+            serializer: kotlinx.serialization.KSerializer<T>,
+        ): String = json.encodeToString(ListSerializer(serializer), list)
+        val encoded = mutableListOf<
+            androidx.datastore.preferences.core.Preferences.Pair<String>,
+        >()
+        if (profiles != null) {
+            encoded += Keys.PROFILES to encodeList(
+                profiles.map { it.storedForm() }, Profile.serializer(),
+            )
+        }
+        encoded += listOf(
+            Keys.HIDDEN_CATEGORIES to encodeList(
+                hiddenCategories, HiddenCategory.serializer(),
+            ),
+            Keys.WATCHED to encodeList(
+                watched.map { it.storedForm() }, FavItem.serializer(),
+            ),
+            Keys.FAV_GROUPS to encodeList(
+                favGroups, FavGroup.serializer(),
+            ),
+            Keys.TASTE_SIGNALS to encodeList(
+                tasteSignals.takeLast(10_000), TasteEntry.serializer(),
+            ),
+            Keys.FAVORITES to encodeList(
+                favorites.map { it.storedForm() }, FavItem.serializer(),
+            ),
+            Keys.CONTINUE to encodeList(
+                continueWatching.map { it.storedForm() },
+                ContinueItem.serializer(),
+            ),
+            Keys.HISTORY to encodeList(
+                history.map { it.storedForm() }, HistoryItem.serializer(),
+            ),
+            Keys.SETTINGS to json.encodeToString(
+                AppSettings.serializer(),
+                settings.copy(schemaVersion = 2),
+            ),
+            Keys.VIEWER_PROFILES to encodeList(
+                viewers.take(200), ViewerProfile.serializer(),
+            ),
+        )
+        context.dataStore.edit { prefs ->
+            prefs.putAll(*encoded.toTypedArray())
+        }
+    }
+
     suspend fun saveDownloads(list: List<DownloadEntry>) = saveList(Keys.DOWNLOADS, list, DownloadEntry.serializer())
     suspend fun saveBridgeState(state: BridgeLocalState) {
         context.dataStore.edit {
@@ -1169,10 +1231,15 @@ class Store(rawContext: Context) {
                     // for scroll+poster idle and runs off this path.
                     val stored = catalog.storedForm()
                     val hash = profileHash(profileId)
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    val startedAtMs = System.currentTimeMillis()
+                    // Audit2 #6: mirror save/delete/clear share
+                    // one serialized process scope, in order.
+                    MIRROR_SCOPE.launch {
                         BackgroundWorkGate.awaitIdle()
                         if (shouldCommit()) {
-                            runCatching { catalogRoom.save(hash, stored) }
+                            runCatching {
+                                catalogRoom.save(hash, stored, startedAtMs)
+                            }
                         }
                     }
                 }
@@ -1219,7 +1286,9 @@ class Store(rawContext: Context) {
         meta.fetchedAt == catalog.fetchedAt &&
             meta.liveCount == catalog.live.size &&
             meta.vodCount == catalog.vod.size &&
-            meta.seriesCount == catalog.series.size
+            meta.seriesCount == catalog.series.size &&
+            meta.fingerprint ==
+            CatalogRoomStore.fingerprint(catalog.storedForm())
     }
 
     /** One ordered Room page, plain form (see CatalogRoomStore). */
@@ -1233,7 +1302,7 @@ class Store(rawContext: Context) {
     }
 
     fun deleteCatalogCache(profileId: String) {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        MIRROR_SCOPE.launch {
             runCatching { catalogRoom.delete(profileHash(profileId)) }
         }
         synchronized(CATALOG_CACHE_LOCK) {
@@ -1249,7 +1318,7 @@ class Store(rawContext: Context) {
     }
 
     fun clearCatalogCaches() {
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        MIRROR_SCOPE.launch {
             runCatching { catalogRoom.clear() }
         }
         synchronized(CATALOG_CACHE_LOCK) {
@@ -1470,6 +1539,13 @@ class Store(rawContext: Context) {
     }
 
     companion object {
+        /** Audit2 #6: one serialized scope for Room mirror
+         *  save/delete/clear across every Store instance. */
+        private val MIRROR_SCOPE = CoroutineScope(
+            SupervisorJob() +
+                Dispatchers.IO.limitedParallelism(1),
+        )
+
         /**
          * Exact disposable keys moved to the cache DataStore.
          * Pinned by unit test: no user-data key may ever join

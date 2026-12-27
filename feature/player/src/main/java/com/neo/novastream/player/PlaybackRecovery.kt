@@ -345,6 +345,10 @@ object PlaybackRecovery {
         isLive && !isCatchup -> EndedDecision.RECOVER
         durationMs > 0L && positionMs < durationMs - 20_000L ->
             EndedDecision.RECOVER
+        // Audit2 #19: unknown duration ending in the first
+        // minute is a truncated stream, not a finished title.
+        durationMs <= 0L && positionMs < 60_000L ->
+            EndedDecision.RECOVER
         else -> EndedDecision.COMPLETE
     }
 

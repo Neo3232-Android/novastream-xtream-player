@@ -278,6 +278,15 @@ fun AppViewModel.checkForUpdatesManual() {
 
 /** Auto-pop check on every foreground (MainActivity.onResume). */
 fun AppViewModel.checkForUpdatesOnForeground() {
+    // Audit2 #3: back in the app while updateInstalling is set
+    // means the system installer returned/cancelled (a successful
+    // replace kills this process). Clear the wedge so Update can
+    // be tapped again.
+    if (_updateState.value.updateInstalling) {
+        _updateState.update {
+            it.copy(updateInstalling = false, updateProgress = -1)
+        }
+    }
     viewModelScope.launch { delay(1500); checkForUpdates(manual = false) }
 }
 
@@ -337,25 +346,31 @@ fun AppViewModel.dismissUpdate() {
  */
 fun AppViewModel.downloadAndInstallUpdate() {
     val latest = _updateState.value.availableUpdates.firstOrNull() ?: return
+    // Audit1 #9: synchronous guard + progress before launching,
+    // so a double-tap cannot start two downloads.
     if (_updateState.value.updateProgress >= 0 ||
-        _updateState.value.updateInstalling
+        _updateState.value.updateInstalling ||
+        updateDownloadJob?.isActive == true
     ) return
     val app = getApplication<Application>()
-    // Batch D: the APK download waits on metered data while
-    // Data saver is on — but installing an already-downloaded
-    // APK needs no network and always proceeds.
-    val gateReason = gateBlockReason(GateAction.UPDATE_DOWNLOAD)
-    if (gateReason != null &&
-        Updater.cachedApk(app, latest) == null
-    ) {
-        _updateState.update {
-            it.copy(updateProgress = -1, updateStatus = gateReason)
-        }
-        return
+    _updateState.update {
+        it.copy(updateProgress = 0, updateStatus = "Downloading…")
     }
     updateDownloadJob = viewModelScope.launch {
-        _updateState.update {
-            it.copy(updateProgress = 0, updateStatus = "Downloading…")
+        // Batch D: the APK download waits on metered data while
+        // Data saver is on — but installing an already-downloaded
+        // APK needs no network and always proceeds. The cached
+        // digest check runs off-main (Audit2 #3).
+        val gateReason = gateBlockReason(GateAction.UPDATE_DOWNLOAD)
+        if (gateReason != null &&
+            withContext(Dispatchers.IO) {
+                Updater.cachedApk(app, latest)
+            } == null
+        ) {
+            _updateState.update {
+                it.copy(updateProgress = -1, updateStatus = gateReason)
+            }
+            return@launch
         }
         val file = try {
             Updater.downloadApk(app, latest) { percent ->
@@ -399,25 +414,6 @@ fun AppViewModel.downloadAndInstallUpdate() {
                             ),
                         )
                     } else it
-                }
-            },
-            onFinished = { success ->
-                // Usually Android kills this process while
-                // replacing the app and the persisted result
-                // reports on next launch; if we survive, show
-                // the outcome in the still-open dialog.
-                _updateState.update {
-                    it.copy(
-                        updateInstalling = false,
-                        updateProgress = -1,
-                        updateStatus = if (success) {
-                            "Update installed — " +
-                                "reopen Streamora"
-                        } else {
-                            "Update install failed — " +
-                                "tap Update to try again"
-                        },
-                    )
                 }
             },
         )

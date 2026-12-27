@@ -46,9 +46,15 @@ object Visibility {
         hideAdult: Boolean,
         hiddenKeys: Set<String>,
     ): Boolean {
-        if (hiddenKeys.isNotEmpty() &&
-            hiddenKey(item.type, item.categoryId) in hiddenKeys
-        ) return false
+        // Multi-category item: hidden only when EVERY category
+        // it belongs to is hidden (Audit2 #14).
+        if (hiddenKeys.isNotEmpty()) {
+            val cats = item.allCategoryIds()
+            if (cats.isNotEmpty() && cats.all {
+                    hiddenKey(item.type, it) in hiddenKeys
+                }
+            ) return false
+        }
         if (hideAdult && AdultFilter.isAdult(item)) return false
         if (!MaturityFilter.allows(item, activeMaturity)) return false
         return true

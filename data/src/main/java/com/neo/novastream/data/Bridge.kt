@@ -67,6 +67,12 @@ object BridgeCrypto {
         "^(https?|rtmp|rtsp)://.*\\.(m3u8?|ts|mp4|mkv)(\\?|$)",
         RegexOption.IGNORE_CASE,
     )
+    // Audit2 #29: credential path /movie/user/pass/123.jpg is a
+    // stream credential even with an image extension.
+    private val credentialPath = Regex(
+        "://[^/]+/(live|movie|series|timeshift)/[^/]+/[^/]+/",
+        RegexOption.IGNORE_CASE,
+    )
     private val timestampFormat: DateTimeFormatter =
         DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
             .withZone(ZoneOffset.UTC)
@@ -159,7 +165,10 @@ object BridgeCrypto {
             }
             is JsonPrimitive -> {
                 if (value.isString) {
-                    require(!streamUrl.containsMatchIn(value.content)) {
+                    require(
+                        !streamUrl.containsMatchIn(value.content) &&
+                            !credentialPath.containsMatchIn(value.content),
+                    ) {
                         "refusing to sync stream URL at $path"
                     }
                 }
@@ -254,8 +263,9 @@ object BridgeCrypto {
                         val tb = clampedTimestampMs(rb, nowMs)
                         when {
                             ta != tb -> if (ta > tb) ra else rb
-                            ra.updatedAt != rb.updatedAt ->
-                                if (ra.updatedAt > rb.updatedAt) ra else rb
+                            // Audit2 #30: clamped-equal must not
+                            // fall back to raw updatedAt (far-
+                            // future clock would always win).
                             else -> if (ra.deviceId >= rb.deviceId) ra else rb
                         }
                     }
@@ -307,18 +317,30 @@ data class BridgeState(
         else -> this
     }
 
-    /** Drop malformed records whose map key and embedded id disagree. */
+    /** Drop malformed records; cap remote collection sizes
+     *  (newest kept) so a hostile vault cannot OOM apply. */
     fun normalized(): BridgeState {
-        fun clean(records: Map<String, BridgeRecord>) =
-            records.filter { (id, record) ->
-                id.isNotBlank() && record.id == id &&
-                    record.updatedAt.isNotBlank()
+        fun clean(
+            records: Map<String, BridgeRecord>,
+            cap: Int,
+        ): Map<String, BridgeRecord> {
+            val valid = records.filter { (id, record) ->
+                id.isNotBlank() && id.length <= 512 &&
+                    record.id == id &&
+                    record.updatedAt.isNotBlank() &&
+                    record.deviceId.length <= 128
             }
+            if (valid.size <= cap) return valid
+            return valid.values
+                .sortedByDescending { it.updatedAt }
+                .take(cap)
+                .associateBy { it.id }
+        }
         return BridgeState(
-            favorites = clean(favorites),
-            progress = clean(progress),
-            history = clean(history),
-            settings = clean(settings),
+            favorites = clean(favorites, 20_000),
+            progress = clean(progress, 5_000),
+            history = clean(history, 10_000),
+            settings = clean(settings, 40_000),
         )
     }
 
@@ -371,6 +393,9 @@ class BridgeClient(
         code: String,
         localState: BridgeState,
         maxRetries: Int = 4,
+        /** Audit2 #30: join flow — a typo'd code must fail,
+         *  never silently create a fresh empty vault. */
+        requireExisting: Boolean = false,
     ): BridgeSyncResult {
         val identity = BridgeCrypto.deriveIdentity(code)
         val url = "${baseUrl.trimEnd('/')}/v1/vault/${identity.vaultId}"
@@ -397,7 +422,14 @@ class BridgeClient(
                         merged, remoteState,
                     )
                 }
-                404 -> Unit
+                404 -> {
+                    if (requireExisting) {
+                        throw BridgeHttpException(
+                            404,
+                            "vault not found — check the pairing code",
+                        )
+                    }
+                }
                 else -> throw BridgeHttpException(
                     get.status, "bridge pull failed: HTTP ${get.status}",
                 )
@@ -411,6 +443,13 @@ class BridgeClient(
                     put("ciphertext", encrypted.ciphertext)
                 },
             )
+            // Audit2 #30: honest local 413 instead of a
+            // permanent opaque server rejection.
+            if (payload.length > 2_900_000) {
+                throw BridgeHttpException(
+                    413, "sync state too large for the vault",
+                )
+            }
             val put = execute(
                 Request.Builder()
                     .url(url)
@@ -477,6 +516,12 @@ class BridgeClient(
             "application/json; charset=utf-8".toMediaType()
         private const val MAX_RESPONSE_BYTES = 3L * 1024 * 1024
         private val defaultClient = OkHttpClient.Builder()
+            // Audit2 #30: write token never follows a cross-host
+            // redirect off the vault host.
+            .followRedirects(false)
+            .addInterceptor(
+                CredentialRedirect.interceptor(sameHostOnly = true),
+            )
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)

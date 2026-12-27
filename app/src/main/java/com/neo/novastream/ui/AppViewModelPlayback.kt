@@ -602,7 +602,7 @@ suspend fun AppViewModel.resolveWatchTogetherSwitch(
             identity, catalog, adultHiddenNow(),
         )
     }
-    if (!WatchTogether.isUnambiguous(candidates)) return null
+    if (!WatchTogether.isUnambiguous(candidates, identity)) return null
     return playRequestForWatchTogether(
         candidates.first().item, identity.season, identity.episode,
         resumePositionMs = hostPositionMs,

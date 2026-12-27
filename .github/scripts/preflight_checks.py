@@ -247,7 +247,10 @@ def check_regexes(path, src, literals):
         # supports ((?i) etc. are fine); \d\s\w are fine.
         py_pattern = (pattern.replace(r"\p{L}", "[A-Za-z]")
                       .replace(r"\p{N}", "[0-9]")
+                      .replace(r"\p{M}", "")
                       .replace(r"\p{Alnum}", "[A-Za-z0-9]"))
+        # Any other Java Unicode class: approximate for syntax check.
+        py_pattern = re.sub(r"\\p\{[A-Za-z]+\}", "[A-Za-z]", py_pattern)
         try:
             compiled = re.compile(py_pattern)
             compiled.search("sample <br> text 123 S01E02")
