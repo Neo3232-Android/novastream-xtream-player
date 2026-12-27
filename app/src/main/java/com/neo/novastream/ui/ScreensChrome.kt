@@ -499,9 +499,10 @@ fun GlassRail(
  * remap only banned tones — brown/olive/yellow-green/
  * muted (red-brown -> crimson, warm amber -> magenta,
  * yellow/gold -> violet, olive -> teal, grey -> plum).
- * The gradient walks inside the family (~52 degrees),
+ * The gradient walks inside the family (~42 degrees,
  * never the old ~98-degree walk that made every card
- * end purple. Saturation boosted, lightness capped
+ * end purple, and never far enough to land on another
+ * poster's unique assigned colour. Saturation boosted, lightness capped
  * deep: vivid but soft, never eye-hurting.
  * Returns info stops, gradient-text accents and deep
  * gradient-outline accents.
@@ -549,119 +550,162 @@ private fun featuredHueDistance(a: Float, b: Float): Float {
 }
 
 /**
- * Sequence-aware Featured colour assignment (Mohammed
- * 2026-12-27: the three visible cards were technically
- * the same crimson). Each title offers ranked colours
- * from its OWN poster art; this chooses one per title
- * for the whole circular Featured loop (swipe wraps
- * forever), preferring each poster's primary unless it
- * repeats a neighbour, in which case that card takes
- * its next-best distinct art colour. Same family is
- * avoided across any 3-card window where an alternative
- * exists. Exact dynamic programming over the loop —
- * Featured is a handful of titles, candidates are
- * capped at five, so this is trivially cheap and fully
- * deterministic: swiping back never recolours a card.
+ * Whole-list unique Featured colour assignment
+ * (Mohammed 2026-12-27: NO same-colour Featured poster
+ * anywhere in the list, not only neighbours). Every
+ * title first offers ranked colours from its OWN poster
+ * art; a global search over all titles (every pair, not
+ * just adjacent/3-window) prefers each poster's primary
+ * and only spends a next-best art colour when needed to
+ * keep every card a different family. If a poster's
+ * real alternatives are exhausted and hues would still
+ * repeat, the chosen hues are steered the least total
+ * distance to the nearest allowed distinct hues
+ * (emerald..crimson arc; brown/olive/yellow-green/
+ * muted/skin can never re-enter because steering stays
+ * inside the remapped allowed arc). Deterministic for
+ * the list: swiping back never recolours a card.
+ *
+ * Returns chosen candidate index + final hue per title.
+ * Final hues are pairwise separated by the target
+ * (34 degrees for a typical six-title Featured list,
+ * scaled only if a longer list cannot fit the allowed
+ * arc), so no two posters share a dynamic colour.
  */
-internal fun featuredSequenceChoices(
+internal fun featuredUniqueAssignment(
     candidates: List<List<FeaturedColorCandidate>>,
-): List<Int> {
+): Pair<List<Int>, List<Float>> {
     val n = candidates.size
-    if (n == 0) return emptyList()
-    if (n == 1) return listOf(0)
+    if (n == 0) return emptyList<Int>() to emptyList()
+    // Allowed vivid arc after banned-tone remapping:
+    // emerald/teal/cyan/blue/violet/magenta/crimson.
+    val arcStart = 148f
+    val arcEnd = 344f
     val hues = candidates.map { options ->
-        options.map { featuredRemappedHue(it.color) }
+        options.map {
+            featuredRemappedHue(it.color).coerceIn(arcStart, arcEnd)
+        }
     }
+    if (n == 1) return listOf(0) to listOf(hues[0][0])
+    val separation = minOf(34f, (arcEnd - arcStart) / (n - 1))
     fun rankCost(i: Int, choice: Int): Float {
-        val weight = candidates[i][choice].weight
-            .coerceIn(0f, 1f)
+        val weight = candidates[i][choice].weight.coerceIn(0f, 1f)
         return if (weight >= 0.99f) 0f
         else 14f + 42f * (1f - weight)
     }
-    fun adjacentCost(a: Float, b: Float): Float {
+    // Global pairwise cost: a repeat anywhere in the
+    // list is prohibitively expensive, so real art
+    // alternatives are always spent before steering.
+    fun pairCost(a: Float, b: Float): Float {
         val dist = featuredHueDistance(a, b)
-        var cost = if (dist < 55f) (55f - dist) * 2.2f else 0f
-        if (dist < 25f) cost += 80f
+        var cost = 0f
+        if (dist < separation) {
+            cost += 1000f + (separation - dist) * 24f
+        }
+        if (dist < 55f) cost += (55f - dist) * 0.6f
         return cost
     }
-    fun windowCost(a: Float, b: Float): Float {
-        val dist = featuredHueDistance(a, b)
-        var cost = if (dist < 55f) (55f - dist) * 2f else 0f
-        if (dist < 25f) cost += 60f
-        return cost
-    }
-    if (n == 2) {
-        var best: Pair<Float, List<Int>>? = null
-        for (a in candidates[0].indices) {
-            for (b in candidates[1].indices) {
-                val cost = rankCost(0, a) + rankCost(1, b) +
-                    2f * adjacentCost(hues[0][a], hues[1][b])
-                val current = best
-                if (current == null || cost < current.first) {
-                    best = cost to listOf(a, b)
-                }
-            }
+    var bestChoices = List(n) { 0 }
+    var bestCost = Float.MAX_VALUE
+    val current = IntArray(n)
+    // Branch-and-bound over ranked art candidates.
+    // Featured is a handful of titles with at most five
+    // candidates each; pruning by the incumbent keeps
+    // this trivial, and the node cap guarantees the
+    // composition thread can never be held hostage by
+    // an unexpectedly long list (steering below still
+    // guarantees uniqueness from whatever was found).
+    var nodes = 0
+    fun search(i: Int, costSoFar: Float) {
+        if (costSoFar >= bestCost || nodes > 250_000) return
+        nodes++
+        if (i == n) {
+            bestCost = costSoFar
+            bestChoices = current.toList()
+            return
         }
-        return best!!.second
-    }
-    var best: Pair<Float, List<Int>>? = null
-    for (first in candidates[0].indices) {
-        for (second in candidates[1].indices) {
-            // State: (choice at i-2, choice at i-1).
-            var states = mapOf(
-                (first to second) to (
-                    rankCost(0, first) + rankCost(1, second) +
-                        adjacentCost(hues[0][first], hues[1][second]) to
-                        listOf(first, second)
-                    ),
-            )
-            for (i in 2 until n) {
-                val next = mutableMapOf<Pair<Int, Int>, Pair<Float, List<Int>>>()
-                for ((state, value) in states) {
-                    val (prev2, prev1) = state
-                    val (costSoFar, path) = value
-                    for (choice in candidates[i].indices) {
-                        val cost = costSoFar + rankCost(i, choice) +
-                            adjacentCost(hues[i - 1][prev1], hues[i][choice]) +
-                            windowCost(hues[i - 2][prev2], hues[i][choice])
-                        val key = prev1 to choice
-                        val existing = next[key]
-                        if (existing == null || cost < existing.first) {
-                            next[key] = cost to (path + choice)
-                        }
-                    }
-                }
-                states = next
+        // Try this poster's colours best-first so a good
+        // incumbent prunes the rest early.
+        val order = candidates[i].indices.sortedBy { choice ->
+            rankCost(i, choice) + (0 until i).sumOf { j ->
+                pairCost(hues[j][current[j]], hues[i][choice])
+                    .toDouble()
+            }.toFloat()
+        }
+        for (choice in order) {
+            var added = rankCost(i, choice)
+            for (j in 0 until i) {
+                added += pairCost(
+                    hues[j][current[j]], hues[i][choice],
+                )
             }
-            for ((state, value) in states) {
-                val (prev2, prev1) = state
-                val (costSoFar, path) = value
-                // Close the circular loop: last neighbours
-                // first, and both wrap-around 3-card
-                // windows (n-2,n-1,0 and n-1,0,1) count.
-                val cost = costSoFar +
-                    adjacentCost(hues[n - 1][prev1], hues[0][first]) +
-                    windowCost(hues[n - 2][prev2], hues[0][first]) +
-                    windowCost(hues[n - 1][prev1], hues[1][second])
-                val current = best
-                if (current == null || cost < current.first) {
-                    best = cost to path
-                }
-            }
+            current[i] = choice
+            search(i + 1, costSoFar + added)
         }
     }
-    return best!!.second
+    search(0, 0f)
+    val desired = bestChoices.mapIndexed { i, choice ->
+        hues[i][choice]
+    }
+    val alreadyUnique = desired.indices.all { i ->
+        (i + 1 until n).all { j ->
+            featuredHueDistance(desired[i], desired[j]) >=
+                separation - 0.01f
+        }
+    }
+    if (alreadyUnique) return bestChoices to desired
+    // Alternatives exhausted: steer to the nearest set
+    // of distinct allowed hues. Sorting desired hues and
+    // projecting onto the separation constraints (pool
+    // adjacent violators on x_k - k*separation, bounded
+    // to the arc) moves the hues the least total
+    // distance while guaranteeing pairwise separation.
+    val sorted = desired.indices.sortedBy { desired[it] }
+    val target = sorted.mapIndexed { k, i ->
+        desired[i] - k * separation
+    }
+    val upper = arcEnd - (n - 1) * separation
+    // Isotonic regression (non-decreasing) via PAVA.
+    val blockValue = mutableListOf<Float>()
+    val blockCount = mutableListOf<Int>()
+    for (value in target) {
+        var v = value
+        var count = 1
+        while (blockValue.isNotEmpty() &&
+            blockValue.last() > v
+        ) {
+            val prevCount = blockCount.removeAt(blockCount.lastIndex)
+            val prevValue = blockValue.removeAt(blockValue.lastIndex)
+            v = (v * count + prevValue * prevCount) /
+                (count + prevCount)
+            count += prevCount
+        }
+        blockValue += v
+        blockCount += count
+    }
+    val projected = FloatArray(n)
+    var pos = 0
+    for (b in blockValue.indices) {
+        val y = blockValue[b].coerceIn(arcStart, upper)
+        repeat(blockCount[b]) {
+            projected[pos] = y + pos * separation
+            pos++
+        }
+    }
+    val finalHues = FloatArray(n)
+    sorted.forEachIndexed { k, i -> finalHues[i] = projected[k] }
+    return bestChoices to finalHues.toList()
 }
 
 /**
- * Assign one palette per Featured title, sequence-aware.
- * Titles whose art has not sampled yet (and Live) offer
- * soft vivid fallback hues so neighbours are distinct
- * from the first frame; once their real palette lands
- * the assignment recomputes from poster colours and
- * crossfades. The harmony/secondary colour is also
- * chosen to avoid reintroducing a neighbour's family
- * at the gradient's end stop.
+ * Assign one palette per Featured title with a unique
+ * dynamic colour across the WHOLE list. Titles whose
+ * art has not sampled yet (and Live) offer soft vivid
+ * fallback hues; once their real palette lands the
+ * assignment recomputes from poster colours and
+ * crossfades. The harmony/secondary colour must also
+ * avoid every other title's assigned colour, so the
+ * gradient end stop cannot repeat another poster.
  */
 internal fun featuredSequencePalettes(
     items: List<StreamItem>,
@@ -681,42 +725,39 @@ internal fun featuredSequencePalettes(
             }
         }
     }
-    val choices = featuredSequenceChoices(candidates)
-    val chosenHues = choices.mapIndexed { i, choice ->
-        featuredRemappedHue(candidates[i][choice].color)
-    }
+    val (choices, chosenHues) = featuredUniqueAssignment(candidates)
     return items.indices.map { i ->
         val chosen = candidates[i][choices[i]]
-        val prevHue = chosenHues[(i - 1 + items.size) % items.size]
-        val nextHue = chosenHues[(i + 1) % items.size]
+        val chosenHue = chosenHues[i]
+        val steered = featuredHueDistance(
+            featuredRemappedHue(chosen.color), chosenHue,
+        ) > 0.5f
+        // Preserve the poster's own saturation character;
+        // a steered hue keeps it, only the family moves
+        // to the nearest allowed distinct hue.
+        val primary = if (steered) {
+            Color.hsl(
+                chosenHue,
+                featuredHueSat(chosen.color).second
+                    .coerceIn(0.66f, 0.85f),
+                0.35f,
+            )
+        } else {
+            chosen.color
+        }
         val harmony = candidates[i]
             .filterIndexed { index, _ -> index != choices[i] }
             .filter { candidate ->
-                featuredHueDistance(
-                    featuredRemappedHue(candidate.color),
-                    chosenHues[i],
-                ) in 40f..170f
-            }
-            .minByOrNull { candidate ->
                 val hue = featuredRemappedHue(candidate.color)
-                val neighbourClash =
-                    (55f - featuredHueDistance(hue, prevHue))
-                        .coerceAtLeast(0f) +
-                        (55f - featuredHueDistance(hue, nextHue))
-                            .coerceAtLeast(0f)
-                neighbourClash * 2f - candidate.weight * 10f
+                featuredHueDistance(hue, chosenHue) in 40f..170f &&
+                    chosenHues.indices.all { j ->
+                        j == i ||
+                            featuredHueDistance(hue, chosenHues[j]) >= 28f
+                    }
             }
-            ?.takeIf { candidate ->
-                // Never let the gradient end stop repeat a
-                // neighbour's family; walking inside the
-                // chosen family is better.
-                val hue = featuredRemappedHue(candidate.color)
-                items.size == 1 ||
-                    (featuredHueDistance(hue, prevHue) >= 40f &&
-                        featuredHueDistance(hue, nextHue) >= 40f)
-            }
+            .maxByOrNull { it.weight }
         FeaturedPalette(
-            primary = chosen.color,
+            primary = primary,
             secondary = harmony?.color,
             candidates = candidates[i],
         )
@@ -751,7 +792,7 @@ private fun featuredAuroraColors(
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.16f, vividSat)
         } else {
-            stop(34f, 0.16f)
+            stop(24f, 0.16f)
         },
     )
     // Gradient-text accents: vivid, luminance-capped,
@@ -760,7 +801,7 @@ private fun featuredAuroraColors(
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.74f, 0.74f)
         } else {
-            stop(34f, 0.74f, 0.74f)
+            stop(24f, 0.74f, 0.74f)
         }
     // Gradient outline: deep vivid stops of the same
     // family behind the fill, so text reads on any
@@ -771,7 +812,7 @@ private fun featuredAuroraColors(
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.32f, 0.88f)
         } else {
-            stop(38f, 0.32f, 0.88f)
+            stop(26f, 0.32f, 0.88f)
         },
     )
     return Triple(infoStops, textAccents, outlineStops)
