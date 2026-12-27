@@ -557,11 +557,17 @@ fun HeroCarousel(
     // below is the only variable part — title lines, meta/rating
     // row presence, and the Live badge are all pinned below.
     val anyLive = items.any { it.type == ContentType.LIVE }
-    Column(modifier = Modifier.padding(top = 10.dp)) {
+    Column(modifier = Modifier.padding(top = 6.dp)) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 42.dp),
-            pageSpacing = 10.dp,
+            // Ghost neighbours (Mohammed 2026-12-27): the
+            // 42dp padding peek was eaten by the cover-flow
+            // scale/rotation, so neighbours never showed.
+            // 54dp padding + 6dp spacing leaves a ~48dp
+            // peek; gentler transform below keeps ~33dp of
+            // dim ghost card visible each side, as preview.
+            contentPadding = PaddingValues(horizontal = 54.dp),
+            pageSpacing = 6.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
@@ -579,10 +585,15 @@ fun HeroCarousel(
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
                         val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                        scaleX = 1f - distance * 0.16f
-                        scaleY = 1f - distance * 0.16f
-                        rotationY = pageOffset.coerceIn(-1f, 1f) * -22f
-                        translationY = distance * 34f
+                        // Orbit cover-flow: neighbours shrink,
+                        // turn and sink slightly as they leave
+                        // centre, incoming card rises/flattens
+                        // into place — continuous with swipe
+                        // offset, settles exactly flat at centre.
+                        scaleX = 1f - distance * 0.08f
+                        scaleY = 1f - distance * 0.08f
+                        rotationY = pageOffset.coerceIn(-1f, 1f) * -16f
+                        translationY = distance * 20f
                         cameraDistance = 18f * density
                     }
                     .pressBounce(interaction, 0.98f)
@@ -617,7 +628,7 @@ fun HeroCarousel(
                         ).coerceIn(0f, 1f)
                         if (distance > 0.01f) {
                             drawRect(
-                                Color.Black.copy(alpha = distance * 0.48f),
+                                Color.Black.copy(alpha = distance * 0.34f),
                             )
                         }
                     }
@@ -634,7 +645,7 @@ fun HeroCarousel(
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
-                        translationX = pageOffset.coerceIn(-1f, 1f) * -86f
+                        translationX = pageOffset.coerceIn(-1f, 1f) * -56f
                     },
                 ) {
                     if (item.type == ContentType.LIVE) {
@@ -658,7 +669,7 @@ fun HeroCarousel(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(64.dp)
+                            .height(44.dp)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -712,7 +723,7 @@ fun HeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -742,7 +753,7 @@ fun HeroCarousel(
                             maxLines = 1,
                             softWrap = false,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             item.name,
                             color = Color.White,
@@ -750,9 +761,9 @@ fun HeroCarousel(
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.heightIn(min = 76.dp),
+                            modifier = Modifier.heightIn(min = 66.dp),
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(5.dp))
                         Row(
                             modifier = Modifier.heightIn(min = 28.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -804,7 +815,7 @@ fun HeroCarousel(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(7.dp))
+                        Spacer(Modifier.height(5.dp))
                         val genres = com.neo.novastream.data.ImdbRatings
                             .mergedGenre(item)
                             .split('/', ',', '·')
@@ -821,7 +832,7 @@ fun HeroCarousel(
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(9.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -886,7 +897,7 @@ fun HeroCarousel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
                 items.indices.forEach { i ->

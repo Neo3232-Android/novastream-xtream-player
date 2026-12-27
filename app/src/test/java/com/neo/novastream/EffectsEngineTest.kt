@@ -209,10 +209,10 @@ class EffectsEngineTest {
         assertTrue(ambient.contains("ambientRingRects("))
         // Orbit Editorial Rail (approved preview): ghost
         // neighbours, side rail, distinguishable info.
-        assertTrue(hero.contains("horizontal = 42.dp"))
+        assertTrue(hero.contains("horizontal = 54.dp"))
         assertTrue(hero.contains("Orbit Editorial Rail"))
         assertTrue(hero.contains("accentGradientVertical"))
-        assertTrue(hero.contains("distance * 0.48f"))
+        assertTrue(hero.contains("distance * 0.34f"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's
         // BoxWithConstraints and crashes composition
