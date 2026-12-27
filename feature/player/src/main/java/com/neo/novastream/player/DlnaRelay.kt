@@ -237,30 +237,218 @@ object DlnaRelay {
     }
 
     /**
-     * Segment allowlist (audit sync/security safety): a token
-     * holder must not turn the relay into an arbitrary-URL proxy
-     * into the LAN. Public CDN segment hosts are allowed (HLS
-     * segments legitimately live elsewhere); loopback/private/
-     * link-local hosts are allowed only when they ARE the
-     * upstream host (local server casting keeps working).
+     * Parse an IP literal in every form inet_aton/OkHttp
+     * accept (audit #23): dotted quad, short forms
+     * (127.1), single decimal/hex integer (2130706433,
+     * 0x7f000001), octal parts (0177.0.0.1), trailing dot,
+     * and IPv6 incl. ::ffff:a.b.c.d. Returns address bytes
+     * (4 or 16), or null when [host] is not an IP literal
+     * (i.e. it is a hostname needing DNS). Pure, tested.
      */
-    fun isAllowedSegmentUrl(segmentUrl: String, upstreamUrl: String): Boolean {
+    fun parseIpLiteral(host: String): ByteArray? {
+        var h = host.trim().lowercase()
+        if (h.startsWith("[") && h.endsWith("]")) {
+            h = h.substring(1, h.length - 1)
+        }
+        // IPv6 zone id (fe80::1%25wlan0 / %wlan0).
+        val zone = h.indexOf('%')
+        if (zone >= 0) {
+            if (':' !in h) return null
+            h = h.substring(0, zone)
+        }
+        if (':' in h) {
+            // Valid IPv6 literal: getByName parses without DNS.
+            val addr = runCatching {
+                java.net.InetAddress.getByName(h)
+            }.getOrNull() ?: return null
+            // Reject anything the parser treated as a name.
+            return addr.address.takeIf {
+                it.size == 16 || it.size == 4
+            }
+        }
+        if (h.endsWith(".")) h = h.dropLast(1)
+        if (h.isEmpty()) return null
+        val parts = h.split('.')
+        if (parts.size > 4) return null
+        val values = LongArray(parts.size)
+        for ((index, part) in parts.withIndex()) {
+            if (part.isEmpty()) return null
+            val value = when {
+                part.startsWith("0x") ->
+                    part.drop(2).takeIf { it.isNotEmpty() }
+                        ?.toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") ->
+                    part.toLongOrNull(8)
+                else -> part.toLongOrNull(10)
+            } ?: return null
+            if (value < 0L) return null
+            values[index] = value
+        }
+        // inet_aton: leading parts are single bytes, the last
+        // part fills the remaining bytes.
+        for (i in 0 until values.size - 1) {
+            if (values[i] > 255L) return null
+        }
+        val lastMax = 1L shl (8 * (5 - values.size))
+        if (values.last() >= lastMax) return null
+        val bytes = ByteArray(4)
+        for (i in 0 until values.size - 1) {
+            bytes[i] = values[i].toByte()
+        }
+        var last = values.last()
+        for (i in 3 downTo values.size - 1) {
+            bytes[i] = (last and 0xFFL).toByte()
+            last = last shr 8
+        }
+        return bytes
+    }
+
+    /**
+     * True when address [bytes] is loopback/private/link-local/
+     * CGNAT/multicast/reserved/documentation — anything that
+     * is not a normal public unicast address (audit #23).
+     * IPv4-mapped/NAT64 IPv6 unwraps to its IPv4. Pure.
+     */
+    fun isPrivateOrReservedAddress(bytes: ByteArray): Boolean {
+        fun u(index: Int): Int = bytes[index].toInt() and 0xFF
+        return when (bytes.size) {
+            4 -> when {
+                u(0) == 0 || u(0) == 10 || u(0) == 127 -> true
+                u(0) == 100 && u(1) in 64..127 -> true
+                u(0) == 169 && u(1) == 254 -> true
+                u(0) == 172 && u(1) in 16..31 -> true
+                u(0) == 192 && u(1) == 0 && u(2) == 0 -> true
+                u(0) == 192 && u(1) == 0 && u(2) == 2 -> true
+                u(0) == 192 && u(1) == 168 -> true
+                u(0) == 198 && u(1) in 18..19 -> true
+                u(0) == 198 && u(1) == 51 && u(2) == 100 -> true
+                u(0) == 203 && u(1) == 0 && u(2) == 113 -> true
+                u(0) >= 224 -> true
+                else -> false
+            }
+            16 -> when {
+                // :: and ::1
+                bytes.all { it == 0.toByte() } -> true
+                bytes.dropLast(1).all { it == 0.toByte() } &&
+                    u(15) == 1 -> true
+                // ::ffff:a.b.c.d mapped
+                bytes.take(10).all { it == 0.toByte() } &&
+                    u(10) == 0xFF && u(11) == 0xFF ->
+                    isPrivateOrReservedAddress(
+                        bytes.copyOfRange(12, 16),
+                    )
+                // 64:ff9b::/96 NAT64 embeds the IPv4
+                u(0) == 0x00 && u(1) == 0x64 && u(2) == 0xFF &&
+                    u(3) == 0x9B &&
+                    bytes.copyOfRange(4, 12)
+                        .all { it == 0.toByte() } ->
+                    isPrivateOrReservedAddress(
+                        bytes.copyOfRange(12, 16),
+                    )
+                u(0) == 0x01 && u(1) == 0x00 -> true // 100::/64
+                u(0) == 0x20 && u(1) == 0x01 && u(2) == 0x0D &&
+                    u(3) == 0xB8 -> true // documentation
+                u(0) and 0xFE == 0xFC -> true // fc00::/7 ULA
+                u(0) == 0xFE && u(1) and 0xC0 == 0x80 -> true
+                u(0) == 0xFF -> true // multicast
+                else -> false
+            }
+            else -> true
+        }
+    }
+
+    /** Short-TTL DNS cache for the segment allowlist so a
+     *  playlist of segments on one CDN host resolves once. */
+    private val segmentDnsCache =
+        java.util.concurrent.ConcurrentHashMap<
+            String, Pair<Long, List<ByteArray>>>()
+
+    private fun resolveHostAddresses(
+        host: String,
+    ): List<ByteArray> {
+        val now = System.currentTimeMillis()
+        segmentDnsCache[host]?.let { (atMs, addresses) ->
+            if (now - atMs < 60_000L) return addresses
+        }
+        val addresses = runCatching {
+            java.net.InetAddress.getAllByName(host)
+                .map { it.address }
+        }.getOrDefault(emptyList())
+        if (addresses.isNotEmpty()) {
+            if (segmentDnsCache.size > 256) {
+                segmentDnsCache.clear()
+            }
+            segmentDnsCache[host] = now to addresses
+        }
+        return addresses
+    }
+
+    /**
+     * Segment allowlist (audit sync/security safety + #23):
+     * a token holder must not turn the relay into an
+     * arbitrary-URL proxy into the LAN. Public CDN segment
+     * hosts are allowed (HLS segments legitimately live
+     * elsewhere); loopback/private/reserved hosts are allowed
+     * only when they ARE the upstream host (local server
+     * casting keeps working). Encoded IP forms (2130706433,
+     * 0x7f000001, 0177.0.0.1, ::ffff:127.0.0.1) are decoded
+     * before judging, and hostnames are RESOLVED and rejected
+     * when any answer is private/reserved (DNS rebinding to
+     * the LAN). Resolution failure fails closed — the fetch
+     * would fail anyway. Honest limit: check-then-connect
+     * still races a rebinding resolver with a sub-second TTL;
+     * the relay client re-checks every redirect hop too.
+     * [resolver] is injectable for tests.
+     */
+    fun isAllowedSegmentUrl(
+        segmentUrl: String,
+        upstreamUrl: String,
+        resolver: (String) -> List<ByteArray> =
+            ::resolveHostAddresses,
+    ): Boolean {
         val segment = runCatching { URL(segmentUrl) }.getOrNull()
             ?: return false
-        if (segment.protocol != "http" && segment.protocol != "https") {
-            return false
-        }
-        val host = segment.host.lowercase()
-        if (host.isBlank()) return false
-        val upstreamHost = runCatching { URL(upstreamUrl).host }
-            .getOrNull()?.lowercase().orEmpty()
-        if (host == upstreamHost) return true
-        if (host == "localhost" || host.endsWith(".local") ||
-            host.endsWith(".internal") || host == "::1"
+        if (segment.protocol != "http" &&
+            segment.protocol != "https"
         ) {
             return false
         }
-        return !Dlna.isPrivateLanUrl(segmentUrl)
+        val host = segment.host.lowercase().trimEnd('.')
+        if (host.isBlank()) return false
+        val upstreamHost = runCatching { URL(upstreamUrl).host }
+            .getOrNull()?.lowercase()?.trimEnd('.').orEmpty()
+        if (host == upstreamHost) return true
+        // Same upstream reached through an encoded spelling.
+        val segmentIp = parseIpLiteral(host)
+        val upstreamIp = parseIpLiteral(upstreamHost)
+        if (segmentIp != null && upstreamIp != null &&
+            segmentIp.contentEquals(upstreamIp)
+        ) {
+            return true
+        }
+        if (host == "localhost" || host.endsWith(".localhost") ||
+            host.endsWith(".local") ||
+            host.endsWith(".internal") ||
+            host.endsWith(".home.arpa")
+        ) {
+            return false
+        }
+        if (segmentIp != null) {
+            return !isPrivateOrReservedAddress(segmentIp)
+        }
+        // A host that looks like a broken IP literal (all
+        // numeric/hex parts) must not fall through to DNS,
+        // where a resolver might still interpret it.
+        if (host.split('.').all { part ->
+                part.isNotEmpty() && part.all { it.isDigit() }
+            }
+        ) {
+            return false
+        }
+        if ('%' in host) return false
+        val addresses = resolver(host)
+        if (addresses.isEmpty()) return false
+        return addresses.none { isPrivateOrReservedAddress(it) }
     }
 
     /** Resolve an opaque segment ID; null = unknown/evicted. */
@@ -571,6 +759,38 @@ object DlnaRelay {
      *  probe-then-play) is always the one that matters. */
     private val activeCall = AtomicReference<Call?>(null)
 
+    /**
+     * Single-claim ownership store (audit2 #1): exactly one
+     * consumer can claim the stored value; storing a new one
+     * or discarding closes the displaced value, and a claimed
+     * value is never closed by the store — its claimer owns
+     * it. The old plain @Volatile var let two TV GETs share
+     * one warmed response (and warmLive closed the response
+     * it had just stored, so the TV was served a closed body:
+     * the first-try DLNA live failure).
+     */
+    class SingleClaimStore<T : java.io.Closeable> {
+        private val ref = AtomicReference<T?>(null)
+
+        /** Store [value], closing any displaced previous. */
+        fun store(value: T) {
+            ref.getAndSet(value)?.let {
+                runCatching { it.close() }
+            }
+        }
+
+        /** Atomically take ownership; null when empty/already
+         *  claimed. The caller must close the claimed value. */
+        fun claim(): T? = ref.getAndSet(null)
+
+        /** Drop and close any stored value. */
+        fun discard() {
+            claim()?.let { runCatching { it.close() } }
+        }
+
+        val hasValue: Boolean get() = ref.get() != null
+    }
+
     /** Pre-warmed live upstream (v1.2.244): opened BEFORE the
      *  TV is told to play, first bytes already buffered, so the
      *  TV's GET is answered instantly instead of racing a cold
@@ -580,13 +800,16 @@ object DlnaRelay {
         val response: okhttp3.Response,
         val prefix: ByteArray,
         val atMs: Long,
-    )
-    @Volatile
-    private var warmedLive: WarmedLive? = null
+    ) : java.io.Closeable {
+        override fun close() {
+            runCatching { response.close() }
+        }
+    }
+
+    private val warmedLiveStore = SingleClaimStore<WarmedLive>()
 
     private fun discardWarmedLive() {
-        warmedLive?.let { runCatching { it.response.close() } }
-        warmedLive = null
+        warmedLiveStore.discard()
     }
 
     /**
@@ -621,9 +844,18 @@ object DlnaRelay {
                     out.toByteArray()
                 }.getOrDefault(ByteArray(0))
                 if (prefix.isNotEmpty()) {
-                    warmedLive = WarmedLive(
-                        response, prefix,
-                        System.currentTimeMillis(),
+                    // Ownership passes to the store: the
+                    // response must stay OPEN so serveWarmedLive
+                    // can copy past the buffered prefix. Closing
+                    // it here (the old code) handed the TV a
+                    // closed body — first-try live failure
+                    // (audit2 #1). Only an unstored response
+                    // (empty prefix) is closed below.
+                    warmedLiveStore.store(
+                        WarmedLive(
+                            response, prefix,
+                            System.currentTimeMillis(),
+                        ),
                     )
                     log(
                         "Live pre-warmed " +
@@ -631,8 +863,9 @@ object DlnaRelay {
                             " ready for TV",
                     )
                     warmed = true
+                } else {
+                    runCatching { response.close() }
                 }
-                runCatching { response.close() }
             } else {
                 log(
                     "Live warm attempt ${attempt + 1} " +
@@ -946,6 +1179,28 @@ object DlnaRelay {
         PlaybackNet.client.newBuilder()
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
+            // SSRF guard on EVERY hop (audit #23): the segment
+            // allowlist checks the first URL, but a public
+            // segment/upstream redirecting to 192.168.x.x would
+            // otherwise turn the phone into a LAN proxy. Each
+            // relay request is tagged with its upstream URL;
+            // a hop is allowed only under the same rule as a
+            // segment (public, or the upstream host itself).
+            .addNetworkInterceptor { chain ->
+                val request = chain.request()
+                val upstreamUrl =
+                    request.tag(String::class.java)
+                if (upstreamUrl != null &&
+                    !isAllowedSegmentUrl(
+                        request.url.toString(), upstreamUrl,
+                    )
+                ) {
+                    throw java.io.IOException(
+                        "relay blocked off-LAN redirect",
+                    )
+                }
+                chain.proceed(request)
+            }
             .build()
     }
 
@@ -1151,7 +1406,7 @@ object DlnaRelay {
         start: Long,
         endInclusive: Long,
     ): ByteArray? {
-        val requestBuilder = Request.Builder().url(up.url)
+        val requestBuilder = Request.Builder().url(up.url).tag(up.url)
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
             .header("Range", "bytes=$start-$endInclusive")
@@ -1470,7 +1725,7 @@ object DlnaRelay {
             val upstreamStart = base + (cursor - header.size)
             val upstreamEnd = base + (end - header.size)
             val pieceLength = upstreamEnd - upstreamStart + 1
-            val requestBuilder = Request.Builder().url(up.url)
+            val requestBuilder = Request.Builder().url(up.url).tag(up.url)
                 .header("User-Agent", up.userAgent)
                 .header("Accept", "*/*")
                 .header(
@@ -1533,7 +1788,7 @@ object DlnaRelay {
     }
 
     private fun liveUpstreamCall(up: Upstream): Call {
-        val requestBuilder = Request.Builder().url(up.url)
+        val requestBuilder = Request.Builder().url(up.url).tag(up.url)
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
         up.headers.forEach { (name, value) ->
@@ -1627,16 +1882,20 @@ object DlnaRelay {
         val total = Dlna.LIVE_DLNA_LENGTH
         val start = liveRangeStart(rangeHeader)
         // Pre-warmed stream first: instant first byte for TV.
-        val warmed = warmedLive?.takeIf {
+        // Atomic claim (audit2 #1): two TV GETs can never
+        // share the one warmed response; the loser cold-fetches.
+        val claimed = warmedLiveStore.claim()
+        val warmed = claimed?.takeIf {
             System.currentTimeMillis() - it.atMs <
                 LIVE_WARM_FRESH_MS
         }
         if (warmed != null) {
-            warmedLive = null
             serveWarmedLive(output, rangeHeader, up, warmed)
             return keepAlive
         }
-        discardWarmedLive()
+        // Stale claim: we own it, close it before cold fetch
+        // (its socket still holds the max-1 slot).
+        claimed?.let { runCatching { it.close() } }
         val response = fetchLiveWithRetry(up)
         if (response == null) {
             writeSimple(output, 502, "Bad Gateway")
@@ -1701,7 +1960,7 @@ object DlnaRelay {
             output.flush()
             return true
         }
-        val requestBuilder = Request.Builder().url(url)
+        val requestBuilder = Request.Builder().url(url).tag(up.url)
             .header("User-Agent", up.userAgent)
             .header("Accept", "*/*")
         // Custom headers (cookies/referer) only to the upstream

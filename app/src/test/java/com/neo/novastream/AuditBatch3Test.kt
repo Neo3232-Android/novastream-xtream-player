@@ -85,8 +85,21 @@ class AuditBatch3Test {
 
     @Test fun dlnaSegmentAllowlistBlocksLanProxy() {
         val upstream = "https://provider.example/live/user/pass/1.m3u8"
-        assertTrue(DlnaRelay.isAllowedSegmentUrl("https://cdn.example/seg1.ts", upstream))
-        assertTrue(DlnaRelay.isAllowedSegmentUrl("https://provider.example/seg1.ts", upstream))
+        // No real DNS in tests: .example hosts resolve public.
+        val publicDns: (String) -> List<ByteArray> = {
+            listOf(byteArrayOf(93, 184.toByte(), 216.toByte(), 34))
+        }
+        assertTrue(
+            DlnaRelay.isAllowedSegmentUrl(
+                "https://cdn.example/seg1.ts", upstream, publicDns,
+            ),
+        )
+        assertTrue(
+            DlnaRelay.isAllowedSegmentUrl(
+                "https://provider.example/seg1.ts", upstream,
+                publicDns,
+            ),
+        )
         assertFalse(DlnaRelay.isAllowedSegmentUrl("http://192.168.1.1/admin", upstream))
         assertFalse(DlnaRelay.isAllowedSegmentUrl("http://127.0.0.1:8080/", upstream))
         assertFalse(DlnaRelay.isAllowedSegmentUrl("http://router.local/", upstream))

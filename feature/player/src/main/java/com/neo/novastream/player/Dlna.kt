@@ -278,9 +278,15 @@ object Dlna {
         sizeBytes: Long = 0L,
         subtitleUrl: String = "",
     ): String {
-        val poster = if (posterUrl.startsWith("http")) {
+        // Poster art gets the same credential guard as the
+        // stream (audit #21): provider icon URLs can embed
+        // the account login (/movie/USER/PASS/poster.jpg or
+        // ?username=&password=), and DIDL metadata lands in
+        // TV history/logs. Unsafe art is omitted, never sent.
+        val safePoster = CastCredentialGuard.safeAuxUrl(posterUrl)
+        val poster = if (safePoster.startsWith("http")) {
             "<upnp:albumArtURI dlna:profileID=\"JPEG_TN\">" +
-                escapeXml(posterUrl) + "</upnp:albumArtURI>"
+                escapeXml(safePoster) + "</upnp:albumArtURI>"
         } else ""
         // Live advertises the finite file illusion (length +
         // plausible duration); a live res with neither reads
@@ -863,6 +869,15 @@ object Dlna {
         }
     }
 
+    /**
+     * Exact resume decision (audit #24): any positive VOD
+     * start position gets a real seek — the old <=5s skip
+     * silently restarted a 4s resume from 0 while reporting
+     * success. Live has no resume position. Pure, tested.
+     */
+    fun needsResumeSeek(isLive: Boolean, startMs: Long): Boolean =
+        !isLive && startMs > 0L
+
     /** Exact resume: seek, retry once after buffering. */
     private suspend fun resumeOnTv(
         device: Device,
@@ -873,7 +888,7 @@ object Dlna {
         title: String,
         posterUrl: String,
     ): Boolean {
-        var resumed = isLive || startMs <= 5_000L
+        var resumed = !needsResumeSeek(isLive, startMs)
         if (!resumed) {
             resumed = runCatching {
                 seekWithFallback(

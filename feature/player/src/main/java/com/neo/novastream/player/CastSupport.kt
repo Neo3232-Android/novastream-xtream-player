@@ -215,7 +215,12 @@ object CastGate {
 object CastCredentialGuard {
 
     private const val PERCENT_ESCAPE_LENGTH = 3
-    private const val RELAY_SEGMENTS = 3
+
+    /** DlnaRelay token: 12 SecureRandom bytes as lowercase hex. */
+    private const val RELAY_TOKEN_LENGTH = 24
+
+    /** Segment-registry ID: 16 SecureRandom bytes as hex. */
+    private const val RELAY_SEGMENT_ID_LENGTH = 32
 
 
     enum class Route {
@@ -280,8 +285,71 @@ object CastCredentialGuard {
      * The relay's own /s/TOKEN/video.ext and
      * /s/TOKEN/seg/ID URLs are deliberately NOT flagged: they
      * are short-lived LAN-only tokens, not the account login,
-     * and flagging them would block the safe route.
+     * and flagging them would block the safe route. The
+     * exemption is narrow (audit #20): private-LAN IPv4 host,
+     * http, the exact 24-hex relay token shape, a known relay
+     * tail (video.ext / subtitle.srt|vtt / seg/ID /
+     * clipN/video.ext) and no query/fragment. Any other /s/…
+     * URL — e.g. a provider's /s/USER/PASS/file on a public
+     * host — fails closed as credential-bearing.
      */
+    /**
+     * True only for a URL DlnaRelay itself could have minted:
+     * http on a private-LAN IPv4 literal (the address the
+     * relay advertises; never loopback, never a hostname),
+     * /s/<24 lowercase hex token>/ plus a known tail, and no
+     * query or fragment (relay URLs never carry either).
+     */
+    private fun isRelayTokenUrl(
+        scheme: String,
+        authority: String,
+        segments: List<String>,
+        pathAndQuery: String,
+    ): Boolean {
+        if (scheme != "http") return false
+        if ('?' in pathAndQuery || '#' in pathAndQuery) {
+            return false
+        }
+        val host = authority.substringBefore(':')
+        val octets = host.split('.')
+            .map { it.toIntOrNull() ?: return false }
+        if (octets.size != 4 || octets.any { it !in 0..255 }) {
+            return false
+        }
+        val privateLan = octets[0] == 10 ||
+            (octets[0] == 172 && octets[1] in 16..31) ||
+            (octets[0] == 192 && octets[1] == 168) ||
+            (octets[0] == 169 && octets[1] == 254)
+        if (!privateLan) return false
+        if (segments.size < 3) return false
+        val token = segments[1]
+        if (token.length != RELAY_TOKEN_LENGTH ||
+            !token.all { it in '0'..'9' || it in 'a'..'f' }
+        ) {
+            return false
+        }
+        val tail = segments.drop(2)
+        return when {
+            tail.size == 1 ->
+                (tail[0].startsWith("video.") &&
+                    tail[0].length > "video.".length) ||
+                    tail[0] == "subtitle.srt" ||
+                    tail[0] == "subtitle.vtt"
+            tail.size == 2 && tail[0] == "seg" ->
+                tail[1].length == RELAY_SEGMENT_ID_LENGTH &&
+                    tail[1].all {
+                        it in '0'..'9' || it in 'a'..'f'
+                    }
+            tail.size == 2 &&
+                tail[0].startsWith("clip") &&
+                tail[0].drop(4).isNotEmpty() &&
+                tail[0].drop(4).all { it.isDigit() } ->
+                tail[1].startsWith("video.") &&
+                    tail[1].length > "video.".length
+            else -> false
+        }
+    }
+
     // Fail-closed checklist; every branch is a distinct
     // credential shape that must stay explicit.
     @Suppress("CyclomaticComplexMethod", "ReturnCount")
@@ -304,10 +372,17 @@ object CastCredentialGuard {
         // separators cannot hide the Xtream shape.
         val path = percentDecode(rawPath)
         val segments = path.split('/').filter { it.isNotEmpty() }
-        // Relay token URLs are the safe route.
-        if (segments.size >= RELAY_SEGMENTS &&
-            segments[0] == "s"
-        ) return false
+        // Relay token URLs are the safe route — but ONLY the
+        // exact shape DlnaRelay mints (audit #20). Any other
+        // /s/… path could be a provider credential shape
+        // (/s/USER/PASS/file), so it fails closed here instead
+        // of falling through the shape checks below, which
+        // would not recognise it.
+        if (segments.isNotEmpty() && segments[0] == "s") {
+            return !isRelayTokenUrl(
+                scheme, authority, segments, pathAndQuery,
+            )
+        }
         // Xtream shape anywhere: type/USER/PASS/file.
         for (i in segments.indices) {
             if (segments[i].lowercase() in xtreamTypes &&

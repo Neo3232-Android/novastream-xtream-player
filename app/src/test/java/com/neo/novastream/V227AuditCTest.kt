@@ -53,7 +53,7 @@ class V227AuditCTest {
         // The phone-relay token URL is the SAFE route.
         assertFalse(
             CastCredentialGuard.isCredentialBearing(
-                "http://192.168.1.9:54321/s/0123456789abcdef/" +
+                "http://192.168.1.9:54321/s/0123456789abcdef01234567/" +
                     "video.mkv",
             )
         )
@@ -68,7 +68,8 @@ class V227AuditCTest {
     fun castRouteNeverSendsCredentialsSilently() {
         val credential =
             "http://srv.example/movie/user1/pass1/123.mp4"
-        val relay = "http://192.168.1.9:54321/s/abc/video.mp4"
+        val relay = "http://192.168.1.9:54321/s/" +
+                "0123456789abcdef01234567/video.mp4"
         assertEquals(
             CastCredentialGuard.Route.RELAY,
             CastCredentialGuard.route(credential, relay, false),

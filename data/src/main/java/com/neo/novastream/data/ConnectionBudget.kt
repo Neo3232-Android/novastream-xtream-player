@@ -166,11 +166,41 @@ object ConnectionBudget {
 
     fun setProviderLimit(providerMaxConnections: Int?) {
         synchronized(lock) {
-            if (providerMaxConnections != null &&
-                providerMaxConnections > 0
-            ) {
-                providerLimit = providerMaxConnections
-            }
+            // Unknown (null / <= 0) CLEARS any previous limit
+            // (audit #2): switching from a limit-2 account to a
+            // limit-1 account whose panel never reports
+            // max_connections must not keep the stale 2, or
+            // download + playback double-connect the max-1
+            // account. Unknown folds to 1 in effectiveLimit.
+            providerLimit = providerMaxConnections
+                ?.takeIf { it > 0 }
+        }
+        notifyBudgetChanged()
+    }
+
+    /**
+     * Listeners told whenever the budget picture changes (a
+     * lease taken, the limit replaced) so lower-priority work
+     * blocked in a socket read can react NOW instead of at
+     * its next chunk (audit #22: a slow server held the
+     * limit-1 slot up to the 20s read timeout after playback
+     * started). Listeners run outside the budget lock and
+     * must be cheap and non-blocking; they re-check
+     * [downloadBlockReasonNow] themselves before acting, so
+     * a change that does not block them costs nothing.
+     */
+    private val budgetListeners =
+        java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    /** Register [listener]; close the handle to unregister. */
+    fun addBudgetListener(listener: () -> Unit): AutoCloseable {
+        budgetListeners.add(listener)
+        return AutoCloseable { budgetListeners.remove(listener) }
+    }
+
+    private fun notifyBudgetChanged() {
+        for (listener in budgetListeners) {
+            runCatching { listener() }
         }
     }
 
@@ -205,13 +235,22 @@ object ConnectionBudget {
         }
     }
 
-    fun acquire(use: Use, count: Int = 1): Lease =
-        synchronized(lock) {
+    fun acquire(use: Use, count: Int = 1): Lease {
+        val lease = synchronized(lock) {
             val id = ++nextLeaseId
             leases.getOrPut(use) { HashMap() }[id] =
                 count.coerceAtLeast(1)
             Lease(use, id)
         }
+        // A higher-priority lease (playback/cast/recording/
+        // multi-view) may now block a running download that
+        // is parked in a socket read: tell it immediately so
+        // it can cancel its call and yield the slot (audit
+        // #22) instead of overlapping playback for up to the
+        // read timeout.
+        if (use != Use.DOWNLOAD) notifyBudgetChanged()
+        return lease
+    }
 
     /**
      * Replace the anonymous count for [use] (multi-view slots
@@ -222,6 +261,9 @@ object ConnectionBudget {
             val map = leases.getOrPut(use) { HashMap() }
             map.remove(ANONYMOUS_ID)
             if (count > 0) map[ANONYMOUS_ID] = count
+        }
+        if (use != Use.DOWNLOAD && count > 0) {
+            notifyBudgetChanged()
         }
     }
 
@@ -240,6 +282,7 @@ object ConnectionBudget {
             leases.clear()
             nextLeaseId = 0L
         }
+        budgetListeners.clear()
     }
 
     private const val ANONYMOUS_ID = -1L

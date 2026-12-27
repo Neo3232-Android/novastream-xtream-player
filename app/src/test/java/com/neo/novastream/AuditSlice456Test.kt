@@ -399,12 +399,13 @@ class AuditSlice456Test {
         // Relay token URLs stay the safe route.
         assertFalse(
             guard.isCredentialBearing(
-                "http://192.168.1.9:9/s/0123abcd/video.mkv",
+                "http://192.168.1.9:9/s/0123456789abcdef01234567/video.mkv",
             ),
         )
         assertFalse(
             guard.isCredentialBearing(
-                "http://192.168.1.9:9/s/0123abcd/seg/4567ef",
+                "http://192.168.1.9:9/s/0123456789abcdef01234567/seg/" +
+                    "0123456789abcdef0123456789abcdef",
             ),
         )
         assertFalse(

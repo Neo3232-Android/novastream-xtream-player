@@ -60,8 +60,15 @@ data class MediaDownloadProgress(
     val message: String = "",
 )
 
-/** How a download attempt ended, so the UI can explain failures. */
-enum class DownloadOutcome { SUCCESS, FAILED, HTML_REJECTED, NO_SPACE }
+/** How a download attempt ended, so the UI can explain failures.
+ *  YIELDED = the gate blocked mid-transfer (pause / Wi-Fi-only /
+ *  storage cap / a higher-priority stream took the connection):
+ *  the socket is closed, the .part is kept for exact resume, and
+ *  the caller must wait for the gate WITHOUT holding the queue
+ *  permit, then requeue (audit2 #2 + #8). */
+enum class DownloadOutcome {
+    SUCCESS, FAILED, HTML_REJECTED, NO_SPACE, YIELDED,
+}
 
 /** A finished download's final home, for the ViewModel to merge
  *  into its entry (SAF document URI + size). */
@@ -98,6 +105,11 @@ object MediaDownloads {
 
     fun pause(id: Long) {
         _pausedIds.update { it + id }
+        // Close the provider socket NOW (audit #22): a paused
+        // download parked in a slow read otherwise holds the
+        // limit-1 slot until the next chunk / read timeout.
+        // The transfer yields and requeues behind the gate.
+        SegmentedDownloader.cancelActiveCalls(id)
         _progress.update { current ->
             val existing = current[id]
             if (existing != null &&
@@ -314,6 +326,53 @@ object SegmentedDownloader {
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
+
+    /**
+     * Live calls of one transfer (audit #22): when playback /
+     * cast / recording takes the connection budget, or the
+     * user pauses, the active OkHttp call is cancelled at
+     * once instead of the download holding the limit-1 slot
+     * until its next chunk or the 20s read timeout. The
+     * cancelled read surfaces as an IOException, which the
+     * segment loops translate into a gate yield.
+     */
+    private class TransferContext(val ownerId: Long) {
+        private val calls: MutableSet<okhttp3.Call> =
+            java.util.Collections.newSetFromMap(
+                ConcurrentHashMap<okhttp3.Call, Boolean>(),
+            )
+
+        @Volatile
+        var gateCancelled: Boolean = false
+            private set
+
+        fun register(call: okhttp3.Call): okhttp3.Call {
+            calls.add(call)
+            if (gateCancelled) runCatching { call.cancel() }
+            return call
+        }
+
+        fun unregister(call: okhttp3.Call) {
+            calls.remove(call)
+        }
+
+        fun cancelForGate() {
+            gateCancelled = true
+            for (call in calls) runCatching { call.cancel() }
+        }
+    }
+
+    private val activeTransfers =
+        ConcurrentHashMap<Long, TransferContext>()
+
+    /** Cancel the live socket(s) of download [ownerId] so it
+     *  yields the provider connection immediately. No-op when
+     *  that download is not the active transfer. */
+    fun cancelActiveCalls(ownerId: Long) {
+        if (ownerId != 0L) {
+            activeTransfers[ownerId]?.cancelForGate()
+        }
+    }
 
     private const val BUFFER = 256 * 1024
     private const val MAX_DOWNLOAD_BYTES = 64L * 1024 * 1024 * 1024
@@ -609,22 +668,48 @@ object SegmentedDownloader {
         gate: (suspend () -> Unit)? = null,
         /** Shared speed cap across segments; null = unlimited. */
         limiter: RateLimiter? = null,
+        /** Download id owning this transfer, so pause can
+         *  cancel its socket (see [cancelActiveCalls]). */
+        ownerId: Long = 0L,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
-        val first = downloadFrom(
-            url, dest, userAgent, headers, maxConnections,
-            gate, limiter, onProgress,
-        )
-        if (first == DownloadOutcome.SUCCESS ||
-            first == DownloadOutcome.NO_SPACE ||
-            fallbackUrl.isBlank() || fallbackUrl == url
-        ) {
-            return first
+        val context = TransferContext(ownerId)
+        if (ownerId != 0L) activeTransfers[ownerId] = context
+        // Audit #22: the moment a higher-priority lease makes
+        // this download over-budget, cancel its active call —
+        // playback must not overlap a download parked in a
+        // slow read on a limit-1 account.
+        val budgetListener = ConnectionBudget.addBudgetListener {
+            if (ConnectionBudget.downloadBlockReasonNow(
+                    maxConnections.coerceAtLeast(1),
+                ) != null
+            ) {
+                context.cancelForGate()
+            }
         }
-        return downloadFrom(
-            fallbackUrl, dest, userAgent, headers, maxConnections,
-            gate, limiter, onProgress,
-        )
+        try {
+            val first = downloadFrom(
+                url, dest, userAgent, headers, maxConnections,
+                gate, limiter, context, onProgress,
+            )
+            if (first == DownloadOutcome.SUCCESS ||
+                first == DownloadOutcome.NO_SPACE ||
+                first == DownloadOutcome.YIELDED ||
+                fallbackUrl.isBlank() || fallbackUrl == url
+            ) {
+                return first
+            }
+            return downloadFrom(
+                fallbackUrl, dest, userAgent, headers,
+                maxConnections, gate, limiter, context,
+                onProgress,
+            )
+        } finally {
+            budgetListener.close()
+            if (ownerId != 0L) {
+                activeTransfers.remove(ownerId, context)
+            }
+        }
     }
 
     private suspend fun downloadFrom(
@@ -635,12 +720,16 @@ object SegmentedDownloader {
         maxConnections: Int,
         gate: (suspend () -> Unit)?,
         limiter: RateLimiter?,
+        context: TransferContext,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
         dest.parentFile?.mkdirs()
         val part = File(dest.parentFile, dest.name + ".part")
         return try {
-            val probe = probe(url, userAgent, headers)
+            // Gate BEFORE any socket (audit2 #2): a blocked
+            // download must not even probe the provider.
+            gate?.invoke()
+            val probe = probe(url, userAgent, headers, context)
             if (probe.code != 206 && isHtmlContentType(probe.contentType)) {
                 // Login/block page, not media: never save it, and
                 // drop any part it may have poisoned earlier.
@@ -717,12 +806,12 @@ object SegmentedDownloader {
             val ok = if (segments > 1) {
                 downloadParallel(
                     url, part, total, segments, completed, identity,
-                    userAgent, headers, done, gate, limiter,
+                    userAgent, headers, done, gate, limiter, context,
                 ) { onProgress(done.get(), total) }
             } else {
                 downloadSingle(
                     url, part, total, probe.rangeSupported,
-                    userAgent, headers, done, gate, limiter,
+                    userAgent, headers, done, gate, limiter, context,
                 ) { onProgress(done.get(), total) }
             }
             if (!ok || !part.exists() || part.length() == 0L) {
@@ -739,11 +828,20 @@ object SegmentedDownloader {
             finalizePart(part, dest, total, onProgress)
         } catch (e: CancellationException) {
             throw e
+        } catch (_: GateYieldException) {
+            // Blocked by the gate: socket closed, .part kept
+            // for exact resume, caller waits + requeues
+            // without holding the queue permit (audit2 #2/#8).
+            DownloadOutcome.YIELDED
         } catch (e: HtmlResponseException) {
             deletePart(part)
             DownloadOutcome.HTML_REJECTED
         } catch (e: Exception) {
-            DownloadOutcome.FAILED
+            if (context.gateCancelled) {
+                DownloadOutcome.YIELDED
+            } else {
+                DownloadOutcome.FAILED
+            }
         }
     }
 
@@ -798,29 +896,37 @@ object SegmentedDownloader {
         url: String,
         userAgent: String,
         headers: Map<String, String> = emptyMap(),
+        context: TransferContext,
     ): Probe {
         val request = Request.Builder().url(url)
             .applyStreamHeaders(userAgent, headers)
             .header("Range", "bytes=0-0")
             .build()
-        return runCatching {
-            client.newCall(request).execute().use { response ->
-                val type = response.header("Content-Type")
-                when (response.code) {
-                    206 -> Probe(
-                        parseContentRangeTotal(
-                            response.header("Content-Range")
-                        ),
-                        true, type, 206,
-                    )
-                    200 -> Probe(
-                        response.body?.contentLength() ?: -1L,
-                        false, type, 200,
-                    )
-                    else -> Probe(-1L, false, type, response.code)
+        val call = context.register(client.newCall(request))
+        return try {
+            runCatching {
+                call.execute().use { response ->
+                    val type = response.header("Content-Type")
+                    when (response.code) {
+                        206 -> Probe(
+                            parseContentRangeTotal(
+                                response.header("Content-Range")
+                            ),
+                            true, type, 206,
+                        )
+                        200 -> Probe(
+                            response.body?.contentLength() ?: -1L,
+                            false, type, 200,
+                        )
+                        else -> Probe(
+                            -1L, false, type, response.code,
+                        )
+                    }
                 }
-            }
-        }.getOrDefault(Probe(-1L, false, null))
+            }.getOrDefault(Probe(-1L, false, null))
+        } finally {
+            context.unregister(call)
+        }
     }
 
     private suspend fun downloadParallel(
@@ -835,6 +941,7 @@ object SegmentedDownloader {
         done: AtomicLong,
         gate: (suspend () -> Unit)?,
         limiter: RateLimiter?,
+        context: TransferContext,
         report: () -> Unit,
     ): Boolean {
         RandomAccessFile(part, "rw").use { it.setLength(total) }
@@ -854,7 +961,7 @@ object SegmentedDownloader {
                         async(Dispatchers.IO) {
                             downloadSegment(
                                 url, part, range, userAgent, headers,
-                                done, gate, limiter, report,
+                                done, gate, limiter, context, report,
                             )
                             synchronized(completed) {
                                 completed.add(index)
@@ -871,6 +978,8 @@ object SegmentedDownloader {
             }
             true
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: GateYieldException) {
             throw e
         } catch (e: HtmlResponseException) {
             throw e
@@ -889,6 +998,7 @@ object SegmentedDownloader {
         done: AtomicLong,
         gate: (suspend () -> Unit)?,
         limiter: RateLimiter?,
+        context: TransferContext,
         report: () -> Unit,
     ) {
         var written = 0L
@@ -896,12 +1006,18 @@ object SegmentedDownloader {
         while (true) {
             currentCoroutineContext().ensureActive()
             try {
+                // Gate BEFORE (re)connecting (audit2 #2): a
+                // blocked download must make zero reconnects
+                // and write zero bytes while it waits.
+                gate?.invoke()
                 val start = range.first + written
                 val request = Request.Builder().url(url)
                     .applyStreamHeaders(userAgent, headers)
                     .header("Range", "bytes=$start-${range.last}")
                     .build()
-                client.newCall(request).execute().use { response ->
+                val call = context.register(client.newCall(request))
+                try {
+                    call.execute().use { response ->
                     if (response.code != 206 && isHtmlContentType(
                             response.header("Content-Type")
                         )
@@ -982,6 +1098,9 @@ object SegmentedDownloader {
                         }
                     }
                 }
+                } finally {
+                    context.unregister(call)
+                }
                 if (written >= range.last - range.first + 1) return
                 throw IOException("segment short: $written")
             } catch (e: CancellationException) {
@@ -990,12 +1109,17 @@ object SegmentedDownloader {
                 throw e // retrying the same URL won't fix HTML
             } catch (e: GoneException) {
                 throw e
-            } catch (_: GateYieldException) {
-                // Socket already closed by use{}; wait outside
-                // the response, resume from written. Not a
-                // failed attempt.
-                delay(1_000L)
+            } catch (e: GateYieldException) {
+                // Yield the whole transfer (audit2 #2/#8):
+                // cancel sibling segments, close every socket,
+                // and let the caller wait + requeue without
+                // the queue permit. Never reconnect-loop here.
+                context.cancelForGate()
+                throw e
             } catch (e: Exception) {
+                if (context.gateCancelled) {
+                    throw GateYieldException()
+                }
                 attempt++
                 if (attempt > 8) throw e
                 // Resume from `written` on the next attempt.
@@ -1015,6 +1139,7 @@ object SegmentedDownloader {
         done: AtomicLong,
         gate: (suspend () -> Unit)?,
         limiter: RateLimiter?,
+        context: TransferContext,
         report: () -> Unit,
     ): Boolean {
         var attempt = 0
@@ -1033,6 +1158,9 @@ object SegmentedDownloader {
                     0L
                 }
                 done.set(resumeFrom)
+                // Gate BEFORE (re)connecting (audit2 #2): zero
+                // reconnects / zero bytes while blocked.
+                gate?.invoke()
                 val request = Request.Builder().url(url)
                     .applyStreamHeaders(userAgent, headers)
                     .apply {
@@ -1041,7 +1169,9 @@ object SegmentedDownloader {
                         }
                     }
                     .build()
-                client.newCall(request).execute().use { response ->
+                val call = context.register(client.newCall(request))
+                try {
+                    call.execute().use { response ->
                     if (response.code != 206 && isHtmlContentType(
                             response.header("Content-Type")
                         )
@@ -1114,6 +1244,9 @@ object SegmentedDownloader {
                                 }
                             }
                         }
+                    }
+                } finally {
+                    context.unregister(call)
                 }
                 if (total <= 0 || part.length() == total) return true
                 throw IOException("short download")
@@ -1123,9 +1256,16 @@ object SegmentedDownloader {
                 throw e // handled by caller: part deleted, no retry
             } catch (e: GoneException) {
                 throw e
-            } catch (_: GateYieldException) {
-                delay(1_000L)
+            } catch (e: GateYieldException) {
+                // Yield to the caller: wait + requeue without
+                // the queue permit, never reconnect-loop here
+                // (audit2 #2/#8).
+                context.cancelForGate()
+                throw e
             } catch (e: Exception) {
+                if (context.gateCancelled) {
+                    throw GateYieldException()
+                }
                 attempt++
                 if (attempt > 6) return false
                 delay(minOf(1_000L * attempt, 8_000L))
@@ -1439,19 +1579,31 @@ class MediaDownloadService : Service() {
             // Wi-Fi-only / schedule / Data saver / speed cap while
             // waiting applies without restarting the download).
             val gateSession = DownloadGateSession(id, title)
-            val outcome = if (dest == null) {
-                DownloadOutcome.FAILED
-            } else {
-                // Wait BEFORE the serialize gate: a paused or
-                // Wi-Fi-waiting download must not block runnable
-                // ones behind it in a season queue.
-                gateSession.awaitAllowed()
-                MediaDownloads.gate.withPermit {
-                    // Re-check inside the serialize gate, then
-                    // cap segments to the budget playback/cast/
+            var outcome = DownloadOutcome.FAILED
+            if (dest != null) {
+                // Requeue loop (audit2 #2 + #8): waiting for
+                // the gate NEVER holds the serialize permit.
+                // A paused / Wi-Fi-waiting / budget-blocked
+                // download waits outside, runnable downloads
+                // behind it proceed, and a mid-transfer yield
+                // releases the permit and requeues here —
+                // awaitAllowed(yieldSocket=false) before any
+                // reconnect, so a blocked download makes zero
+                // reconnects and writes zero bytes.
+                while (true) {
+                    gateSession.awaitAllowed()
+                    outcome = MediaDownloads.gate.withPermit {
+                    // Became blocked while queued for the
+                    // permit: hand it straight back instead of
+                    // waiting inside it (the old inner
+                    // awaitAllowed looped forever holding the
+                    // single permit).
+                    if (gateSession.isBlocked()) {
+                        return@withPermit DownloadOutcome.YIELDED
+                    }
+                    // Cap segments to the budget playback/cast/
                     // recording leave free, and hold that many
                     // slots for the transfer.
-                    gateSession.awaitAllowed()
                     val segmentCap = ConnectionBudget
                         .remainingNow(ConnectionBudget.Use.DOWNLOAD)
                         .coerceIn(1, maxConnections.coerceAtLeast(1))
@@ -1472,6 +1624,7 @@ class MediaDownloadService : Service() {
                         fallbackUrl = fallbackUrl,
                         gate = { gateSession.awaitAllowed(yieldSocket = true) },
                         limiter = gateSession.limiter,
+                        ownerId = id,
                     ) { doneBytes, totalBytes ->
                         MediaDownloads.update(
                             id,
@@ -1498,6 +1651,13 @@ class MediaDownloadService : Service() {
                     } finally {
                         lease.close()
                     }
+                    }
+                    if (outcome != DownloadOutcome.YIELDED) break
+                    // Yielded: shrink to one segment so the
+                    // requeue can fit beside playback when the
+                    // budget allows, then wait outside the
+                    // permit at the top of the loop.
+                    gateSession.segmentCount = 1
                 }
             }
             val ok = outcome == DownloadOutcome.SUCCESS
@@ -1700,18 +1860,34 @@ class MediaDownloadService : Service() {
             }
         }
 
+        /** Current block reason, or null when allowed. */
+        private fun blockReason(): String? =
+            NetworkGate.blockReason(
+                GateAction.DOWNLOAD, settings,
+                NetworkMonitor.current(this@MediaDownloadService),
+                pausedByUser = MediaDownloads.isPaused(id),
+            ) ?: storageCapReason()
+                ?: ConnectionBudget
+                    .downloadBlockReasonNow(segmentCount)
+
+        /**
+         * Non-waiting peek (audit2 #8): true when the gate
+         * blocks right now. The queue loop checks this AFTER
+         * taking the serialize permit and hands the permit
+         * straight back when blocked, instead of waiting
+         * inside it and starving runnable downloads.
+         */
+        suspend fun isBlocked(): Boolean {
+            refreshSettings()
+            return blockReason() != null
+        }
+
         suspend fun awaitAllowed(yieldSocket: Boolean = false) {
             refreshSettings()
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val paused = MediaDownloads.isPaused(id)
-                val reason = NetworkGate.blockReason(
-                    GateAction.DOWNLOAD, settings,
-                    NetworkMonitor.current(this@MediaDownloadService),
-                    pausedByUser = paused,
-                ) ?: storageCapReason()
-                    ?: ConnectionBudget
-                        .downloadBlockReasonNow(segmentCount)
+                val reason = blockReason()
                 if (reason == null) {
                     if (lastReason != null) {
                         lastReason = null
