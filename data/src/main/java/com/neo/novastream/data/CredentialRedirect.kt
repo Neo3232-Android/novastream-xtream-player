@@ -50,7 +50,12 @@ object CredentialRedirect {
     }
 
     fun interceptor(sameHostOnly: Boolean = false): Interceptor =
-        Interceptor { chain ->
+        Interceptor { chain -> intercept(chain, sameHostOnly) }
+
+    private fun intercept(
+        chain: Interceptor.Chain,
+        sameHostOnly: Boolean,
+    ): Response {
             var request = chain.request()
             val original = request
             var redirects = 0
@@ -61,10 +66,10 @@ object CredentialRedirect {
                     location.isNullOrBlank() ||
                     redirects >= MAX_REDIRECTS
                 ) {
-                    return@Interceptor response
+                    return response
                 }
                 val next = request.url.resolve(location)
-                    ?: return@Interceptor response
+                    ?: return response
                 if (!allowed(
                         fromScheme = original.url.scheme,
                         fromHost = original.url.host,
@@ -85,7 +90,7 @@ object CredentialRedirect {
                     // Refuse: hand the redirect response back;
                     // callers treat 3xx as an error, credentials
                     // never reach the target.
-                    return@Interceptor response
+                    return response
                 }
                 redirects++
                 val builder = request.newBuilder().url(next)
