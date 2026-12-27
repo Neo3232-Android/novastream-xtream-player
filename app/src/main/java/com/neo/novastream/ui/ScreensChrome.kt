@@ -27,6 +27,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.shadow
@@ -51,6 +52,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
@@ -559,8 +561,8 @@ fun HeroCarousel(
     Column(modifier = Modifier.padding(top = 10.dp)) {
         HorizontalPager(
             state = pagerState,
-            contentPadding = PaddingValues(horizontal = 20.dp),
-            pageSpacing = 14.dp,
+            contentPadding = PaddingValues(horizontal = 42.dp),
+            pageSpacing = 10.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
@@ -605,118 +607,267 @@ fun HeroCarousel(
                     }
                     .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.dp, NovaColors.glassBorderSoft, RoundedCornerShape(28.dp))
+                    .border(1.2.dp, NovaColors.Cyan.copy(alpha = 0.75f), RoundedCornerShape(28.dp))
                     .background(NovaColors.InkCard)
+                    .drawWithContent {
+                        drawContent()
+                        val distance = kotlin.math.abs(
+                            runCatching {
+                                pagerState.getOffsetDistanceInPages(page)
+                            }.getOrDefault(0f),
+                        ).coerceIn(0f, 1f)
+                        if (distance > 0.01f) {
+                            drawRect(
+                                Color.Black.copy(alpha = distance * 0.48f),
+                            )
+                        }
+                    }
                     .clickable(interactionSource = interaction, indication = null) {
                         onOpen(item)
                     }
             ) {
-                // Art container sized to the art aspect: full
-                // backdrop/poster, no cropping, no bars.
+                // Orbit Editorial Rail (Mohammed approved
+                // preview 2026-12-27): narrower centre card,
+                // dim ghost neighbours, orbit light behind,
+                // side rail + distinguishable info hierarchy.
                 Box(
                     modifier = Modifier.graphicsLayer {
-                        // Art drifts slower than the card: parallax depth.
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
                         translationX = pageOffset.coerceIn(-1f, 1f) * -86f
                     },
                 ) {
-                if (item.type == ContentType.LIVE) {
-                    PosterImage(
-                        url = item.icon,
-                        type = item.type,
-                        title = item.name,
-                        fitLogo = true,
+                    if (item.type == ContentType.LIVE) {
+                        PosterImage(
+                            url = item.icon,
+                            type = item.type,
+                            title = item.name,
+                            fitLogo = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f),
+                        )
+                    } else {
+                        ArtImage(
+                            item = item,
+                            slot = ArtSlot.BACKDROP_FEATURED,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Box(
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f),
+                            .height(64.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Transparent,
+                                        NovaColors.InkCard,
+                                    ),
+                                ),
+                            ),
                     )
-                } else {
-                    // Batch 2/6: Featured paints the record's
-                    // one backdrop URL; reserved 16:9 from the
-                    // first frame (v1.2.93 rule kept), monogram
-                    // always under, no candidate swap.
-                    ArtImage(
-                        item = item,
-                        slot = ArtSlot.BACKDROP_FEATURED,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                }
-                Column(
-                    modifier = Modifier.padding(20.dp)
-                ) {
-                    if (anyLive) {
-                        // Reserve the badge slot on every page when
-                        // any Featured item is live, so a live page
-                        // is not taller than the movie/series pages.
-                        Box(modifier = Modifier.height(28.dp)) {
-                            if (item.type == ContentType.LIVE) LiveBadge()
-                        }
-                    }
-                    Text(
-                        item.name,
-                        color = Color.White,
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        // ONE line always: a long title wrapping to
-                        // a second line made that page ~33dp taller
-                        // and pushed the Account card down, even
-                        // though the card looked the same size.
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val meta = listOf(
-                        item.releaseDate.take(4),
-                        com.neo.novastream.data.ImdbRatings.mergedGenre(item),
-                        formatDuration(item.durationSecs),
-                    ).filter { it.isNotBlank() }.joinToString("  ·  ")
-                    Spacer(Modifier.height(5.dp))
                     Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .border(
+                                1.dp,
+                                NovaColors.Magenta,
+                                RoundedCornerShape(50),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        ImdbRatingBadge(item)
-                        // Always composed (blank = invisible space)
-                        // so the meta row keeps its one-line height
-                        // even with no meta and no rating yet — a
-                        // rating landing late, or a page with no
-                        // meta, must not change the card height.
-                        // One row only, font shrinks to fit the
-                        // full genre list; card height unchanged.
-                        OneRowShrinkText(
-                            meta.ifBlank { " " },
-                            color = Color.White.copy(alpha = 0.82f),
-                            style = MaterialTheme.typography.bodyMedium
-                                .copy(lineHeight = MaterialTheme
-                                    .typography.bodyMedium.fontSize),
-                            modifier = Modifier.weight(1f),
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(NovaColors.Magenta),
                         )
+                        Text(
+                            L10n.t("Featured").uppercase(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = if (L10n.arabic) 0.sp else 1.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        if (item.type == ContentType.LIVE) LiveBadge()
                     }
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GradientButton(
-                            text = if (item.type == ContentType.LIVE) "Watch live" else "Play",
-                            onClick = { onPlay(item) },
-                            icon = Icons.Filled.PlayArrow,
-                            modifier = Modifier.weight(1.05f),
-                            compact = true,
-                            glowingIcon = true,
-                            glowingIconScale = 0.70f,
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradientVertical),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            L10n.t(
+                                when (item.type) {
+                                    ContentType.LIVE -> "Live"
+                                    ContentType.SERIES -> "Series"
+                                    else -> "Movie"
+                                },
+                            ).uppercase(),
+                            color = NovaColors.Magenta,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
+                            maxLines = 1,
+                            softWrap = false,
                         )
-                        GlassButton(
-                            text = L10n.t("Details"),
-                            onClick = { onOpen(item) },
-                            modifier = Modifier.weight(1f),
-                            compact = true,
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            item.name,
+                            color = Color.White,
+                            style = MaterialTheme.typography.headlineLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.heightIn(min = 76.dp),
                         )
-                        GlassButton(
-                            text = if (isInMyList(item)) "♥ My List" else "♡ My List",
-                            onClick = { onToggleMyList(item) },
-                            modifier = Modifier.weight(1.2f),
-                            compact = true,
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.heightIn(min = 28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            ImdbRatingBadge(item)
+                            val year = item.releaseDate.take(4)
+                            if (year.isNotBlank()) {
+                                Text(
+                                    year,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .border(
+                                            1.dp,
+                                            NovaColors.Cyan.copy(alpha = 0.8f),
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(
+                                            horizontal = 10.dp,
+                                            vertical = 4.dp,
+                                        ),
+                                )
+                            }
+                            val duration = formatDuration(item.durationSecs)
+                            if (duration.isNotBlank()) {
+                                Text(
+                                    duration,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .border(
+                                            1.dp,
+                                            NovaColors.Cyan.copy(alpha = 0.8f),
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(
+                                            horizontal = 10.dp,
+                                            vertical = 4.dp,
+                                        ),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        val genres = com.neo.novastream.data.ImdbRatings
+                            .mergedGenre(item)
+                            .split('/', ',', '·')
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() }
+                            .take(4)
+                            .joinToString("   ") { it.uppercase() }
+                        OneRowShrinkText(
+                            genres.ifBlank { " " },
+                            color = NovaColors.Cyan.copy(alpha = 0.92f),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = if (L10n.arabic) 0.sp else 0.6.sp,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GradientButton(
+                                text = if (item.type == ContentType.LIVE) {
+                                    "Watch live"
+                                } else {
+                                    "Play"
+                                },
+                                onClick = { onPlay(item) },
+                                icon = Icons.Filled.PlayArrow,
+                                modifier = Modifier.weight(1.05f),
+                                compact = true,
+                                glowingIcon = true,
+                                glowingIconScale = 0.70f,
+                            )
+                            GlassButton(
+                                text = L10n.t("Details"),
+                                onClick = { onOpen(item) },
+                                modifier = Modifier.weight(1f),
+                                compact = true,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(NovaColors.InkCardSoft)
+                                    .border(
+                                        1.2.dp,
+                                        NovaColors.Magenta,
+                                        CircleShape,
+                                    )
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = L10n.t("My List")
+                                    }
+                                    .clickable { onToggleMyList(item) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (isInMyList(item)) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Filled.FavoriteBorder
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isInMyList(item)) {
+                                        NovaColors.Magenta
+                                    } else {
+                                        Color.White
+                                    },
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

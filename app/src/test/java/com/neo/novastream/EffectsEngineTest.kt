@@ -207,6 +207,12 @@ class EffectsEngineTest {
         assertTrue(ambient.contains("effectLeanTarget(delta / dt, rtl)"))
         // Ring-only perf draw kept (home-perf batch 1).
         assertTrue(ambient.contains("ambientRingRects("))
+        // Orbit Editorial Rail (approved preview): ghost
+        // neighbours, side rail, distinguishable info.
+        assertTrue(hero.contains("horizontal = 42.dp"))
+        assertTrue(hero.contains("Orbit Editorial Rail"))
+        assertTrue(hero.contains("accentGradientVertical"))
+        assertTrue(hero.contains("distance * 0.48f"))
     }
 
     @Test

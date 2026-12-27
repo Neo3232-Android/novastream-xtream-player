@@ -225,6 +225,7 @@ object L10n {
         "Subtitles added" to "تمت إضافة الترجمة",
         "No subtitles found" to "لم يتم العثور على ترجمة",
         "Home" to "الرئيسية",
+        "Featured" to "مميز",
         "Live" to "مباشر",
         "Live TV" to "البث المباشر",
         "Waiting" to "في الانتظار",
