@@ -178,9 +178,10 @@ object NetworkMonitor {
         listeners.remove(listener)
     }
 
-    private val mainHandler = android.os.Handler(
-        android.os.Looper.getMainLooper(),
-    )
+    // Lazy: object init must stay JVM-test-safe.
+    private val mainHandler by lazy {
+        android.os.Handler(android.os.Looper.getMainLooper())
+    }
 
     private fun publish(next: NetSnapshot) {
         if (next == snapshot) return

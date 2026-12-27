@@ -66,7 +66,13 @@ object CredentialRedirect {
                     location.isNullOrBlank() ||
                     redirects >= MAX_REDIRECTS
                 ) {
-                    return response
+                    return if (redirects > 0) {
+                        response.newBuilder()
+                            .header(REDIRECT_COUNT_HEADER, "$redirects")
+                            .build()
+                    } else {
+                        response
+                    }
                 }
                 val next = request.url.resolve(location)
                     ?: return response
@@ -115,6 +121,7 @@ object CredentialRedirect {
             }
         }
 
+    const val REDIRECT_COUNT_HEADER = "X-Streamora-Redirects"
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
     private const val MAX_REDIRECTS = 10
 }

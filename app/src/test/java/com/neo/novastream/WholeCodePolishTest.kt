@@ -15,18 +15,18 @@ import java.io.ByteArrayInputStream
 class WholeCodePolishTest {
 
     @Test
-    fun `truncated catalog is rejected not accepted partial`() {
-        try {
-            CatalogStreamParser.parseStreams(
-                ByteArrayInputStream(
-                    """[{"stream_id":"1","name":"A"}""".toByteArray(),
-                ),
-                ContentType.VOD,
-            )
-            fail("truncated catalog must throw")
-        } catch (expected: Exception) {
-            assertTrue(expected.message.orEmpty().contains("truncated"))
-        }
+    fun `truncated catalog is flagged not silently accepted`() {
+        // Audit2 #11: partial items return WITH truncated=true;
+        // the fetch layer keeps the previous catalog instead of
+        // publishing the partial one as fresh.
+        val result = CatalogStreamParser.parseStreamsResult(
+            ByteArrayInputStream(
+                """[{"stream_id":"1","name":"A"}""".toByteArray(),
+            ),
+            ContentType.VOD,
+        )
+        assertTrue(result.truncated)
+        assertEquals(1, result.items.size)
     }
 
     @Test

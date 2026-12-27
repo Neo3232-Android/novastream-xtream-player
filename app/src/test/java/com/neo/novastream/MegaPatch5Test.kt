@@ -141,7 +141,7 @@ class MegaPatch5Test {
         assertTrue(v.isNotBlank())
         assertEquals("", SegmentedDownloader.validatorHash(null, null, 100L))
         val meta = SegmentedDownloader.PartMeta(
-            total = 100L, segments = 4, identity = "id1",
+            total = 100L, segments = 4, identity = "a".repeat(64),
             validator = v, completedSegments = setOf(0, 2))
         val decoded = SegmentedDownloader.decodePartMeta(
             SegmentedDownloader.encodePartMeta(meta))

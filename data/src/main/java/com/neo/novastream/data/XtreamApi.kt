@@ -299,6 +299,9 @@ class XtreamApi(private val userAgent: String) {
     }
 
     private fun redirectCount(response: okhttp3.Response): Int {
+        // Manual redirect interceptor: count rides a header.
+        response.header(CredentialRedirect.REDIRECT_COUNT_HEADER)
+            ?.toIntOrNull()?.let { return it }
         var count = 0
         var prior = response.priorResponse
         while (prior != null) {
