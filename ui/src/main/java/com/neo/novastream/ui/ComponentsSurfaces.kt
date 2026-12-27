@@ -798,6 +798,10 @@ fun GlassButton(
     small: Boolean = false,
     horizontalPadding: Dp? = null,
     enabled: Boolean = true,
+    // Featured row matches Play/heart height exactly
+    // (default token height made Details taller than its
+    // neighbours, breaking the row spacing).
+    minHeight: Dp = NovaTokens.ButtonMinHeight,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
@@ -816,7 +820,7 @@ fun GlassButton(
                 interactionSource = interaction, indication = null,
                 enabled = enabled,
             ) { onClick() }
-            .heightIn(min = if (small) NovaTokens.TouchTarget else NovaTokens.ButtonMinHeight)
+            .heightIn(min = if (small) NovaTokens.TouchTarget else minHeight)
             .padding(
                 horizontal = horizontalPadding ?: when { compact -> 6.dp; small -> 14.dp; else -> 18.dp },
                 vertical = if (small) 6.dp else 8.dp,
