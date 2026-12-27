@@ -228,8 +228,8 @@ class EffectsEngineTest {
         assertTrue(chrome.contains("featuredAuroraColors"))
         assertTrue(hero.contains("infoTextBrush"))
         assertTrue(hero.contains("metaTextBrush"))
-        assertTrue(chrome.contains("rawHue in 12f..38f"))
-        assertTrue(chrome.contains("rawHue in 62f..95f"))
+        assertTrue(chrome.contains("h in 12f..38f"))
+        assertTrue(chrome.contains("h in 62f..95f"))
         assertTrue(chrome.contains("FeaturedGradientText"))
         assertTrue(hero.contains("outlineBrush"))
         // Smart palette picker: clusters, skin/banned
