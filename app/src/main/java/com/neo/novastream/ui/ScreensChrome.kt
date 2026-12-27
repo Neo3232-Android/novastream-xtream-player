@@ -613,8 +613,8 @@ fun HeroCarousel(
             // 54dp padding + 6dp spacing leaves a ~48dp
             // peek; gentler transform below keeps ~33dp of
             // dim ghost card visible each side, as preview.
-            contentPadding = PaddingValues(horizontal = 54.dp),
-            pageSpacing = 6.dp,
+            contentPadding = PaddingValues(horizontal = 40.dp),
+            pageSpacing = 8.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
@@ -644,12 +644,22 @@ fun HeroCarousel(
                 label = "featuredInfoColor",
             )
             val infoAccent = lerp(infoColor, Color.White, 0.55f)
+            // Rich dynamic gradient (approved preview
+            // 2026-12-27): sampled colour alone went muddy
+            // brown on warm art. Blend it toward plum and
+            // teal so every title stays rich/premium while
+            // still changing colour title-to-title and
+            // crossfading on swipe via infoColor above.
+            val richStart = lerp(infoColor, Color(0xFF57113E), 0.58f)
+            val richMid = lerp(infoColor, Color(0xFF2A0E33), 0.38f)
+            val richEnd = lerp(infoColor, Color(0xFF04333F), 0.62f)
             val typeAccent = lerp(
                 infoColor, Color(0xFFFFC24B), 0.55f,
             )
-            Column(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .aspectRatio(1.32f)
                     .graphicsLayer {
                         // Cover-flow feel, draw-phase only, no alpha
                         // (alpha forces an offscreen layer per page).
@@ -680,12 +690,12 @@ fun HeroCarousel(
                         // only, 120Hz-safe.
                         val eased = distance *
                             kotlin.math.sqrt(distance)
-                        scaleX = 1f - eased * 0.17f
-                        scaleY = 1f - eased * 0.17f
-                        rotationY = signed * -36f
+                        scaleX = 1f - eased * 0.10f
+                        scaleY = 1f - eased * 0.10f
+                        rotationY = signed * -24f
                         rotationZ = signed * 6f
-                        translationY = eased * 62f
-                        translationX = signed * -22f
+                        translationY = eased * 38f
+                        translationX = signed * -14f
                         cameraDistance = 11f * density
                     }
                     .pressBounce(interaction, 0.98f)
@@ -711,15 +721,18 @@ fun HeroCarousel(
                     .clip(RoundedCornerShape(36.dp))
                     .border(
                         1.2.dp,
-                        infoAccent.copy(alpha = 0.65f),
+                        Brush.linearGradient(
+                            listOf(
+                                NovaColors.Magenta.copy(alpha = 0.85f),
+                                Color(0xFF8B5CF6).copy(alpha = 0.7f),
+                                Color(0xFF22D3EE).copy(alpha = 0.85f),
+                            ),
+                        ),
                         RoundedCornerShape(36.dp),
                     )
                     .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                infoColor,
-                                lerp(infoColor, Color.Black, 0.45f),
-                            ),
+                        Brush.linearGradient(
+                            listOf(richStart, richMid, richEnd),
                         ),
                     )
                     .drawWithContent {
@@ -731,7 +744,7 @@ fun HeroCarousel(
                         ).coerceIn(0f, 1f)
                         if (distance > 0.01f) {
                             drawRect(
-                                Color.Black.copy(alpha = distance * 0.42f),
+                                Color.Black.copy(alpha = distance * 0.26f),
                             )
                         }
                     }
@@ -753,11 +766,7 @@ fun HeroCarousel(
                 // title/tighter info below. Parallax moves
                 // a 1.18x-scaled art INSIDE the clipped box,
                 // so no edge gap ever opens mid-swipe.
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
-                ) {
+                Box(modifier = Modifier.fillMaxSize()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -792,16 +801,42 @@ fun HeroCarousel(
                             )
                         }
                     }
+                    // No seam (approved preview): art
+                    // fades over a tall rich gradient;
+                    // info sits ON the art bottom.
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(52.dp)
+                            .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        infoColor,
+                                    colorStops = arrayOf(
+                                        0f to Color.Transparent,
+                                        0.38f to Color.Transparent,
+                                        0.66f to richMid.copy(
+                                            alpha = 0.84f,
+                                        ),
+                                        1f to richEnd.copy(
+                                            alpha = 0.97f,
+                                        ),
+                                    ),
+                                ),
+                            ),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colorStops = arrayOf(
+                                        0f to richStart.copy(
+                                            alpha = 0f,
+                                        ),
+                                        0.55f to richStart.copy(
+                                            alpha = 0.34f,
+                                        ),
+                                        1f to richEnd.copy(
+                                            alpha = 0.42f,
+                                        ),
                                     ),
                                 ),
                             ),
@@ -827,8 +862,12 @@ fun HeroCarousel(
                 // to the measured info column instead.
                 Box(
                     modifier = Modifier
+                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(
+                            start = 18.dp, end = 18.dp,
+                            top = 10.dp, bottom = 14.dp,
+                        ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
@@ -908,7 +947,7 @@ fun HeroCarousel(
                             if (genres.isNotBlank()) {
                                 OneRowShrinkText(
                                     genres,
-                                    color = infoAccent,
+                                    color = Color.White.copy(alpha = 0.92f),
                                     style = MaterialTheme.typography
                                         .labelLarge.copy(
                                             fontWeight =

@@ -211,15 +211,15 @@ class EffectsEngineTest {
         // 2026-12-27): ghost neighbours both sides tilted
         // 6 degrees, rounder corners, info background
         // colour sampled from the title artwork.
-        assertTrue(hero.contains("horizontal = 54.dp"))
+        assertTrue(hero.contains("horizontal = 40.dp"))
         assertTrue(hero.contains("rotationZ = signed * 6f"))
         assertTrue(hero.contains("onArtColor"))
         assertTrue(hero.contains("animateColorAsState"))
-        assertTrue(hero.contains("distance * 0.42f"))
+        assertTrue(hero.contains("distance * 0.26f"))
         // Infinite loop + shorter card + fitted Play.
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
-        assertTrue(hero.contains("aspectRatio(16f / 9f)"))
+        assertTrue(hero.contains("aspectRatio(1.32f)") && hero.contains("richStart") && hero.contains("Alignment.BottomStart"))
         assertTrue(hero.contains("cropArt = true"))
         assertTrue(hero.contains("headlineSmall"))
         assertTrue(hero.contains("glowingIconScale = 0.56f"))
