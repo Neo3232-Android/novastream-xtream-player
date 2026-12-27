@@ -223,6 +223,12 @@ class EffectsEngineTest {
         assertTrue(hero.contains("cropArt = true"))
         assertTrue(hero.contains("headlineSmall"))
         assertTrue(hero.contains("glowingIconScale = 0.56f"))
+        // Aurora Diagonal soft: vivid dynamic info +
+        // text gradient, luminance capped, no brown.
+        assertTrue(chrome.contains("featuredAuroraColors"))
+        assertTrue(hero.contains("infoTextBrush"))
+        assertTrue(hero.contains("metaTextBrush"))
+        assertTrue(chrome.contains("hue in 12f..55f"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's
         // BoxWithConstraints and crashes composition

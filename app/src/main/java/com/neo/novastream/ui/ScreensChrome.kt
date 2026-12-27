@@ -489,6 +489,62 @@ fun GlassRail(
     }
 }
 
+/**
+ * Aurora Diagonal dynamic colours (Mohammed approved
+ * soft previews 2026-12-27): derive vivid info stops
+ * from the sampled artwork hue, but steer brown/amber
+ * hues to crimson/magenta and yellow-green to teal so
+ * no title can produce a brown or muted panel.
+ * Saturation is boosted, lightness is capped deep
+ * (soft, never eye-hurting bright), and the gradient
+ * walks ~100 degrees of hue (e.g. magenta -> violet
+ * -> cyan, crimson -> magenta -> indigo).
+ * Returns info stops + two gradient-text accents.
+ */
+private fun featuredAuroraColors(
+    sampled: Color,
+): Pair<List<Color>, Pair<Color, Color>> {
+    val r = sampled.red
+    val g = sampled.green
+    val b = sampled.blue
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val delta = max - min
+    var hue = when {
+        delta <= 0.001f -> 285f
+        max == r -> ((g - b) / delta + 6f) % 6f * 60f
+        max == g -> ((b - r) / delta + 2f) * 60f
+        else -> ((r - g) / delta + 4f) * 60f
+    }
+    val saturation = if (max <= 0.001f) 0f else delta / max
+    if (saturation < 0.18f) hue = 285f
+    // No browns/muted: warm amber/brown art becomes
+    // crimson-magenta; yellow/olive becomes teal-green.
+    hue = when {
+        hue in 12f..55f -> 328f + (hue - 12f) * 0.55f
+        hue in 55f..95f -> 145f + (hue - 55f) * 0.7f
+        else -> hue
+    }
+    val vividSat = saturation.coerceIn(0.62f, 0.82f)
+    fun stop(shift: Float, lightness: Float) = Color.hsl(
+        (hue + shift + 360f) % 360f, vividSat, lightness,
+    )
+    val infoStops = listOf(
+        stop(0f, 0.20f),
+        stop(48f, 0.17f),
+        stop(98f, 0.15f),
+    )
+    // Gradient-text accents: vivid but luminance-capped
+    // so they stay readable and soft on the deep panel.
+    val textStart = Color.hsl(
+        (hue + 360f) % 360f, 0.72f, 0.78f,
+    )
+    val textEnd = Color.hsl(
+        (hue + 98f) % 360f, 0.72f, 0.72f,
+    )
+    return infoStops to (textStart to textEnd)
+}
+
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
 @Composable
 fun HeroCarousel(
@@ -643,18 +699,27 @@ fun HeroCarousel(
                 animationSpec = tween(450),
                 label = "featuredInfoColor",
             )
-            val infoAccent = lerp(infoColor, Color.White, 0.55f)
-            // Rich dynamic gradient (approved preview
-            // 2026-12-27): sampled colour alone went muddy
-            // brown on warm art. Blend it toward plum and
-            // teal so every title stays rich/premium while
-            // still changing colour title-to-title and
-            // crossfading on swipe via infoColor above.
-            val richStart = lerp(infoColor, Color(0xFF5B1148), 0.74f)
-            val richMid = lerp(infoColor, Color(0xFF2A0E4A), 0.68f)
-            val richEnd = lerp(infoColor, Color(0xFF043A4A), 0.74f)
-            val typeAccent = lerp(
-                infoColor, Color(0xFFFFC24B), 0.55f,
+            // Aurora Diagonal soft (Mohammed approved
+            // previews 2026-12-27): vivid dynamic info
+            // gradient + gradient info text per title,
+            // luminance capped, no brown/muted, info
+            // section only (art untouched, no tint).
+            // infoColor crossfades on swipe, so stops
+            // and text accents blend title-to-title.
+            val (auroraStops, auroraText) =
+                featuredAuroraColors(infoColor)
+            val richStart = auroraStops[0]
+            val richMid = auroraStops[1]
+            val richEnd = auroraStops[2]
+            val infoTextBrush = Brush.linearGradient(
+                listOf(
+                    Color.White,
+                    auroraText.first,
+                    auroraText.second,
+                ),
+            )
+            val metaTextBrush = Brush.linearGradient(
+                listOf(auroraText.first, auroraText.second),
             )
             Box(
                 modifier = Modifier
@@ -861,8 +926,9 @@ fun HeroCarousel(
                                     else -> "Movie"
                                 },
                             ).uppercase(),
-                            color = typeAccent,
-                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.Unspecified,
+                            style = MaterialTheme.typography.labelMedium
+                                .copy(brush = metaTextBrush),
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
                             maxLines = 1,
@@ -883,6 +949,7 @@ fun HeroCarousel(
                                         .fontSize,
                                 ),
                             modifier = Modifier.fillMaxWidth(),
+                            brush = infoTextBrush,
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(
@@ -895,9 +962,10 @@ fun HeroCarousel(
                             if (year.isNotBlank()) {
                                 Text(
                                     year,
-                                    color = Color.White,
+                                    color = Color.Unspecified,
                                     style = MaterialTheme.typography
-                                        .labelLarge,
+                                        .labelLarge
+                                        .copy(brush = metaTextBrush),
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -908,11 +976,10 @@ fun HeroCarousel(
                             if (duration.isNotBlank()) {
                                 Text(
                                     duration,
-                                    color = Color.White.copy(
-                                        alpha = 0.85f,
-                                    ),
+                                    color = Color.Unspecified,
                                     style = MaterialTheme.typography
-                                        .labelLarge,
+                                        .labelLarge
+                                        .copy(brush = metaTextBrush),
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
@@ -943,6 +1010,7 @@ fun HeroCarousel(
                                                 },
                                         ),
                                     modifier = Modifier.weight(1f),
+                                    brush = metaTextBrush,
                                 )
                             }
                         }

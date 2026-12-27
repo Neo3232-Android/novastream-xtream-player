@@ -70,6 +70,7 @@ fun OneRowShrinkText(
     color: Color,
     style: androidx.compose.ui.text.TextStyle,
     modifier: Modifier = Modifier,
+    brush: Brush? = null,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val measurer = rememberTextMeasurer()
@@ -84,8 +85,11 @@ fun OneRowShrinkText(
         } else 1f
         Text(
             text,
-            color = color,
-            style = style.copy(fontSize = style.fontSize * scale),
+            color = if (brush == null) color else Color.Unspecified,
+            style = style.copy(
+                fontSize = style.fontSize * scale,
+                brush = brush,
+            ),
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Visible,
