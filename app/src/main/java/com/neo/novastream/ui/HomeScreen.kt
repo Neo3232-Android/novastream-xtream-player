@@ -655,19 +655,37 @@ fun HomeScreen(
                             .let { it.copy(fontSize = it.fontSize * 0.95f) }
                         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                         val density = androidx.compose.ui.platform.LocalDensity.current
-                        // No cached measure (2026-12-27):
+                        // Batch 4 (audit #18): cached measure
+                        // keyed by greeting/style/density, with
+                        // two post-font remeasures. History:
                         // "Good afternoon" ellipsized on GT 6
-                        // despite the fit -- a measure taken
+                        // (2026-12-27) because a measure taken
                         // before the display font resolved
-                        // under-read the real width and the
-                        // remember kept it. Measure fresh,
-                        // keep a safety margin, and allow a
-                        // lower floor so Arabic / large-text
-                        // greetings always show in full.
-                        val measured = measurer.measure(
-                            greeting, base,
-                            maxLines = 1, softWrap = false,
-                        ).size.width
+                        // under-read the real width and a plain
+                        // remember kept it forever -- so the
+                        // cache is re-measured at 400ms and
+                        // 2s after the greeting appears, well
+                        // past font resolution, keeping the
+                        // safety margin + lower floor so
+                        // Arabic / large-text greetings always
+                        // show in full.
+                        var measureTick by remember(greeting) {
+                            mutableStateOf(0)
+                        }
+                        LaunchedEffect(greeting) {
+                            kotlinx.coroutines.delay(400)
+                            measureTick++
+                            kotlinx.coroutines.delay(1600)
+                            measureTick++
+                        }
+                        val measured = remember(
+                            greeting, base, density, measureTick,
+                        ) {
+                            measurer.measure(
+                                greeting, base,
+                                maxLines = 1, softWrap = false,
+                            ).size.width
+                        }
                         val available = with(density) {
                             maxWidth.toPx()
                         } * 0.94f

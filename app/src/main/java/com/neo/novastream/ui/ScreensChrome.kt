@@ -897,6 +897,14 @@ private object FeaturedColorCache {
 }
 
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
+/** Idle Featured dot: one shared brush, no per-dot allocation. */
+private val heroDotIdleBrush: Brush = Brush.horizontalGradient(
+    listOf(
+        Color.White.copy(alpha = 0.25f),
+        Color.White.copy(alpha = 0.25f),
+    ),
+)
+
 @Composable
 fun HeroCarousel(
     items: List<StreamItem>,
@@ -1126,22 +1134,74 @@ fun HeroCarousel(
             // gradient + gradient info text per title,
             // luminance capped, no brown/muted, info
             // section only (art untouched, no tint).
-            val (auroraStops, auroraText, auroraOutline) =
+            // Batch 4 (audit #12): brushes remembered by palette
+            // instead of allocated on every page recomposition;
+            // identical colours/look.
+            val aurora = remember(artPalette) {
                 featuredAuroraColors(
                     artPalette.primary, artPalette.secondary,
                 )
+            }
+            val (auroraStops, auroraText, auroraOutline) = aurora
             val richMid = auroraStops[1]
-            val infoTextBrush = Brush.linearGradient(
-                listOf(
-                    Color.White,
-                    auroraText.first,
-                    auroraText.second,
-                ),
-            )
-            val metaTextBrush = Brush.linearGradient(
-                listOf(auroraText.first, auroraText.second),
-            )
-            val outlineBrush = Brush.linearGradient(auroraOutline)
+            val infoTextBrush = remember(auroraText) {
+                Brush.linearGradient(
+                    listOf(
+                        Color.White,
+                        auroraText.first,
+                        auroraText.second,
+                    ),
+                )
+            }
+            val metaTextBrush = remember(auroraText) {
+                Brush.linearGradient(
+                    listOf(auroraText.first, auroraText.second),
+                )
+            }
+            val outlineBrush = remember(auroraOutline) {
+                Brush.linearGradient(auroraOutline)
+            }
+            val borderBrush = remember(
+                NovaColors.Magenta, NovaColors.Violet,
+                NovaColors.Cyan,
+            ) {
+                Brush.linearGradient(
+                    listOf(
+                        NovaColors.Magenta.copy(alpha = 0.85f),
+                        Color(0xFF8B5CF6).copy(alpha = 0.7f),
+                        Color(0xFF22D3EE).copy(alpha = 0.85f),
+                    ),
+                )
+            }
+            // One cached panel brush shared by the outer card
+            // and the info box (same gradient): rebuilt only
+            // while the 450ms colour crossfade is actually
+            // moving, never per draw at rest.
+            val panelBrushCache = remember {
+                object {
+                    var primary: Color? = null
+                    var secondary: Color? = null
+                    var brush: Brush? = null
+                }
+            }
+            fun panelBrush(): Brush {
+                val primary = infoColorState.value
+                val secondary = artPalette.secondary
+                val cached = panelBrushCache.brush
+                if (cached != null &&
+                    panelBrushCache.primary == primary &&
+                    panelBrushCache.secondary == secondary
+                ) {
+                    return cached
+                }
+                val next = Brush.linearGradient(
+                    featuredAuroraColors(primary, secondary).first,
+                )
+                panelBrushCache.primary = primary
+                panelBrushCache.secondary = secondary
+                panelBrushCache.brush = next
+                return next
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1213,26 +1273,13 @@ fun HeroCarousel(
                     .clip(RoundedCornerShape(36.dp))
                     .border(
                         1.2.dp,
-                        Brush.linearGradient(
-                            listOf(
-                                NovaColors.Magenta.copy(alpha = 0.85f),
-                                Color(0xFF8B5CF6).copy(alpha = 0.7f),
-                                Color(0xFF22D3EE).copy(alpha = 0.85f),
-                            ),
-                        ),
+                        borderBrush,
                         RoundedCornerShape(36.dp),
                     )
                     .drawBehind {
                         // Draw-phase animated colour: panel
                         // crossfades without recomposing page.
-                        drawRect(
-                            Brush.linearGradient(
-                                featuredAuroraColors(
-                                    infoColorState.value,
-                                    artPalette.secondary,
-                                ).first,
-                            ),
-                        )
+                        drawRect(panelBrush())
                     }
                     .drawWithContent {
                         drawContent()
@@ -1333,14 +1380,7 @@ fun HeroCarousel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .drawBehind {
-                            drawRect(
-                                Brush.linearGradient(
-                                    featuredAuroraColors(
-                                        infoColorState.value,
-                                        artPalette.secondary,
-                                    ).first,
-                                ),
-                            )
+                            drawRect(panelBrush())
                         },
                 ) {
                 // No IntrinsicSize.Min here (v1.2.286 crash fix,
@@ -1548,12 +1588,7 @@ fun HeroCarousel(
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (selected) NovaColors.accentGradient
-                                else Brush.horizontalGradient(
-                                    listOf(
-                                        Color.White.copy(alpha = 0.25f),
-                                        Color.White.copy(alpha = 0.25f),
-                                    )
-                                )
+                                else heroDotIdleBrush
                             )
                     )
                 }

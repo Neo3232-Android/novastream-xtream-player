@@ -758,6 +758,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
     }
 
     LaunchedEffect(visibleDownloads, retryPollUntil) {
+        var firstPoll = true
         while (true) {
             val polled = withContext(Dispatchers.IO) {
                 val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -865,14 +866,30 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     entry.downloadId to Triple(status, progress, detail)
                 }
             }
-            if (statuses != polled) statuses = polled
-            val playable = withContext(Dispatchers.IO) {
-                visibleDownloads.filter { entry ->
-                    entry.storageUri.isNotBlank() ||
-                        vm.downloadFile(entry) != null
-                }.map { it.downloadId }.toSet()
+            // Batch 4 (audit #16): the playable-file stat
+            // sweep ran on every 1.5s poll. It only matters
+            // when an entry first reaches SUCCESSFUL (or on
+            // the first poll / list change, which restarts
+            // this effect): stat then, not every tick. The
+            // progress poll itself already stops when
+            // nothing is active and state writes are
+            // change-gated.
+            val newlySuccessful = polled.any { (id, triple) ->
+                triple.first == DownloadManager.STATUS_SUCCESSFUL &&
+                    statuses[id]?.first !=
+                    DownloadManager.STATUS_SUCCESSFUL
             }
-            if (playableIds != playable) playableIds = playable
+            if (statuses != polled) statuses = polled
+            if (newlySuccessful || firstPoll) {
+                val playable = withContext(Dispatchers.IO) {
+                    visibleDownloads.filter { entry ->
+                        entry.storageUri.isNotBlank() ||
+                            vm.downloadFile(entry) != null
+                    }.map { it.downloadId }.toSet()
+                }
+                if (playableIds != playable) playableIds = playable
+            }
+            firstPoll = false
             // Poll only while something is actually downloading
             // (perf pass): this loop used to query DownloadManager
             // + stat files every 1.5s for as long as the screen

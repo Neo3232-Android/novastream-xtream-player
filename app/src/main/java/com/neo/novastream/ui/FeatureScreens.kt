@@ -464,14 +464,20 @@ fun ActorScreen(
                         key = { "actor_${it.type}_${it.id}" },
                         contentType = { "card" },
                     ) { item ->
+                        // Batch 4 (audit #17): stable lambdas
+                        // so cards can skip recomposition.
+                        val onClick = remember(item, filtered) {
+                            { onOpenItem(item, filtered) }
+                        }
+                        val onToggle = remember(item) {
+                            { vm.toggleFavorite(item) }
+                        }
                         ItemGridCard(
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
-                            onClick = { onOpenItem(item, filtered) },
-                            onToggleFavorite = {
-                                vm.toggleFavorite(item)
-                            },
+                            onClick = onClick,
+                            onToggleFavorite = onToggle,
                             watched = "${item.type}_${item.id}" in
                                 state.watchedKeys,
                             // Full posters, natural aspect.
@@ -725,13 +731,19 @@ fun MyListScreen(
                     state.activeProfileId, streamItem,
                 ) in state.settings.myListPinnedKeys
                 Column {
+                    val onClick = remember(streamItem, view) {
+                        { onOpenItem(streamItem, view) }
+                    }
+                    val onToggle = remember(streamItem) {
+                        { vm.toggleFavorite(streamItem) }
+                    }
                     ItemGridCard(
                         // Batch 3/6: My List record art.
                         useArtRecord = true,
                         item = streamItem,
                         isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
-                        onClick = { onOpenItem(streamItem, view) },
-                        onToggleFavorite = { vm.toggleFavorite(streamItem) },
+                        onClick = onClick,
+                        onToggleFavorite = onToggle,
                         watched = "${streamItem.type}_${streamItem.id}" in state.watchedKeys,
                     )
                     Spacer(Modifier.height(6.dp))

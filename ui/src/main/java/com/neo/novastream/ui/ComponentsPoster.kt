@@ -109,6 +109,17 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
     val dark = LocalNovaDark.current
     val base = if (dark) MaterialTheme.colorScheme.surfaceContainer else NovaColors.lightSurfaceVariant
     val highlight = if (dark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
+    // Batch 4 (audit #19): one remembered brush; the sweep
+    // is the same clamped gradient drawn as a translated
+    // 500px rect over the base colour (identical pixels,
+    // no brush/list allocation per draw).
+    val shimmerBrush = remember(base, highlight) {
+        Brush.horizontalGradient(
+            colors = listOf(base, highlight, base),
+            startX = 0f,
+            endX = 500f,
+        )
+    }
     Box(
         modifier = modifier
             .clip(NovaTokens.PosterShape)
@@ -116,12 +127,15 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
             // recomposition of every placeholder.
             .drawBehind {
                 val shift = ShimmerClock.shift
+                drawRect(base)
                 drawRect(
-                    Brush.horizontalGradient(
-                        colors = listOf(base, highlight, base),
-                        startX = shift,
-                        endX = shift + 500f,
-                    )
+                    brush = shimmerBrush,
+                    topLeft = androidx.compose.ui.geometry.Offset(
+                        shift, 0f,
+                    ),
+                    size = androidx.compose.ui.geometry.Size(
+                        500f, size.height,
+                    ),
                 )
             }
     )
@@ -843,24 +857,43 @@ internal fun featuredArtColor(
 ): FeaturedPalette? {
     featuredArtColors[key]?.let { return it }
     val sampled = runCatching {
-        val software = if (
-            bitmap.config ==
-            android.graphics.Bitmap.Config.HARDWARE
+        // Batch 4 (audit #14): scale-draw straight into the
+        // 48x27 sample instead of copying the full hardware
+        // bitmap first (up to ~3MB per title). The full copy
+        // remains only as a fallback if a device refuses to
+        // draw a hardware bitmap into a software canvas
+        // (empty sample), so colours never regress.
+        fun sampleFrom(source: android.graphics.Bitmap): IntArray {
+            val small = android.graphics.Bitmap.createBitmap(
+                48, 27, android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            val canvas = android.graphics.Canvas(small)
+            val paint = android.graphics.Paint(
+                android.graphics.Paint.FILTER_BITMAP_FLAG,
+            )
+            canvas.drawBitmap(
+                source, null,
+                android.graphics.RectF(0f, 0f, 48f, 27f),
+                paint,
+            )
+            val out = IntArray(48 * 27)
+            small.getPixels(out, 0, 48, 0, 0, 48, 27)
+            small.recycle()
+            return out
+        }
+        var pixels = sampleFrom(bitmap)
+        if (pixels.all { android.graphics.Color.alpha(it) == 0 } &&
+            bitmap.config == android.graphics.Bitmap.Config.HARDWARE
         ) {
-            bitmap.copy(
+            val software = bitmap.copy(
                 android.graphics.Bitmap.Config.ARGB_8888,
                 false,
             )
-        } else {
-            bitmap
-        } ?: return@runCatching null
-        val small = android.graphics.Bitmap.createScaledBitmap(
-            software, 48, 27, true,
-        )
-        val pixels = IntArray(48 * 27)
-        small.getPixels(pixels, 0, 48, 0, 0, 48, 27)
-        if (small !== software) small.recycle()
-        if (software !== bitmap) software.recycle()
+            if (software != null) {
+                pixels = sampleFrom(software)
+                software.recycle()
+            }
+        }
         // 36 hue bands x 2 lightness bands: r,g,b,weight.
         val clusters = Array(72) { DoubleArray(4) }
         var greyR = 0.0; var greyG = 0.0; var greyB = 0.0

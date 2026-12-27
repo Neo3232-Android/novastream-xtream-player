@@ -163,7 +163,11 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                                 .dispatcher(
                                     okhttp3.Dispatcher().apply {
                                         maxRequests = 16
-                                        maxRequestsPerHost = 4
+                                        // Batch 4 (audit #15): 8/host
+                                        // (was 4, below OkHttp's
+                                        // default 5) so a cold fling
+                                        // queues less; GT 6 verifies.
+                                        maxRequestsPerHost = 8
                                     }
                                 )
                                 .connectionPool(

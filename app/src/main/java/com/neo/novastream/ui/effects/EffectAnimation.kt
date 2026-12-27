@@ -66,6 +66,20 @@ object EffectSprings {
 }
 
 /**
+ * Batch 4 (audit #13): ONE shared clock for every effect
+ * instance (the three composed Featured pages used to run
+ * three frame loops + three shader-time writes). A single
+ * driver instance advances it at ~30Hz while RESUMED; if
+ * that page is disposed another instance takes over within
+ * 250ms. Entrance/bloom stay per-instance. Phases are now
+ * in sync across pages; the light itself is unchanged.
+ */
+internal object SharedEffectClock {
+    var timeSeconds by mutableFloatStateOf(0f)
+    val driverActive = java.util.concurrent.atomic.AtomicBoolean(false)
+}
+
+/**
  * Live animation state for one effect instance. All values
  * are snapshot floats read inside drawBehind, so updates
  * invalidate drawing only -- never composition or layout.
@@ -74,9 +88,9 @@ class EffectAnimationState internal constructor(
     private val spec: EffectSpec,
     private val motion: Boolean,
 ) {
-    /** Seconds since start; frozen when motion is off. */
-    var timeSeconds by mutableFloatStateOf(0f)
-        internal set
+    /** Shared-clock seconds; frozen when motion is off. */
+    val timeSeconds: Float
+        get() = if (motion) SharedEffectClock.timeSeconds else 0f
 
     /** Entrance 0..1 (fade/rise-in, never a pop). */
     val entrance = Animatable(if (motion) 0f else 1f)
@@ -133,31 +147,51 @@ internal fun rememberEffectAnimation(
     }
     LaunchedEffect(state, motion, lifecycleOwner) {
         if (!motion) return@LaunchedEffect
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var startNanos = -1L
-            var baseSeconds = state.timeSeconds
-            var lastWriteNanos = 0L
-            while (true) {
-                withFrameNanos { frame ->
-                    if (startNanos < 0L) {
-                        startNanos = frame
-                        baseSeconds = state.timeSeconds
+        // Driver election: exactly one composed instance
+        // advances the shared clock; the rest wait and take
+        // over if the driver page is disposed.
+        while (true) {
+            if (SharedEffectClock.driverActive
+                    .compareAndSet(false, true)
+            ) {
+                try {
+                    lifecycleOwner.repeatOnLifecycle(
+                        Lifecycle.State.RESUMED,
+                    ) {
+                        var startNanos = -1L
+                        var baseSeconds =
+                            SharedEffectClock.timeSeconds
+                        var lastWriteNanos = 0L
+                        while (true) {
+                            withFrameNanos { frame ->
+                                if (startNanos < 0L) {
+                                    startNanos = frame
+                                    baseSeconds =
+                                        SharedEffectClock.timeSeconds
+                                }
+                                // Quantize to ~30Hz (perf
+                                // audit): breathing/drift/
+                                // sheen periods are seconds
+                                // long, 30Hz is visually
+                                // identical. Lean/bloom keep
+                                // their own clocks.
+                                if (frame - lastWriteNanos >=
+                                    32_000_000L
+                                ) {
+                                    lastWriteNanos = frame
+                                    SharedEffectClock.timeSeconds =
+                                        baseSeconds +
+                                        (frame - startNanos) /
+                                        1_000_000_000f
+                                }
+                            }
+                        }
                     }
-                    // Perf audit: quantize to ~30Hz. GT 6
-                    // panel rate wrote shader time (and
-                    // invalidated 3 ring shaders) at 120Hz;
-                    // breathing 2.6s/drift/sheen periods are
-                    // seconds long, 30Hz is visually
-                    // identical and halves GPU work vs 60Hz
-                    // while slow-scrolling under the hero.
-                    // Lean/bloom keep their own clocks.
-                    if (frame - lastWriteNanos >= 32_000_000L) {
-                        lastWriteNanos = frame
-                        state.timeSeconds = baseSeconds +
-                            (frame - startNanos) / 1_000_000_000f
-                    }
+                } finally {
+                    SharedEffectClock.driverActive.set(false)
                 }
             }
+            kotlinx.coroutines.delay(250)
         }
     }
     return state
