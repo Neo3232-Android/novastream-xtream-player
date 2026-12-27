@@ -2800,7 +2800,7 @@ fun PlayerScreen(
         onDispose { owner?.lifecycle?.removeObserver(observer) }
     }
 
-    val errorTextState = rememberUpdatedState(errorText)
+    val errorTextUpdated = rememberUpdatedState(errorText)
     val activeUrlState = rememberUpdatedState(activePlaybackUrl)
     val localStoppedState =
         rememberUpdatedState(localStoppedForHandoff)
@@ -2810,7 +2810,7 @@ fun PlayerScreen(
         val listener: (com.neo.novastream.data.NetSnapshot) -> Unit = { snap ->
             applyAdaptiveCap()
             if (!wasConnected && snap.connected &&
-                errorTextState.value != null &&
+                errorTextUpdated.value != null &&
                 player.playWhenReady &&
                 !localStoppedState.value
             ) {
