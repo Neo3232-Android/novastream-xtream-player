@@ -69,7 +69,7 @@ object SkipSegments {
     }
 
     private fun putBounded(key: String, value: String) {
-        if (resolved.size >= MAX_ENTRIES && key !in resolved) {
+        if (resolved.size >= MAX_ENTRIES && !resolved.containsKey(key)) {
             // Drop an arbitrary eldest chunk; segments refetch.
             resolved.keys.take(MAX_ENTRIES / 10)
                 .forEach { resolved.remove(it) }

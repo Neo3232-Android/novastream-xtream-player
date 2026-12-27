@@ -663,14 +663,18 @@ class WatchTogetherClient(
             runCatching { cloudflareWs.close(1000, "bye") }
         }
         scope.cancel()
-        // Audit2 #32: per-client HTTP resources die with it.
-        runCatching { httpClient.dispatcher.executorService.shutdown() }
-        runCatching { httpClient.connectionPool.evictAll() }
+        // Shared client: never shut down its pool/dispatcher;
+        // other rooms/process work may still be using it.
     }
 
     val isConnected: Boolean get() = mqttConnected || cloudflareConnected
 
     companion object {
+        private val sharedHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
         private fun encodeLength(length: Int): ByteArray {
             val out = ArrayList<Byte>()
             var value = length
@@ -720,10 +724,4 @@ class WatchTogetherClient(
         fun mqttDisconnect(): ByteArray = byteArrayOf(0xE0.toByte(), 0)
     }
 
-    companion object {
-        private val sharedHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-            .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-    }
 }
