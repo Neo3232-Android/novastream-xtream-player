@@ -88,6 +88,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun memoryClassMb(context: android.content.Context): Int =
+        runCatching {
+            val am = context.getSystemService(android.app.ActivityManager::class.java)
+            if (am.isLowRamDevice) minOf(am.memoryClass, 192) else am.largeMemoryClass
+        }.getOrDefault(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Gated logging: debug builds only, URLs redacted.

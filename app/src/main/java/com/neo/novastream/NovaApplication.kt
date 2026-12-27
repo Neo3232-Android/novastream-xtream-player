@@ -195,9 +195,4 @@ private fun memoryClassMb(context: android.content.Context): Int =
         if (am.isLowRamDevice) minOf(am.memoryClass, 192) else am.largeMemoryClass
     }.getOrDefault(0)
 
-    private fun memoryClassMb(context: android.content.Context): Int =
-        runCatching {
-            val am = context.getSystemService(android.app.ActivityManager::class.java)
-            if (am.isLowRamDevice) minOf(am.memoryClass, 192) else am.largeMemoryClass
-        }.getOrDefault(0)
 }
