@@ -20,13 +20,16 @@ class FeaturedTest {
         assertEquals(2020, popular[0].year)
         val catalog = Catalog(
             vod = listOf(StreamItem(id = "1", name = "Extraction 2020 4K",
-                type = ContentType.VOD, releaseDate = "2020")),
+                type = ContentType.VOD, releaseDate = "2020",
+                icon = "https://img.example/e.jpg")),
             series = listOf(StreamItem(id = "2", name = "Breaking Bad",
-                type = ContentType.SERIES, releaseDate = "2008")),
+                type = ContentType.SERIES, releaseDate = "2008",
+                icon = "https://img.example/b.jpg")),
         )
         val matched = Featured.match(
             popular.map { if (it.name == "Breaking Bad") it.copy(isSeries = true) else it },
             catalog, hideAdult = true, dayOfYear = 1,
+            ratingOf = { 8.0 },
         )
         assertEquals(listOf("1", "2"), matched.map { it.id })
     }
@@ -87,11 +90,62 @@ class FeaturedTest {
         val popular = listOf(Featured.PopularTitle("Extraction", 2020, false))
         val catalog = Catalog(vod = listOf(
             StreamItem(id = "4k", name = "Extraction 2020 4K",
-                type = ContentType.VOD, releaseDate = "2020", rating = 9.0),
+                type = ContentType.VOD, releaseDate = "2020", rating = 9.0,
+                icon = "https://img.example/e.jpg"),
             StreamItem(id = "fhd", name = "Extraction 2020 FHD",
-                type = ContentType.VOD, releaseDate = "2020", rating = 7.0),
+                type = ContentType.VOD, releaseDate = "2020", rating = 7.0,
+                icon = "https://img.example/e.jpg"),
         ))
-        val matched = Featured.match(popular, catalog, hideAdult = true, dayOfYear = 1)
+        val matched = Featured.match(
+            popular, catalog, hideAdult = true, dayOfYear = 1,
+            ratingOf = { 6.8 },
+        )
         assertEquals(listOf("fhd"), matched.map { it.id })
+    }
+
+    @Test fun featuredRatingFloorSixWithProofMixArtDedupe() {
+        fun item(id: String, name: String, type: ContentType,
+                 icon: String = "https://img.example/x.jpg",
+                 canonicalId: String = "") = StreamItem(
+            id = id, name = name, type = type, releaseDate = "2025",
+            icon = icon, canonicalId = canonicalId,
+        )
+        val catalog = Catalog(
+            vod = listOf(
+                item("war", "War of the Worlds", ContentType.VOD),
+                item("six", "Exactly Six", ContentType.VOD),
+                item("unknown", "Unknown Rating", ContentType.VOD),
+                item("noart", "No Art", ContentType.VOD, icon = ""),
+                item("dup1", "Dup Movie", ContentType.VOD,
+                    canonicalId = "tmdb:movie:1"),
+                item("dup2", "Dup Movie Alt", ContentType.VOD,
+                    canonicalId = "tmdb:movie:1"),
+            ),
+            series = listOf(
+                item("show", "Great Show", ContentType.SERIES),
+            ),
+        )
+        val ratings = mapOf(
+            "war" to 2.5, "six" to 6.0, "unknown" to 0.0,
+            "noart" to 9.0, "dup1" to 7.5, "dup2" to 7.5,
+            "show" to 8.5,
+        )
+        val popular = listOf(
+            Featured.PopularTitle("War of the Worlds", 2025, false),
+            Featured.PopularTitle("Exactly Six", 2025, false),
+            Featured.PopularTitle("Unknown Rating", 2025, false),
+            Featured.PopularTitle("No Art", 2025, false),
+            Featured.PopularTitle("Dup Movie", 2025, false),
+            Featured.PopularTitle("Dup Movie Alt", 2025, false),
+            Featured.PopularTitle("Great Show", 2025, true),
+        )
+        val matched = Featured.match(
+            popular, catalog, hideAdult = true, dayOfYear = 1,
+            ratingOf = { ratings[it.id] ?: 0.0 },
+        )
+        // 2.5 excluded, unknown unproven excluded, no-art
+        // excluded, canonical dupe once, exactly 6.0 in,
+        // movie/series mixed (not all movies first).
+        assertEquals(listOf("six", "show", "dup1"), matched.map { it.id })
     }
 }

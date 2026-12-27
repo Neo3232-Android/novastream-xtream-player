@@ -1637,7 +1637,11 @@ object CatalogQuery {
             }
             val rating = ImdbRatings.effectiveRating(item, imdbCache, tmdbCache)
             if (rating > 0) {
-                hero.offer(item, rating)
+                // Featured fallback floor 6.0+ with proof
+                // (Mohammed 2026-12-28); Top Rated row unchanged.
+                if (rating >= Featured.MIN_RATING) {
+                    hero.offer(item, rating)
+                }
                 top.offer(item, rating)
             }
             if (item.added > 0) recent.offer(item, item.added.toDouble())

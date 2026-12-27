@@ -2846,7 +2846,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val featuredNeedsRepair = !partial && (
                 rec.featured.purged > 0 ||
                     (rec.rawFeaturedCount > 0 &&
-                        displayedFeatured.size < 3))
+                        displayedFeatured.size < 3) ||
+                    // Rating floor (Mohammed 2026-12-28): a
+                    // cached selection containing a below-6.0 or
+                    // unproven-rating title (War of the Worlds
+                    // 2.5) rematches today instead of waiting
+                    // for tomorrow's rotation.
+                    displayedFeatured.any {
+                        CatalogQuery.knownRating(it) <
+                            com.neo.novastream.data.Featured.MIN_RATING
+                    })
             _state.update {
                 // Never blank a painted Featured (Mohammed
                 // 2026-12-28): a publish whose derivation came
@@ -3034,7 +3043,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 if (_state.value.catalog !== catalog) return@launch
                 when {
-                    featured.size >= 3 -> {
+                    featured.isNotEmpty() &&
+                        (featured.size >= 3 || featuredNeedsRepair) -> {
                         // Seed next launch with today's selection.
                         persistSnapshot(snapshotWith(featured, true, day))
                         if (displayedFeatured.isEmpty() ||
@@ -3053,8 +3063,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         // Else: keep showing last session's Featured;
                         // today's selection appears next launch.
                     }
-                    displayedFeatured.isEmpty() -> {
-                        // Offline / no match: rating hero, once only.
+                    displayedFeatured.isEmpty() ||
+                        (featuredNeedsRepair &&
+                            home.heroItems.isNotEmpty()) -> {
+                        // Offline / no match, or cached selection
+                        // failed the 6.0 proof: rating hero (itself
+                        // 6.0+ only), once only.
                         // home.heroItems comes from THIS catalog, so
                         // it can never be a removed copy.
                         _state.update {

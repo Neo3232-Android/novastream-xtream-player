@@ -28,6 +28,7 @@ class BacklogTrackCTest {
     ) = StreamItem(
         id = id, name = name, type = type, rating = rating,
         added = added, releaseDate = releaseDate,
+        icon = "https://img.example/x.jpg",
     )
 
     // ---- Catalog cancel/delete races ----
@@ -188,7 +189,7 @@ class BacklogTrackCTest {
                 ),
             ),
         )
-        val matched = Featured.match(popular, catalog, true, dayOfYear = 1)
+        val matched = Featured.match(popular, catalog, true, dayOfYear = 1, ratingOf = { 8.0 })
         assertEquals(listOf("exact-fhd"), matched.map { it.id })
     }
 
@@ -204,7 +205,7 @@ class BacklogTrackCTest {
                 item("b", "Dune 1984 FHD", releaseDate = "1984"),
             ),
         )
-        val matched = Featured.match(popular, catalog, true, dayOfYear = 1)
+        val matched = Featured.match(popular, catalog, true, dayOfYear = 1, ratingOf = { 8.0 })
         assertEquals(listOf("a"), matched.map { it.id })
     }
 

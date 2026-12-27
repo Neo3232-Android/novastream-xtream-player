@@ -50,11 +50,22 @@ object Featured {
             snapshot.profileId == profileId
         ) {
             snapshot.hero.filter {
-                Visibility.isVisible(it, hideAdult, hiddenKeys)
+                Visibility.isVisible(it, hideAdult, hiddenKeys) &&
+                    // Known-below-floor titles (War of the
+                    // Worlds 2.5) never repaint; unknown rating
+                    // (cache not loaded yet at cold paint) is
+                    // kept so return never blanks, and publish
+                    // repair rematches it against proof >= 6.0.
+                    CatalogQuery.knownRating(it).let { rating ->
+                        rating == 0.0 || rating >= MIN_RATING
+                    }
             }
         } else {
             emptyList()
         }
+
+    /** Featured floor (Mohammed 2026-12-28): 6.0+, not 7. */
+    const val MIN_RATING = 6.0
 
     fun parseCatalog(json: String, isSeries: Boolean): List<PopularTitle> =
         runCatching {
@@ -80,6 +91,9 @@ object Featured {
         dayOfYear: Int,
         limit: Int = 5,
         hiddenKeys: Set<String> = emptySet(),
+        ratingOf: (StreamItem) -> Double = {
+            CatalogQuery.knownRating(it)
+        },
     ): List<StreamItem> {
         if (popular.isEmpty()) return emptyList()
         val byKey = HashMap<String, MutableList<StreamItem>>()
@@ -93,6 +107,7 @@ object Featured {
         index(catalog.vod); index(catalog.series)
         val matched = ArrayList<StreamItem>()
         val seen = HashSet<String>()
+        val seenCanonical = HashSet<String>()
         for (title in popular) {
             val titleKey = CatalogQuery.titleKey(title.name)
             if (titleKey.isBlank()) continue
@@ -105,7 +120,19 @@ object Featured {
                         (title.year == null ||
                             CatalogQuery.yearOf(item)?.let {
                                 kotlin.math.abs(it - title.year) <= 1
-                            } != false)
+                            } != false) &&
+                        // Rating floor with proof (Mohammed
+                        // 2026-12-28): Featured is 6.0+ only;
+                        // War of the Worlds at 2.5 is excluded
+                        // and an unknown rating is not proof, so
+                        // it cannot be selected either. Server
+                        // rating never counts (knownRating is
+                        // IMDb/TMDB cache only).
+                        ratingOf(item) >= MIN_RATING &&
+                        // Art proof: a Featured card with no art
+                        // source paints a monogram hero.
+                        (item.icon.isNotBlank() ||
+                            item.canonicalId.isNotBlank())
                 }
             // Closest year first (an undated or ±1 remake copy must
             // not beat the exact-year copy just for being FHD), then
@@ -121,15 +148,36 @@ object Featured {
             val best = candidates.minWithOrNull(
                 compareBy<StreamItem> { yearDistance(it) }
                     .thenBy { CatalogQuery.qualityRank(it.name) }
-                    .thenByDescending { CatalogQuery.knownRating(it) }
-                    .thenByDescending { CatalogQuery.normalizeRating(it.rating) }
+                    .thenByDescending { ratingOf(it) }
                     .thenBy { it.name.lowercase() }
             )
-            if (best != null) matched.add(best)
+            if (best != null) {
+                // Dedupe by canonical identity too: the same
+                // title under two provider names/years shows once.
+                val canonical = best.canonicalId.trim()
+                if (canonical.isEmpty() ||
+                    seenCanonical.add(canonical)
+                ) {
+                    matched.add(best)
+                }
+            }
         }
-        if (matched.size <= limit) return matched
-        val start = dayOfYear.mod(matched.size)
-        return (0 until limit).map { matched[(start + it) % matched.size] }
+        // Mix movies + series (Mohammed 2026-12-28): popular
+        // order is movie-trending, series-trending, movie-top,
+        // series-top, so a consecutive rotation window could be
+        // all one type. Interleave preserving rank order.
+        val movies = matched.filter { it.type != ContentType.SERIES }
+        val series = matched.filter { it.type == ContentType.SERIES }
+        val mixed = ArrayList<StreamItem>(matched.size)
+        var mi = 0
+        var si = 0
+        while (mi < movies.size || si < series.size) {
+            if (mi < movies.size) mixed.add(movies[mi++])
+            if (si < series.size) mixed.add(series[si++])
+        }
+        if (mixed.size <= limit) return mixed
+        val start = dayOfYear.mod(mixed.size)
+        return (0 until limit).map { mixed[(start + it) % mixed.size] }
     }
 
     // Bounded, thread-safe TMDB genre-boost cache (v1.2.50): LRU
