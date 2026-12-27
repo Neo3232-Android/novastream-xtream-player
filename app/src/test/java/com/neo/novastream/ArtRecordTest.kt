@@ -358,12 +358,12 @@ class ArtRecordTest {
         // Junk provider icon must not block a valid backdrop.
         val junk = ArtRecords.decide(
             movie(icon = "null").copy(
-                backdrop = "https://img/back.jpg",
+                backdrop = "https://img.example.com/back.jpg",
             ),
             "p1", record = null, loaded = true,
             slot = ArtSlot.POSTER_DETAIL,
         )
-        assertEquals("https://img/back.jpg", junk.url)
+        assertEquals("https://img.example.com/back.jpg", junk.url)
         assertTrue(junk.wideArt)
         // No provider art at all: pending + urgent detail
         // resolve (no settle-gate placeholder seconds).
@@ -788,12 +788,12 @@ class ArtRecordTest {
         // frozen as the fallback, one URL.
         val provider = ArtRecords.decideEpisodeStill(
             series = series().copy(
-                backdrop = "https://img/series-back.jpg",
+                backdrop = "https://img.example.com/series-back.jpg",
             ),
             episodeIcon = "", season = 1, episodeNum = 1,
             profileId = "p1", record = null, loaded = true,
         )
-        assertEquals("https://img/series-back.jpg", provider.url)
+        assertEquals("https://img.example.com/series-back.jpg", provider.url)
         assertFalse(provider.fromRecord)
     }
 

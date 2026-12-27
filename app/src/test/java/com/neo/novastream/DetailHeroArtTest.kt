@@ -88,16 +88,16 @@ class DetailHeroArtTest {
     @Test
     fun providerPosterStaysPortraitBackdropOnlyIsBanner() {
         val poster = decide(
-            item(icon = "https://img/poster.jpg"), record = null,
+            item(icon = "https://img.example.com/poster.jpg"), record = null,
         )
         assertFalse(poster.wideArt)
-        assertEquals("https://img/poster.jpg", poster.url)
+        assertEquals("https://img.example.com/poster.jpg", poster.url)
         val wide = decide(
-            item(backdrop = "https://img/back.jpg"),
+            item(backdrop = "https://img.example.com/back.jpg"),
             record = null,
         )
         assertTrue(wide.wideArt)
-        assertEquals("https://img/back.jpg", wide.url)
+        assertEquals("https://img.example.com/back.jpg", wide.url)
     }
 
     @Test
@@ -116,14 +116,14 @@ class DetailHeroArtTest {
         // never placeholder seconds (Mohammed 2026-12-26).
         val withPoster = decide(
             item(
-                icon = "https://img/provider.jpg",
+                icon = "https://img.example.com/provider.jpg",
                 canonicalId = "imdb:tt0000001",
             ),
             record = null,
         )
         assertFalse(withPoster.pending)
         assertFalse(withPoster.wideArt)
-        assertEquals("https://img/provider.jpg", withPoster.url)
+        assertEquals("https://img.example.com/provider.jpg", withPoster.url)
         assertTrue(withPoster.requestResolve)
         assertTrue(withPoster.urgentResolve)
         assertTrue(noPoster.urgentResolve)
@@ -133,7 +133,7 @@ class DetailHeroArtTest {
     fun blankRecordIsSmallMonogramNeverProvider() {
         val d = decide(
             item(
-                icon = "https://img/provider.jpg",
+                icon = "https://img.example.com/provider.jpg",
                 canonicalId = "imdb:tt0000001",
             ),
             record(source = ArtRecords.SOURCE_PROVIDER_MISS),
@@ -148,7 +148,7 @@ class DetailHeroArtTest {
         // Franchise films grouped as episodes: provider art
         // excluded; canonical record art still paints.
         val suspect = item(
-            icon = "https://img/deathly-hallows.jpg",
+            icon = "https://img.example.com/deathly-hallows.jpg",
             type = ContentType.SERIES,
         )
         val pending = decide(suspect, record = null, trusted = false)
@@ -158,7 +158,7 @@ class DetailHeroArtTest {
         val miss = decide(
             suspect,
             record(
-                poster = "https://img/deathly-hallows.jpg",
+                poster = "https://img.example.com/deathly-hallows.jpg",
                 source = ArtRecords.SOURCE_PROVIDER_MISS,
             ),
             trusted = false,
@@ -182,7 +182,7 @@ class DetailHeroArtTest {
         val copyB = decide(
             item(
                 id = "11", name = "True Love in Disguise 4K",
-                icon = "https://img/other-provider.jpg",
+                icon = "https://img.example.com/other-provider.jpg",
                 canonicalId = "imdb:tt0000001",
             ),
             rec,
