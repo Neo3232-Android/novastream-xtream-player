@@ -650,16 +650,15 @@ fun HeroCarousel(
             // teal so every title stays rich/premium while
             // still changing colour title-to-title and
             // crossfading on swipe via infoColor above.
-            val richStart = lerp(infoColor, Color(0xFF57113E), 0.58f)
-            val richMid = lerp(infoColor, Color(0xFF2A0E33), 0.38f)
-            val richEnd = lerp(infoColor, Color(0xFF04333F), 0.62f)
+            val richStart = lerp(infoColor, Color(0xFF5B1148), 0.74f)
+            val richMid = lerp(infoColor, Color(0xFF2A0E4A), 0.68f)
+            val richEnd = lerp(infoColor, Color(0xFF043A4A), 0.74f)
             val typeAccent = lerp(
                 infoColor, Color(0xFFFFC24B), 0.55f,
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.32f)
                     .graphicsLayer {
                         // Cover-flow feel, draw-phase only, no alpha
                         // (alpha forces an offscreen layer per page).
@@ -766,7 +765,14 @@ fun HeroCarousel(
                 // title/tighter info below. Parallax moves
                 // a 1.18x-scaled art INSIDE the clipped box,
                 // so no edge gap ever opens mid-swipe.
-                Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Taller clean art (Mohammed 2026-12-27):
+                    // no tint, no gradient, no info over it.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f),
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -777,9 +783,9 @@ fun HeroCarousel(
                                 }.getOrDefault(0f)
                                 val signed =
                                     pageOffset.coerceIn(-1f, 1f)
-                                scaleX = 1.18f
-                                scaleY = 1.18f
-                                translationX = signed * -52f
+                                scaleX = 1.12f
+                                scaleY = 1.12f
+                                translationX = signed * -36f
                             },
                     ) {
                         if (item.type == ContentType.LIVE) {
@@ -801,46 +807,6 @@ fun HeroCarousel(
                             )
                         }
                     }
-                    // No seam (approved preview): art
-                    // fades over a tall rich gradient;
-                    // info sits ON the art bottom.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0f to Color.Transparent,
-                                        0.38f to Color.Transparent,
-                                        0.66f to richMid.copy(
-                                            alpha = 0.84f,
-                                        ),
-                                        1f to richEnd.copy(
-                                            alpha = 0.97f,
-                                        ),
-                                    ),
-                                ),
-                            ),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    colorStops = arrayOf(
-                                        0f to richStart.copy(
-                                            alpha = 0f,
-                                        ),
-                                        0.55f to richStart.copy(
-                                            alpha = 0.34f,
-                                        ),
-                                        1f to richEnd.copy(
-                                            alpha = 0.42f,
-                                        ),
-                                    ),
-                                ),
-                            ),
-                    )
                     // No FEATURED label on the art
                     // (Mohammed 2026-12-27): clean artwork.
                     // Live keeps its badge only.
@@ -851,7 +817,18 @@ fun HeroCarousel(
                                 .padding(14.dp),
                         ) { LiveBadge() }
                     }
-                }
+                    }
+                // Info sits BELOW the art, never over it;
+                // dynamic colour lives only here.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(richStart, richMid, richEnd),
+                            ),
+                        ),
+                ) {
                 // No IntrinsicSize.Min here (v1.2.286 crash fix,
                 // same class as v1.2.192 Settings crash): intrinsic
                 // measurement reaches GradientButton(fitText=true),
@@ -862,11 +839,10 @@ fun HeroCarousel(
                 // to the measured info column instead.
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .padding(
-                            start = 18.dp, end = 18.dp,
-                            top = 10.dp, bottom = 14.dp,
+                            start = 20.dp, end = 20.dp,
+                            top = 12.dp, bottom = 16.dp,
                         ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -997,12 +973,7 @@ fun HeroCarousel(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        lerp(
-                                            infoColor,
-                                            Color.Black, 0.35f,
-                                        ),
-                                    )
+                                    .background(richMid)
                                     .border(
                                         1.2.dp,
                                         NovaColors.Magenta,
@@ -1032,6 +1003,8 @@ fun HeroCarousel(
                             }
                         }
                     }
+                }
+                }
                 }
             }
         }

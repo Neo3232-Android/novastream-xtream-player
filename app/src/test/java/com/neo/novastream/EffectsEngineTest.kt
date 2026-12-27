@@ -219,7 +219,7 @@ class EffectsEngineTest {
         // Infinite loop + shorter card + fitted Play.
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
-        assertTrue(hero.contains("aspectRatio(1.32f)") && hero.contains("richStart") && hero.contains("Alignment.BottomStart"))
+        assertTrue(hero.contains("aspectRatio(16f / 9f)") && hero.contains("richStart") && hero.contains("Info sits BELOW the art"))
         assertTrue(hero.contains("cropArt = true"))
         assertTrue(hero.contains("headlineSmall"))
         assertTrue(hero.contains("glowingIconScale = 0.56f"))
