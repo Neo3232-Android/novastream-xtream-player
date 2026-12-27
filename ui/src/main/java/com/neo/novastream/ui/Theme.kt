@@ -616,15 +616,53 @@ private val CenteredLineHeight = LineHeightStyle(
  *  (Arabic/Hebrew blocks). Used to align Arabic titles/plots
  *  right-to-left instead of forcing them into the LTR column. */
 fun String.isRtlText(): Boolean {
-    for (ch in this) {
-        when {
-            ch in '\u0590'..'\u08FF' || ch in '\uFB1D'..'\uFDFF' ||
-                ch in '\uFE70'..'\uFEFF' -> return true
-            ch.isLetter() -> return false
+    // First STRONG directional character only (audit #40):
+    // Arabic-Indic digits, punctuation and marks inside the
+    // Arabic/Hebrew blocks are weak/neutral and must not
+    // decide direction ("١٢٣ Movie" is LTR, "١٢٣ فيلم" RTL).
+    var i = 0
+    while (i < length) {
+        val cp = Character.codePointAt(this, i)
+        when (Character.getDirectionality(cp)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT,
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC,
+            -> return true
+            Character.DIRECTIONALITY_LEFT_TO_RIGHT,
+            -> return false
+            else -> Unit
         }
+        i += Character.charCount(cp)
     }
     return false
 }
+
+/** Zero letter-spacing for Arabic text / Arabic UI (audit
+ *  #38): tracking breaks Arabic cursive joining. Typography
+ *  already zeroes it in Arabic mode; explicit styles and
+ *  Arabic titles inside the English UI go through here.
+ *  Latin text keeps its exact approved tracking. */
+fun TextStyle.arabicTrackingSafe(text: String): TextStyle =
+    if (L10n.arabic || text.isRtlText()) {
+        copy(letterSpacing = 0.sp)
+    } else {
+        this
+    }
+
+/** Effective font scale (audit #5): system fontScale x the
+ *  in-app font-size setting. Large-font layout guards read
+ *  this, never the system scale alone — in-app 160% on a
+ *  100% system previously got no guards at all. At 100%/100%
+ *  this is exactly 1f, so the approved design is unchanged. */
+val LocalEffectiveFontScale =
+    androidx.compose.runtime.compositionLocalOf { 1f }
+
+fun effectiveFontScale(system: Float, inApp: Float): Float =
+    system * inApp.coerceIn(0.85f, 1.6f)
+
+/** Shared large-font guard threshold on the effective scale. */
+@Composable
+fun rememberLargeFont(): Boolean =
+    LocalEffectiveFontScale.current >= 1.3f
 
 /** Arabic-safe variant of a text style: letter-spacing breaks
  *  Arabic cursive joining, and Arabic glyphs/diacritics need a
@@ -879,7 +917,14 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
                 if (dark) Color(0xFF8A8AB0) else Color(0xFF6A6A88),
         )
     } else colorScheme
-    androidx.compose.runtime.CompositionLocalProvider(LocalNovaDark provides dark) {
+    val systemFontScale =
+        androidx.compose.ui.platform.LocalDensity.current.fontScale
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalNovaDark provides dark,
+        LocalEffectiveFontScale provides effectiveFontScale(
+            systemFontScale, settings.fontScale,
+        ),
+    ) {
         MaterialTheme(
             colorScheme = effectiveScheme,
             typography = remember(settings.fontScale, arabic) { scaledTypography(settings.fontScale.coerceIn(0.85f, 1.6f), arabic) },

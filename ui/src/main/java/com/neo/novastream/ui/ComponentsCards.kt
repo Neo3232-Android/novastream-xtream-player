@@ -428,10 +428,15 @@ fun ItemGridCard(
             Column(
                 modifier = Modifier
                     .padding(horizontal = 10.dp, vertical = 9.dp)
-                    .height(62.dp),
+                    // heightIn(min): pixel-identical at 100%,
+                    // large/Arabic text grows instead of
+                    // clipping (audit #6).
+                    .heightIn(min = 62.dp),
             ) {
                 Row(
-                    modifier = Modifier.height(if (isLive) 58.dp else 40.dp),
+                    modifier = Modifier.heightIn(
+                        min = if (isLive) 58.dp else 40.dp,
+                    ),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
@@ -488,7 +493,7 @@ fun ItemGridCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(18.dp),
+                    modifier = Modifier.heightIn(min = 18.dp),
                 ) {
                     // IMDb chip lives in the meta row — never covering art.
                     ImdbRatingBadge(item)

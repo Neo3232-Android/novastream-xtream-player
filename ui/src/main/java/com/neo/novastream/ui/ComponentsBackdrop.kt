@@ -298,8 +298,7 @@ fun NovaToastHost(modifier: Modifier = Modifier) {
                     fontWeight = FontWeight.Bold,
                     // 160% font: third line instead of cutoff.
                     maxLines = if (
-                        androidx.compose.ui.platform.LocalDensity
-                            .current.fontScale >= 1.3f
+                        LocalEffectiveFontScale.current >= 1.3f
                     ) 3 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )

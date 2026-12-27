@@ -603,11 +603,19 @@ fun DetailHero(
     // canonical record applies at the next entry.
     val heroFreezeKey = "detail|${detail.type}|" +
         CatalogQuery.titleKey(detail.name)
-    var actualWideArt by remember(heroFreezeKey) {
+    // Audit #4: layout shape predicted ONCE at entry from
+    // the first decision, settles once when real art lands,
+    // then locked (freezeHeroWideLayout). The live decision
+    // is never re-read for layout, so pending->pending,
+    // quality-copy switches and newer records cannot flip
+    // the painted hero.
+    val predictedWide = remember(heroFreezeKey) {
+        heroDecision?.wideArt ?: false
+    }
+    var lockedWide by remember(heroFreezeKey) {
         mutableStateOf<Boolean?>(null)
     }
-    val wideBanner = actualWideArt
-        ?: (heroDecision?.wideArt ?: false)
+    val wideBanner = lockedWide ?: predictedWide
     val mergedGenre = rememberMergedGenre(detail)
     val meta = remember(detail.releaseDate, mergedGenre, detail.durationSecs) {
         listOf(
@@ -682,7 +690,12 @@ fun DetailHero(
                     slot = ArtSlot.POSTER_DETAIL,
                     providerArtTrusted = providerArtTrusted,
                     freezeKey = heroFreezeKey,
-                    onWideArtChanged = { actualWideArt = it },
+                    onWideArtChanged = { wide, pending ->
+                        lockedWide = com.neo.novastream.data
+                            .freezeHeroWideLayout(
+                                lockedWide, wide, pending,
+                            )
+                    },
                     modifier = if (wideBanner) {
                         Modifier
                             .fillMaxWidth()

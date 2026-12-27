@@ -470,7 +470,26 @@ class RecordingAlarmReceiver : BroadcastReceiver() {
                     // Background FGS refused: tell the user, the
                     // job stays SCHEDULED and scheduleAll starts
                     // it (joining in progress) on next open.
-                    RecordingNotifications.postStartRefused(app)
+                    // Seed L10n from the stored in-app language
+                    // first (audit #39): this process may have
+                    // started for the alarm alone.
+                    val pending = goAsync()
+                    CoroutineScope(
+                        SupervisorJob() + Dispatchers.IO,
+                    ).launch {
+                        try {
+                            runCatching {
+                                L10n.seedFromAppLanguage(
+                                    Store(app).settings.first()
+                                        .appLanguage,
+                                )
+                            }
+                            RecordingNotifications
+                                .postStartRefused(app)
+                        } finally {
+                            pending.finish()
+                        }
+                    }
                 }
             }
         }
@@ -485,14 +504,16 @@ object RecordingNotifications {
         val manager = context.getSystemService(
             Context.NOTIFICATION_SERVICE,
         ) as NotificationManager
-        if (manager.getNotificationChannel(CHANNEL) == null) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL, L10n.t("Recordings"),
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
-            )
-        }
+        // Re-create every time: same id updates the NAME to
+        // the current app language (importance is kept by
+        // the system after first creation), so the channel
+        // never stays frozen in the first-run language.
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL, L10n.t("Recordings"),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
     }
 
     fun recording(
@@ -689,6 +710,15 @@ class RecordingCaptureService : Service() {
 
     private suspend fun capture(jobId: String) {
         val store = Store(applicationContext)
+        // Audit #39: notification language = in-app language,
+        // seeded before the foreground notification is built
+        // (alarm/boot process start knows only system locale).
+        // The Recording template then bidi-isolates the title.
+        runCatching {
+            L10n.seedFromAppLanguage(
+                store.settings.first().appLanguage,
+            )
+        }
         val job = store.recordingJobs.first()
             .firstOrNull { it.id == jobId } ?: return
         if (job.state != RecordingJobState.SCHEDULED) return

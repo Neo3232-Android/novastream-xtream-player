@@ -140,6 +140,23 @@ data class UiArtDecision(
  * the upgrade too, so the resolve request and wide-art
  * reservation track the live identity.
  */
+/**
+ * Detail hero layout freeze (audit #4): the banner-vs-small
+ * -poster shape is predicted once at entry (placeholder
+ * shape never flips on pending->pending or live-decision
+ * changes), settles exactly once when the first real
+ * (non-pending) art decision lands, then locks for the
+ * whole entry — a quality-copy switch or newer record can
+ * never flip the painted layout. Returns the locked shape,
+ * or null while still pending (caller keeps its entry
+ * prediction).
+ */
+fun freezeHeroWideLayout(
+    locked: Boolean?,
+    wideArt: Boolean,
+    pending: Boolean,
+): Boolean? = locked ?: if (pending) null else wideArt
+
 fun freezeArtDecision(
     current: UiArtDecision?,
     next: UiArtDecision,

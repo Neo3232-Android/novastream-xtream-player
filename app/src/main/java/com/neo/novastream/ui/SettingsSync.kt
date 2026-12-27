@@ -298,7 +298,7 @@ internal fun SyncBridgeCard(
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = if (
-                            LocalDensity.current.fontScale >= 1.3f
+                            LocalEffectiveFontScale.current >= 1.3f
                         ) {
                             2
                         } else {
@@ -685,7 +685,7 @@ internal fun BridgeRow(
     onClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -949,7 +949,7 @@ internal fun SettingsGroupCard(
             }
             .border(1.dp, NovaColors.auroraRim, shape),
     ) {
-        val largeFont = LocalDensity.current.fontScale >= 1.3f
+        val largeFont = rememberLargeFont()
         Row(
             modifier = Modifier
                 .fillMaxWidth()

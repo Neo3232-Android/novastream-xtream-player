@@ -351,7 +351,14 @@ fun WatchTogetherSheet(
                     Text(L10n.t("ROOM CODE"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 4.sp,
+                        // Arabic label: tracking breaks
+                        // joining (audit #38). The code
+                        // itself stays spaced Latin.
+                        letterSpacing = if (L10n.arabic) {
+                            0.sp
+                        } else {
+                            4.sp
+                        },
                         color = NovaColors.TextTertiary,
                         textAlign = TextAlign.Center,
                     )

@@ -830,6 +830,13 @@ private fun FeaturedGradientText(
     letterSpacing: androidx.compose.ui.unit.TextUnit =
         androidx.compose.ui.unit.TextUnit.Unspecified,
 ) {
+    // Arabic tracking breaks joining (audit #38), whatever
+    // the caller passed.
+    val safeSpacing = if (L10n.arabic || text.isRtlText()) {
+        0.sp
+    } else {
+        letterSpacing
+    }
     Box {
         Text(
             text,
@@ -839,7 +846,7 @@ private fun FeaturedGradientText(
                 drawStyle = Stroke(width = 3f, join = StrokeJoin.Round),
             ),
             fontWeight = fontWeight,
-            letterSpacing = letterSpacing,
+            letterSpacing = safeSpacing,
             maxLines = 1,
             softWrap = false,
         )
@@ -848,7 +855,7 @@ private fun FeaturedGradientText(
             color = Color.Unspecified,
             style = style.copy(brush = fillBrush),
             fontWeight = fontWeight,
-            letterSpacing = letterSpacing,
+            letterSpacing = safeSpacing,
             maxLines = 1,
             softWrap = false,
         )
@@ -1719,7 +1726,10 @@ internal fun LiveNowRow(
                     Column(
                         modifier = Modifier
                             .padding(12.dp)
-                            .height(72.dp),
+                            // heightIn(min): identical at
+                            // 100%, no clip at large font
+                            // (audit #6).
+                            .heightIn(min = 72.dp),
                     ) {
                         Text(
                             // Same readable-name cleaning as the

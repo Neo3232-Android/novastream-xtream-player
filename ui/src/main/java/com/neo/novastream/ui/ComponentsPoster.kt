@@ -532,7 +532,7 @@ fun ArtImage(
     // or 16:9 backdrop in a wider box) did not match the
     // box aspect (Mohammed screenshot 2026-12-27).
     cropArt: Boolean = false,
-    onWideArtChanged: ((Boolean) -> Unit)? = null,
+    onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)? = null,
     onArtColor: ((FeaturedPalette) -> Unit)? = null,
 ) {
     if (item.type == ContentType.LIVE) {
@@ -618,7 +618,7 @@ private fun ArtDecisionImage(
     freezeKey: String,
     cropWideArt: Boolean,
     cropAllArt: Boolean,
-    onWideArtChanged: ((Boolean) -> Unit)?,
+    onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)?,
     onArtColor: ((FeaturedPalette) -> Unit)?,
 ) {
     val slot = live.slot
@@ -637,14 +637,21 @@ private fun ArtDecisionImage(
         }
     }
     val decision = frozen
-    var failed by remember(freezeKey, slot) {
+    // Audit #3: load state is keyed by the DECISION, not
+    // just the entry. A provider-art error must not block
+    // the landed record art, and loaded-cover from the old
+    // picture must not hide the monogram before its
+    // replacement paints (transparent flash).
+    var failed by remember(freezeKey, slot, decision.cacheKey) {
         mutableStateOf(false)
     }
     // Perf audit: monogram under opaque loaded art is pure
     // overdraw/text layout per entering card. Drop it only
     // once loaded art actually covers the slot (intrinsic
     // aspect matches, or crop-wide still); Fit bars keep it.
-    var loadedCover by remember(freezeKey, slot) {
+    var loadedCover by remember(
+        freezeKey, slot, decision.cacheKey,
+    ) {
         mutableStateOf(false)
     }
     if (decision.requestResolve) {
@@ -655,8 +662,8 @@ private fun ArtDecisionImage(
         }
     }
     if (onWideArtChanged != null) {
-        LaunchedEffect(decision.wideArt) {
-            onWideArtChanged(decision.wideArt)
+        LaunchedEffect(decision.wideArt, decision.pending) {
+            onWideArtChanged(decision.wideArt, decision.pending)
         }
     }
     val density = LocalDensity.current.density

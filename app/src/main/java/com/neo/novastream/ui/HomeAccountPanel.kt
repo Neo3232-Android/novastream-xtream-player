@@ -87,7 +87,9 @@ internal fun HomeAccountPanel(
             Modifier.fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 10.dp),
         ) {
-            val fontScale = LocalDensity.current.fontScale
+            // Effective scale (audit #5): in-app font size
+            // counts too, not just the system scale.
+            val fontScale = LocalEffectiveFontScale.current
             val fit = (maxWidth.value / 360f).coerceIn(0.80f, 1.05f) /
                 fontScale.coerceIn(1f, 1.6f)
             AccountPanelSurface(expanded) {

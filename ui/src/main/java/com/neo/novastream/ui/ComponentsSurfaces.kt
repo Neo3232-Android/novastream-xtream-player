@@ -167,7 +167,7 @@ fun NovaOptionRow(
 ) {
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(NovaTokens.OptionRowRadius)
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -327,7 +327,7 @@ fun NovaDialog(
                             // 160% font: extra line instead of
                             // cutting the title off.
                             maxLines = if (
-                                LocalDensity.current.fontScale >= 1.3f
+                                LocalEffectiveFontScale.current >= 1.3f
                             ) 3 else 2,
                         )
                         if (subtitle.isNotBlank()) {
@@ -337,7 +337,7 @@ fun NovaDialog(
                                 fontWeight = FontWeight.SemiBold,
                                 color = NovaColors.Magenta,
                                 maxLines = if (
-                                    LocalDensity.current.fontScale >= 1.3f
+                                    LocalEffectiveFontScale.current >= 1.3f
                                 ) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -390,7 +390,7 @@ fun DangerButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
@@ -599,7 +599,7 @@ fun GradientButton(
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
     val label = L10n.t(text)
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
@@ -638,7 +638,10 @@ fun GradientButton(
                 if (glowingIcon) 1.14f else 1f,
         )
         @Composable
-        fun Content(fontSize: androidx.compose.ui.unit.TextUnit) {
+        fun Content(
+            fontSize: androidx.compose.ui.unit.TextUnit,
+            fitOverflow: TextOverflow = TextOverflow.Visible,
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
                 if (icon != null) {
                     if (glowingIcon) {
@@ -750,12 +753,15 @@ fun GradientButton(
                 Text(
                     label,
                     color = Color.White,
-                    style = baseStyle.copy(fontSize = fontSize),
+                    style = baseStyle.arabicTrackingSafe(label)
+                        .copy(fontSize = fontSize),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     // 160% font guard (non-fitText): wrap to
                     // two lines instead of ellipsizing.
                     maxLines = if (largeFont && !fitText) 2 else 1,
-                    overflow = if (compact || fitText) TextOverflow.Visible else TextOverflow.Ellipsis,
+                    overflow = if (fitText) fitOverflow
+                    else if (compact) TextOverflow.Visible
+                    else TextOverflow.Ellipsis,
                     softWrap = largeFont && !fitText,
                 )
             }
@@ -772,13 +778,25 @@ fun GradientButton(
                 val measuredPx = remember(label, baseStyle, density.fontScale) {
                     measurer.measure(label, baseStyle, maxLines = 1, softWrap = false).size.width
                 }
-                // v1.2.39: old 0.65 floor was the cutoff — a long
-                // Resume label in a narrow pill needs ~0.55 and was
-                // clipped at the pill edge instead of shrinking.
-                val scale = if (measuredPx > 0 && availablePx > 0) {
-                    (availablePx * 0.98f / measuredPx).coerceIn(0.50f, 1f)
-                } else 1f
-                Content(baseStyle.fontSize * scale)
+                // Audit #7: shared 0.40 floor (was 0.50 here,
+                // 0.65 before that); below it, ellipsis
+                // instead of spilling (Arabic / large-font
+                // labels wider than the pill).
+                val scale = shrinkToFitScale(
+                    availablePx, measuredPx, fitRatio = 0.98f,
+                )
+                Content(
+                    baseStyle.fontSize * scale,
+                    fitOverflow = if (
+                        shrinkNeedsEllipsis(
+                            availablePx, measuredPx, 0.98f,
+                        )
+                    ) {
+                        TextOverflow.Ellipsis
+                    } else {
+                        TextOverflow.Visible
+                    },
+                )
             }
         } else {
             Content(baseStyle.fontSize)
@@ -806,7 +824,7 @@ fun GlassButton(
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
     val dark = LocalNovaDark.current
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
@@ -837,8 +855,11 @@ fun GlassButton(
                 color = MaterialTheme.colorScheme.onSurface.copy(
                     alpha = if (enabled) 1f else 0.45f,
                 ),
-                style = if (small) MaterialTheme.typography.labelMedium
-                    else MaterialTheme.typography.labelLarge,
+                style = (if (small) {
+                    MaterialTheme.typography.labelMedium
+                } else {
+                    MaterialTheme.typography.labelLarge
+                }).arabicTrackingSafe(L10n.t(text)),
                 fontWeight = FontWeight.Bold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 // 160% font guard: wrap instead of clipping.
@@ -889,7 +910,7 @@ private fun SectionPillButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .heightIn(min = NovaTokens.TouchTarget)
@@ -943,7 +964,7 @@ fun QualityPickerButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
-    val largeFont = LocalDensity.current.fontScale >= 1.3f
+    val largeFont = rememberLargeFont()
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Row(
         modifier = modifier

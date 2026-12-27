@@ -61,6 +61,32 @@ import java.util.Locale
 // ui->data note in Components.kt.
 // ------------------------------------------------------------ badges & chips
 
+/** Shrink-to-fit floor (audit #7): the old 0.55 floor left
+ *  Arabic/large text wider than its box, spilling with
+ *  Visible overflow. 0.40 fits far more; below that the
+ *  caller ellipsizes as the last resort instead of
+ *  spilling over neighbours. */
+const val SHRINK_FLOOR = 0.40f
+
+fun shrinkToFitScale(
+    availablePx: Float,
+    measuredPx: Int,
+    fitRatio: Float = 0.99f,
+): Float = if (measuredPx > 0 && availablePx > 0f) {
+    (availablePx * fitRatio / measuredPx)
+        .coerceIn(SHRINK_FLOOR, 1f)
+} else {
+    1f
+}
+
+/** True when even the floor size cannot fit: ellipsis. */
+fun shrinkNeedsEllipsis(
+    availablePx: Float,
+    measuredPx: Int,
+    fitRatio: Float = 0.99f,
+): Boolean = measuredPx > 0 && availablePx > 0f &&
+    availablePx * fitRatio / measuredPx < SHRINK_FLOOR
+
 /**
  * Meta text (year · genres · duration) on ONE row only: the font
  * shrinks to fit the allocated width, never wraps to a second row
@@ -84,9 +110,16 @@ fun OneRowShrinkText(
             measurer.measure(text, style, maxLines = 1, softWrap = false)
                 .size.width
         }
-        val scale = if (measuredPx > 0 && availablePx > 0) {
-            (availablePx * 0.99f / measuredPx).coerceIn(0.55f, 1f)
-        } else 1f
+        val scale = shrinkToFitScale(availablePx, measuredPx)
+        val overflow = if (
+            shrinkNeedsEllipsis(availablePx, measuredPx)
+        ) {
+            TextOverflow.Ellipsis
+        } else {
+            TextOverflow.Visible
+        }
+        // Arabic tracking breaks joining (audit #38).
+        val safeStyle = style.arabicTrackingSafe(text)
         Box {
             // Gradient outline layer (Featured info text):
             // same shrink-fit size, stroked gradient behind
@@ -95,8 +128,8 @@ fun OneRowShrinkText(
                 Text(
                     text,
                     color = Color.Unspecified,
-                    style = style.copy(
-                        fontSize = style.fontSize * scale,
+                    style = safeStyle.copy(
+                        fontSize = safeStyle.fontSize * scale,
                         brush = outlineBrush,
                         drawStyle = Stroke(
                             width = outlineWidth,
@@ -105,19 +138,19 @@ fun OneRowShrinkText(
                     ),
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Visible,
+                    overflow = overflow,
                 )
             }
             Text(
                 text,
                 color = if (brush == null) color else Color.Unspecified,
-                style = style.copy(
-                    fontSize = style.fontSize * scale,
+                style = safeStyle.copy(
+                    fontSize = safeStyle.fontSize * scale,
                     brush = brush,
                 ),
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Visible,
+                overflow = overflow,
             )
         }
     }
@@ -425,16 +458,25 @@ fun NovaChip(
                         text, chipStyle, maxLines = 1, softWrap = false,
                     ).size.width.also { chipMeasureCache[cacheKey] = it }
                 }
-                val scale = if (measuredPx > 0 && availablePx > 0) {
-                    (availablePx * 0.98f / measuredPx).coerceIn(0.55f, 1f)
-                } else 1f
+                val scale = shrinkToFitScale(
+                    availablePx, measuredPx, fitRatio = 0.98f,
+                )
                 Text(
                     text,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Visible,
+                    overflow = if (
+                        shrinkNeedsEllipsis(
+                            availablePx, measuredPx, 0.98f,
+                        )
+                    ) {
+                        TextOverflow.Ellipsis
+                    } else {
+                        TextOverflow.Visible
+                    },
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    style = chipStyle.copy(fontSize = chipStyle.fontSize * scale),
+                    style = chipStyle.arabicTrackingSafe(text)
+                        .copy(fontSize = chipStyle.fontSize * scale),
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     color = when {
                         selected -> Color.White

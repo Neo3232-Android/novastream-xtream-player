@@ -18,6 +18,28 @@ object L10n {
             synchronized(cache) { cache.clear() }
         }
 
+    /** In-app language wins over system (audit #39):
+     *  blank appLanguage = follow system. Pure, tested. */
+    fun isArabicFor(
+        appLanguage: String,
+        systemLanguage: String,
+    ): Boolean = appLanguage.ifBlank { systemLanguage }
+        .startsWith("ar", ignoreCase = true)
+
+    /** Seed from the stored in-app language before any
+     *  background notification is built. Process start
+     *  (recording alarm/boot) otherwise only knows the
+     *  system locale, so Arabic-app users on an English
+     *  system got English notifications with un-isolated
+     *  Arabic titles. Theme composition re-seeds the same
+     *  value when the UI opens. */
+    fun seedFromAppLanguage(appLanguage: String) {
+        arabic = isArabicFor(
+            appLanguage,
+            java.util.Locale.getDefault().language,
+        )
+    }
+
     /** Every exact key, for the missing-key guard test. */
     val keys: Set<String> get() = MAP.keys
 
