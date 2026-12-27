@@ -243,6 +243,13 @@ class EffectsEngineTest {
         assertTrue(poster.contains("val skin ="))
         assertTrue(poster.contains("dist >= 45.0"))
         assertTrue(chrome.contains("secondaryHue"))
+        // Sequence-aware picker: ranked art alternatives,
+        // circular assignment, 3-window de-duplication.
+        assertTrue(poster.contains("FeaturedColorCandidate"))
+        assertTrue(poster.contains("ratio < 0.12f"))
+        assertTrue(chrome.contains("featuredSequenceChoices"))
+        assertTrue(chrome.contains("featuredSequencePalettes"))
+        assertTrue(hero.contains("assignedPalettes[realIndex(page)]"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's
         // BoxWithConstraints and crashes composition

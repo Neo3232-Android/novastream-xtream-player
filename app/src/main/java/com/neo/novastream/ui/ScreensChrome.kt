@@ -506,28 +506,33 @@ fun GlassRail(
  * Returns info stops, gradient-text accents and deep
  * gradient-outline accents.
  */
-private fun featuredAuroraColors(
-    sampled: Color,
-    secondary: Color? = null,
-): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
-    val r = sampled.red
-    val g = sampled.green
-    val b = sampled.blue
+/** Raw hue + saturation of a sampled artwork colour. */
+private fun featuredHueSat(color: Color): Pair<Float, Float> {
+    val r = color.red
+    val g = color.green
+    val b = color.blue
     val max = maxOf(r, g, b)
     val min = minOf(r, g, b)
     val delta = max - min
-    val rawHue = when {
+    val hue = when {
         delta <= 0.001f -> 285f
         max == r -> ((g - b) / delta + 6f) % 6f * 60f
         max == g -> ((b - r) / delta + 2f) * 60f
         else -> ((r - g) / delta + 4f) * 60f
     }
     val saturation = if (max <= 0.001f) 0f else delta / max
-    // Anchor in the sampled family; remap banned tones
-    // only. Brown is dark orange (hue 12-38 at low
-    // lightness in art) and olive is 62-95: neither can
-    // survive — they land crimson/magenta/teal instead.
-    fun remap(h: Float, sat: Float): Float = when {
+    return hue to saturation
+}
+
+/**
+ * Anchor in the sampled family; remap banned tones only.
+ * Brown is dark orange (hue 12-38 at low lightness in
+ * art) and olive is 62-95: neither can survive — they
+ * land crimson/magenta/teal instead.
+ */
+private fun featuredRemappedHue(color: Color): Float {
+    val (h, sat) = featuredHueSat(color)
+    return when {
         sat < 0.18f -> 285f
         h < 12f || h >= 345f -> 350f
         h in 12f..38f -> 332f
@@ -536,25 +541,202 @@ private fun featuredAuroraColors(
         h in 95f..145f -> 158f
         else -> h
     }
-    val hue = remap(rawHue, saturation)
+}
+
+private fun featuredHueDistance(a: Float, b: Float): Float {
+    val d = kotlin.math.abs(a - b)
+    return minOf(d, 360f - d)
+}
+
+/**
+ * Sequence-aware Featured colour assignment (Mohammed
+ * 2026-12-27: the three visible cards were technically
+ * the same crimson). Each title offers ranked colours
+ * from its OWN poster art; this chooses one per title
+ * for the whole circular Featured loop (swipe wraps
+ * forever), preferring each poster's primary unless it
+ * repeats a neighbour, in which case that card takes
+ * its next-best distinct art colour. Same family is
+ * avoided across any 3-card window where an alternative
+ * exists. Exact dynamic programming over the loop —
+ * Featured is a handful of titles, candidates are
+ * capped at five, so this is trivially cheap and fully
+ * deterministic: swiping back never recolours a card.
+ */
+internal fun featuredSequenceChoices(
+    candidates: List<List<FeaturedColorCandidate>>,
+): List<Int> {
+    val n = candidates.size
+    if (n == 0) return emptyList()
+    if (n == 1) return listOf(0)
+    val hues = candidates.map { options ->
+        options.map { featuredRemappedHue(it.color) }
+    }
+    fun rankCost(i: Int, choice: Int): Float {
+        val weight = candidates[i][choice].weight
+            .coerceIn(0f, 1f)
+        return if (weight >= 0.99f) 0f
+        else 14f + 42f * (1f - weight)
+    }
+    fun adjacentCost(a: Float, b: Float): Float {
+        val dist = featuredHueDistance(a, b)
+        var cost = if (dist < 55f) (55f - dist) * 2.2f else 0f
+        if (dist < 25f) cost += 80f
+        return cost
+    }
+    fun windowCost(a: Float, b: Float): Float {
+        val dist = featuredHueDistance(a, b)
+        var cost = if (dist < 55f) (55f - dist) * 2f else 0f
+        if (dist < 25f) cost += 60f
+        return cost
+    }
+    if (n == 2) {
+        var best: Pair<Float, List<Int>>? = null
+        for (a in candidates[0].indices) {
+            for (b in candidates[1].indices) {
+                val cost = rankCost(0, a) + rankCost(1, b) +
+                    2f * adjacentCost(hues[0][a], hues[1][b])
+                val current = best
+                if (current == null || cost < current.first) {
+                    best = cost to listOf(a, b)
+                }
+            }
+        }
+        return best!!.second
+    }
+    var best: Pair<Float, List<Int>>? = null
+    for (first in candidates[0].indices) {
+        for (second in candidates[1].indices) {
+            // State: (choice at i-2, choice at i-1).
+            var states = mapOf(
+                (first to second) to (
+                    rankCost(0, first) + rankCost(1, second) +
+                        adjacentCost(hues[0][first], hues[1][second]) to
+                        listOf(first, second)
+                    ),
+            )
+            for (i in 2 until n) {
+                val next = mutableMapOf<Pair<Int, Int>, Pair<Float, List<Int>>>()
+                for ((state, value) in states) {
+                    val (prev2, prev1) = state
+                    val (costSoFar, path) = value
+                    for (choice in candidates[i].indices) {
+                        val cost = costSoFar + rankCost(i, choice) +
+                            adjacentCost(hues[i - 1][prev1], hues[i][choice]) +
+                            windowCost(hues[i - 2][prev2], hues[i][choice])
+                        val key = prev1 to choice
+                        val existing = next[key]
+                        if (existing == null || cost < existing.first) {
+                            next[key] = cost to (path + choice)
+                        }
+                    }
+                }
+                states = next
+            }
+            for ((state, value) in states) {
+                val (prev2, prev1) = state
+                val (costSoFar, path) = value
+                // Close the circular loop: last neighbours
+                // first, and both wrap-around 3-card
+                // windows (n-2,n-1,0 and n-1,0,1) count.
+                val cost = costSoFar +
+                    adjacentCost(hues[n - 1][prev1], hues[0][first]) +
+                    windowCost(hues[n - 2][prev2], hues[0][first]) +
+                    windowCost(hues[n - 1][prev1], hues[1][second])
+                val current = best
+                if (current == null || cost < current.first) {
+                    best = cost to path
+                }
+            }
+        }
+    }
+    return best!!.second
+}
+
+/**
+ * Assign one palette per Featured title, sequence-aware.
+ * Titles whose art has not sampled yet (and Live) offer
+ * soft vivid fallback hues so neighbours are distinct
+ * from the first frame; once their real palette lands
+ * the assignment recomputes from poster colours and
+ * crossfades. The harmony/secondary colour is also
+ * chosen to avoid reintroducing a neighbour's family
+ * at the gradient's end stop.
+ */
+internal fun featuredSequencePalettes(
+    items: List<StreamItem>,
+    sampled: Map<String, FeaturedPalette>,
+): List<FeaturedPalette> {
+    if (items.isEmpty()) return emptyList()
+    val fallbackHues = listOf(285f, 350f, 190f, 160f, 220f, 320f)
+    val candidates = items.map { item ->
+        val palette = sampled["${item.type}_${item.id}"]
+        if (palette != null && palette.candidates.isNotEmpty()) {
+            palette.candidates
+        } else {
+            fallbackHues.map { hue ->
+                FeaturedColorCandidate(
+                    Color.hsl(hue, 0.55f, 0.13f), 0.45f,
+                )
+            }
+        }
+    }
+    val choices = featuredSequenceChoices(candidates)
+    val chosenHues = choices.mapIndexed { i, choice ->
+        featuredRemappedHue(candidates[i][choice].color)
+    }
+    return items.indices.map { i ->
+        val chosen = candidates[i][choices[i]]
+        val prevHue = chosenHues[(i - 1 + items.size) % items.size]
+        val nextHue = chosenHues[(i + 1) % items.size]
+        val harmony = candidates[i]
+            .filterIndexed { index, _ -> index != choices[i] }
+            .filter { candidate ->
+                featuredHueDistance(
+                    featuredRemappedHue(candidate.color),
+                    chosenHues[i],
+                ) in 40f..170f
+            }
+            .minByOrNull { candidate ->
+                val hue = featuredRemappedHue(candidate.color)
+                val neighbourClash =
+                    (55f - featuredHueDistance(hue, prevHue))
+                        .coerceAtLeast(0f) +
+                        (55f - featuredHueDistance(hue, nextHue))
+                            .coerceAtLeast(0f)
+                neighbourClash * 2f - candidate.weight * 10f
+            }
+            ?.takeIf { candidate ->
+                // Never let the gradient end stop repeat a
+                // neighbour's family; walking inside the
+                // chosen family is better.
+                val hue = featuredRemappedHue(candidate.color)
+                items.size == 1 ||
+                    (featuredHueDistance(hue, prevHue) >= 40f &&
+                        featuredHueDistance(hue, nextHue) >= 40f)
+            }
+        FeaturedPalette(
+            primary = chosen.color,
+            secondary = harmony?.color,
+            candidates = candidates[i],
+        )
+    }
+}
+
+private fun featuredAuroraColors(
+    sampled: Color,
+    secondary: Color? = null,
+): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
+    val saturation = featuredHueSat(sampled).second
+    val hue = featuredRemappedHue(sampled)
     // Harmonious secondary from the smart picker: if its
     // remapped family is genuinely distinct (40..170
     // degrees away), the gradient travels to it; else it
     // walks inside the primary family.
-    val secondaryHue = secondary?.let { sec ->
-        val sr = sec.red; val sg = sec.green; val sb = sec.blue
-        val smax = maxOf(sr, sg, sb); val smin = minOf(sr, sg, sb)
-        val sdelta = smax - smin
-        if (sdelta <= 0.001f) null else {
-            val sh = when (smax) {
-                sr -> ((sg - sb) / sdelta + 6f) % 6f * 60f
-                sg -> ((sb - sr) / sdelta + 2f) * 60f
-                else -> ((sr - sg) / sdelta + 4f) * 60f
-            }
-            val ssat = if (smax <= 0.001f) 0f else sdelta / smax
-            remap(sh, ssat)
-        }
-    }?.takeIf { sh ->
+    val secondaryHue = secondary
+        ?.takeIf { featuredHueSat(it).second > 0.001f }
+        ?.let { featuredRemappedHue(it) }
+        ?.takeIf { sh ->
         val d = kotlin.math.abs(sh - hue)
         minOf(d, 360f - d) in 40f..170f
     }
@@ -746,6 +928,19 @@ fun HeroCarousel(
     // below is the only variable part — title lines, meta/rating
     // row presence, and the Live badge are all pinned below.
     val anyLive = items.any { it.type == ContentType.LIVE }
+    // Sequence-aware smart picker (Mohammed 2026-12-27):
+    // sampled palettes for the whole Featured list live
+    // here, not per page, so colour assignment can see
+    // neighbours and stop three visible cards repeating
+    // the same family. Assignment is deterministic for
+    // the list; a newly sampled palette crossfades in.
+    val sampledPalettes = remember(itemsKey) {
+        mutableStateMapOf<String, FeaturedPalette>()
+    }
+    val sampledSnapshot = sampledPalettes.toMap()
+    val assignedPalettes = remember(itemsKey, sampledSnapshot) {
+        featuredSequencePalettes(items, sampledSnapshot)
+    }
     Column(modifier = Modifier.padding(top = 6.dp)) {
         HorizontalPager(
             state = pagerState,
@@ -767,21 +962,13 @@ fun HeroCarousel(
             val item = items[realIndex(page)]
             val interaction = remember { MutableInteractionSource() }
             // Dynamic info colour (Mohammed approved preview
-            // 2026-12-27): sampled from this title's artwork,
-            // crossfaded in; deterministic title-hue fallback
-            // until the sample lands (and for Live logos).
-            var artPalette by remember(item.type, item.id) {
-                mutableStateOf<FeaturedPalette?>(null)
-            }
-            val fallbackColor = remember(item.type, item.id) {
-                Color.hsl(
-                    ((item.name.hashCode() and 0x7fffffff) % 360)
-                        .toFloat(),
-                    0.55f, 0.13f,
-                )
-            }
+            // 2026-12-27): sequence-assigned from this
+            // title's ranked poster colours, crossfaded in;
+            // distinct soft fallback until the sample lands
+            // (and for Live logos).
+            val artPalette = assignedPalettes[realIndex(page)]
             val infoColor by animateColorAsState(
-                targetValue = artPalette?.primary ?: fallbackColor,
+                targetValue = artPalette.primary,
                 animationSpec = tween(450),
                 label = "featuredInfoColor",
             )
@@ -793,7 +980,7 @@ fun HeroCarousel(
             // infoColor crossfades on swipe, so stops
             // and text accents blend title-to-title.
             val (auroraStops, auroraText, auroraOutline) =
-                featuredAuroraColors(infoColor, artPalette?.secondary)
+                featuredAuroraColors(infoColor, artPalette.secondary)
             val richStart = auroraStops[0]
             val richMid = auroraStops[1]
             val richEnd = auroraStops[2]
@@ -962,7 +1149,12 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
-                                onArtColor = { artPalette = it },
+                                onArtColor = { palette ->
+                                    val key = "${item.type}_${item.id}"
+                                    if (sampledPalettes[key] != palette) {
+                                        sampledPalettes[key] = palette
+                                    }
+                                },
                             )
                         }
                     }

@@ -769,10 +769,25 @@ private fun ArtDecisionImage(
 }
 
 
-/** Smart Featured palette: primary + harmonious secondary. */
+/** One ranked, poster-appropriate Featured colour. */
+data class FeaturedColorCandidate(
+    val color: Color,
+    /** Cluster score relative to the primary (1 = primary). */
+    val weight: Float,
+)
+
+/**
+ * Smart Featured palette: primary + harmonious secondary
+ * + ranked alternatives from the same artwork, so the
+ * sequence-aware picker can avoid neighbour repeats
+ * without inventing a colour the poster does not have.
+ */
 data class FeaturedPalette(
     val primary: Color,
     val secondary: Color?,
+    val candidates: List<FeaturedColorCandidate> = listOf(
+        FeaturedColorCandidate(primary, 1f),
+    ),
 )
 
 /** Bounded per-title cache of sampled Featured palettes. */
@@ -922,9 +937,47 @@ internal fun featuredArtColor(
             val dist = minOf(d, 360.0 - d)
             dist >= 45.0 && c[3] >= best[3] * 0.18
         }
+        // Ranked alternatives for sequence-aware neighbour
+        // de-duplication: genuinely present in the art
+        // (at least 12% of the primary cluster score),
+        // hue-distinct from colours already selected, and
+        // never a banned/muted/skin tone when an allowed
+        // alternative exists. The primary itself is always
+        // kept first (the caller remaps it if the whole
+        // poster is a banned tone).
+        val candidates = mutableListOf(
+            FeaturedColorCandidate(clusterColor(best), 1f),
+        )
+        val selectedHues = mutableListOf(primaryHue)
+        for (c in ranked.drop(1)) {
+            if (candidates.size >= 5) break
+            val ratio = (c[3] / best[3]).toFloat()
+            if (ratio < 0.12f) break
+            val hue = clusterHue(c)
+            val tooClose = selectedHues.any { selected ->
+                val d = kotlin.math.abs(hue - selected)
+                minOf(d, 360.0 - d) < 28.0
+            }
+            if (tooClose) continue
+            val color = clusterColor(c)
+            val max = maxOf(color.red, color.green, color.blue)
+            val min = minOf(color.red, color.green, color.blue)
+            val sat = if (max <= 0f) 0f else (max - min) / max
+            val skinTone = hue in 5.0..48.0 &&
+                color.red > color.green &&
+                color.green > color.blue &&
+                sat in 0.12f..0.68f
+            val banned = sat < 0.28f || skinTone ||
+                (hue in 12.0..38.0 && max < 0.42f) ||
+                hue in 62.0..95.0
+            if (banned) continue
+            candidates += FeaturedColorCandidate(color, ratio)
+            selectedHues += hue
+        }
         FeaturedPalette(
             clusterColor(best),
             secondary?.let { clusterColor(it) },
+            candidates,
         )
     }.getOrNull()
     if (sampled != null) featuredArtColors[key] = sampled
