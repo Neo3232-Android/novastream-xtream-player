@@ -71,10 +71,16 @@ class HomeSmoothnessBatch4Test {
 
     @Test
     fun coilPerHostRaisedAndShimmerBrushCached() {
+        // v1.2.310: Coil factory moved to NovaApplication
+        // (Factory on MainActivity was never invoked).
         val main = src(
-            "src/main/java/com/neo/novastream/MainActivity.kt",
+            "src/main/java/com/neo/novastream/" +
+                "NovaApplication.kt",
         )
         assertTrue(main.contains("maxRequestsPerHost = 8"))
+        assertTrue(
+            main.contains("SingletonImageLoader.Factory"),
+        )
         val poster = src(
             "../ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",

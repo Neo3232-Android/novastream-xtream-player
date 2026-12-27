@@ -38,6 +38,7 @@
          Revisit only with a GT 6 heap profile showing
          headroom without it; do not flip blind. -->
     <application
+        android:name=".NovaApplication"
         android:allowBackup="false"
         android:largeHeap="true"
         android:banner="@drawable/tv_banner"
