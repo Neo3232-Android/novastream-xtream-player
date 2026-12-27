@@ -154,6 +154,13 @@ fun AppViewModel.installedVersion(): String = runCatching {
  * false so the update dialog stays reachable for recovery.
  */
 private fun AppViewModel.surfaceInstallResult(): Boolean {
+    // Proven-success installer cleanup before the record
+    // is consumed (cancel/failure keeps APK for retry).
+    runCatching {
+        Updater.cleanupInstalledUpdate(
+            getApplication<Application>(), installedVersion(),
+        )
+    }
     val message = runCatching {
         InstallStatusStore.consumeMessage(
             getApplication<Application>(), installedVersion(),

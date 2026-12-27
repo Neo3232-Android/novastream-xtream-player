@@ -859,6 +859,7 @@ object Updater {
                 } else {
                     "Streamora-$targetVersion.apk"
                 }
+                var installerPath = ""
                 val uri = if (
                     Build.VERSION.SDK_INT >=
                     Build.VERSION_CODES.Q
@@ -876,6 +877,7 @@ object Updater {
                         "updates",
                     ).apply { mkdirs() }
                     val dest = File(dir, name)
+                    installerPath = dest.absolutePath
                     file.copyTo(dest, overwrite = true)
                     onProgress(InstallStatusPolicy.STAGING_BAND)
                     androidx.core.content.FileProvider
@@ -887,6 +889,8 @@ object Updater {
                 }
                 InstallStatusStore.recordCommitted(
                     context, -1, targetVersion,
+                    apkUri = uri.toString(),
+                    apkPath = installerPath,
                 )
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(uri, APK_MIME)
@@ -911,6 +915,125 @@ object Updater {
                 InstallResult.Failed(reason)
             }
         }
+
+    /**
+     * Delete the downloaded installer APK after a proven
+     * successful internal update (Mohammed 2026-12-27):
+     * installed version == recorded target, exact
+     * Downloads/Streamora/Streamora-<installed>.apk row
+     * owned by this package (MediaStore own-media delete,
+     * no permission prompt), plus the cache copy. The
+     * exact-name scan also cleans installers left by
+     * versions before URI recording existed. Cancel /
+     * failure keeps everything for a no-redownload retry.
+     * Any delete failure is swallowed and retried on the
+     * next launch/foreground; the app is never touched.
+     */
+    fun cleanupInstalledUpdate(
+        context: Context,
+        installedVersion: String,
+    ) {
+        if (installedVersion.isBlank()) return
+        val record = InstallStatusStore.read(context)
+        val target = record?.targetVersion.orEmpty()
+        // Recorded target not reached: install pending,
+        // cancelled or failed — keep APK for retry.
+        if (target.isNotBlank() &&
+            target != installedVersion
+        ) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.Q
+            ) {
+                cleanupDownloadsApk(
+                    context, installedVersion, target,
+                )
+            }
+        }
+        runCatching {
+            val path = record?.apkPath.orEmpty()
+            if (path.isNotBlank()) {
+                val file = File(path)
+                val expected =
+                    "Streamora-$installedVersion.apk"
+                if (file.name == expected &&
+                    file.parentFile?.name == "updates"
+                ) file.delete()
+            }
+        }
+        runCatching {
+            val cache = File(
+                File(context.cacheDir, "updates"),
+                "Streamora-$installedVersion.apk",
+            )
+            cache.delete()
+            File(
+                cache.parentFile,
+                cache.name + ".part",
+            ).delete()
+            deleteSegments(
+                File(
+                    cache.parentFile,
+                    cache.name + ".part",
+                ),
+            )
+        }
+    }
+
+    @SuppressLint("NewApi") // caller gates API 29+
+    private fun cleanupDownloadsApk(
+        context: Context,
+        installedVersion: String,
+        targetVersion: String,
+    ) {
+        val resolver = context.contentResolver
+        val collection =
+            MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Downloads._ID,
+            MediaStore.Downloads.DISPLAY_NAME,
+            MediaStore.Downloads.RELATIVE_PATH,
+            MediaStore.Downloads.OWNER_PACKAGE_NAME,
+        )
+        resolver.query(
+            collection, projection,
+            "${MediaStore.Downloads.DISPLAY_NAME}=?",
+            arrayOf("Streamora-$installedVersion.apk"),
+            null,
+        )?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(
+                MediaStore.Downloads._ID,
+            )
+            val nameCol = cursor.getColumnIndexOrThrow(
+                MediaStore.Downloads.DISPLAY_NAME,
+            )
+            val pathCol = cursor.getColumnIndexOrThrow(
+                MediaStore.Downloads.RELATIVE_PATH,
+            )
+            val ownerCol = cursor.getColumnIndexOrThrow(
+                MediaStore.Downloads.OWNER_PACKAGE_NAME,
+            )
+            while (cursor.moveToNext()) {
+                val eligible =
+                    InstallStatusPolicy.cleanupEligible(
+                        targetVersion, installedVersion,
+                        cursor.getString(nameCol),
+                        cursor.getString(pathCol),
+                        cursor.getString(ownerCol),
+                        context.packageName,
+                    )
+                if (eligible) {
+                    val uri = android.content.ContentUris
+                        .withAppendedId(
+                            collection, cursor.getLong(idCol),
+                        )
+                    runCatching {
+                        resolver.delete(uri, null, null)
+                    }
+                }
+            }
+        }
+    }
 
     /** Legacy sealed-session recovery (pre-239 sessions). */
     fun openPendingInstall(context: Context): Boolean =

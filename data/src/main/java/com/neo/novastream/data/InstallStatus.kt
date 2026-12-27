@@ -74,6 +74,32 @@ object InstallStatusPolicy {
         else ((copied.coerceIn(0L, total) * STAGING_BAND) /
             total).toInt().coerceIn(0, STAGING_BAND)
 
+    /**
+     * Installer-APK cleanup gate (Mohammed 2026-12-27):
+     * delete the downloaded installer ONLY when the
+     * installed version proves the update succeeded and
+     * the MediaStore row is exactly our own
+     * Downloads/Streamora installer APK for installed.
+     * Cancel/failure (installed != target) keeps the
+     * file so retry needs no re-download.
+     */
+    fun cleanupEligible(
+        targetVersion: String,
+        installedVersion: String,
+        displayName: String?,
+        relativePath: String?,
+        ownerPackage: String?,
+        ownPackage: String,
+    ): Boolean =
+        installedVersion.isNotBlank() &&
+            (targetVersion.isBlank() ||
+                targetVersion == installedVersion) &&
+            displayName == "Streamora-$installedVersion.apk" &&
+            relativePath?.removeSuffix("/") ==
+            "Download/Streamora" &&
+            (ownerPackage.isNullOrBlank() ||
+                ownerPackage == ownPackage)
+
     fun isFailure(status: Int): Boolean =
         status != PackageInstaller.STATUS_SUCCESS &&
             status != PackageInstaller.STATUS_PENDING_USER_ACTION
@@ -133,6 +159,8 @@ object InstallStatusStore {
     private const val KEY_SESSION = "session"
     private const val KEY_TARGET = "target"
     private const val KEY_AT = "at"
+    private const val KEY_APK_URI = "apk_uri"
+    private const val KEY_APK_PATH = "apk_path"
 
     const val STATE_COMMITTED = "committed"
     const val STATE_PENDING_CONFIRM = "pending_confirm"
@@ -146,6 +174,8 @@ object InstallStatusStore {
         val sessionId: Int,
         val targetVersion: String,
         val atMs: Long,
+        val apkUri: String = "",
+        val apkPath: String = "",
     )
 
     private fun prefs(context: Context) =
@@ -155,9 +185,11 @@ object InstallStatusStore {
         context: Context,
         sessionId: Int,
         targetVersion: String,
+        apkUri: String = "",
+        apkPath: String = "",
     ) = write(
         context, STATE_COMMITTED, Int.MIN_VALUE, "",
-        sessionId, targetVersion,
+        sessionId, targetVersion, apkUri, apkPath,
     )
 
     fun recordStatus(
@@ -166,7 +198,8 @@ object InstallStatusStore {
         systemMessage: String?,
         sessionId: Int,
     ) {
-        val target = read(context)?.targetVersion.orEmpty()
+        val previous = read(context)
+        val target = previous?.targetVersion.orEmpty()
         val state = when {
             status == PackageInstaller.STATUS_SUCCESS ->
                 STATE_SUCCESS
@@ -181,11 +214,13 @@ object InstallStatusStore {
                 status, systemMessage, target,
             ),
             sessionId, target,
+            previous?.apkUri.orEmpty(),
+            previous?.apkPath.orEmpty(),
         )
+        val detail = systemMessage.orEmpty()
+            .take(InstallStatusPolicy.MAX_DETAIL_CHARS)
         AppLog.w("updater-install") {
-            "status=$status state=$state " +
-                "message=${systemMessage.orEmpty()
-                    .take(InstallStatusPolicy.MAX_DETAIL_CHARS)}"
+            "status=$status state=$state message=$detail"
         }
     }
 
@@ -199,6 +234,8 @@ object InstallStatusStore {
             sessionId = p.getInt(KEY_SESSION, -1),
             targetVersion = p.getString(KEY_TARGET, "").orEmpty(),
             atMs = p.getLong(KEY_AT, 0L),
+            apkUri = p.getString(KEY_APK_URI, "").orEmpty(),
+            apkPath = p.getString(KEY_APK_PATH, "").orEmpty(),
         )
     }
 
@@ -254,6 +291,8 @@ object InstallStatusStore {
         message: String,
         sessionId: Int,
         targetVersion: String,
+        apkUri: String = "",
+        apkPath: String = "",
     ) {
         // commit(), not apply(): the process may be killed for
         // self-replacement immediately after this write.
@@ -263,6 +302,8 @@ object InstallStatusStore {
             .putString(KEY_MESSAGE, message)
             .putInt(KEY_SESSION, sessionId)
             .putString(KEY_TARGET, targetVersion)
+            .putString(KEY_APK_URI, apkUri)
+            .putString(KEY_APK_PATH, apkPath)
             .putLong(KEY_AT, System.currentTimeMillis())
             .commit()
     }

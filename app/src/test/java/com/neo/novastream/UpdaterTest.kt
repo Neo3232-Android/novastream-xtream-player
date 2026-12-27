@@ -1,8 +1,10 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.InstallStatusPolicy
 import com.neo.novastream.data.ReleaseInfo
 import com.neo.novastream.data.Updater
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,6 +92,48 @@ class UpdaterTest {
         assertEquals("• Actor photos fixed", lines[1])
         assertEquals("• See details here", lines[2])
         assertEquals("code line", lines[3])
+    }
+
+    @Test
+    fun installerCleanupOnlyAfterProvenSuccess() {
+        val own = "com.neo.novastream"
+        // Success: installed reached target, exact own row.
+        assertTrue(
+            InstallStatusPolicy.cleanupEligible(
+                "1.2.295", "1.2.295",
+                "Streamora-1.2.295.apk",
+                "Download/Streamora/", own, own,
+            ),
+        )
+        // Cancel/failure: target not reached, keep APK.
+        assertFalse(
+            InstallStatusPolicy.cleanupEligible(
+                "1.2.295", "1.2.294",
+                "Streamora-1.2.295.apk",
+                "Download/Streamora/", own, own,
+            ),
+        )
+        // Foreign owner / wrong folder / wrong name: keep.
+        assertFalse(
+            InstallStatusPolicy.cleanupEligible(
+                "1.2.295", "1.2.295",
+                "Streamora-1.2.295.apk",
+                "Download/Streamora/",
+                "com.other.app", own,
+            ),
+        )
+        assertFalse(
+            InstallStatusPolicy.cleanupEligible(
+                "", "1.2.295", "Streamora-1.2.295.apk",
+                "Download/", own, own,
+            ),
+        )
+        assertFalse(
+            InstallStatusPolicy.cleanupEligible(
+                "", "1.2.295", "Other.apk",
+                "Download/Streamora/", own, own,
+            ),
+        )
     }
 
     @Test
