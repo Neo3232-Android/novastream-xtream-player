@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -71,6 +73,8 @@ fun OneRowShrinkText(
     style: androidx.compose.ui.text.TextStyle,
     modifier: Modifier = Modifier,
     brush: Brush? = null,
+    outlineBrush: Brush? = null,
+    outlineWidth: Float = 3f,
 ) {
     BoxWithConstraints(modifier = modifier) {
         val measurer = rememberTextMeasurer()
@@ -83,17 +87,39 @@ fun OneRowShrinkText(
         val scale = if (measuredPx > 0 && availablePx > 0) {
             (availablePx * 0.99f / measuredPx).coerceIn(0.55f, 1f)
         } else 1f
-        Text(
-            text,
-            color = if (brush == null) color else Color.Unspecified,
-            style = style.copy(
-                fontSize = style.fontSize * scale,
-                brush = brush,
-            ),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
-        )
+        Box {
+            // Gradient outline layer (Featured info text):
+            // same shrink-fit size, stroked gradient behind
+            // the gradient fill, no layout change.
+            if (outlineBrush != null) {
+                Text(
+                    text,
+                    color = Color.Unspecified,
+                    style = style.copy(
+                        fontSize = style.fontSize * scale,
+                        brush = outlineBrush,
+                        drawStyle = Stroke(
+                            width = outlineWidth,
+                            join = StrokeJoin.Round,
+                        ),
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                )
+            }
+            Text(
+                text,
+                color = if (brush == null) color else Color.Unspecified,
+                style = style.copy(
+                    fontSize = style.fontSize * scale,
+                    brush = brush,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+            )
+        }
     }
 }
 

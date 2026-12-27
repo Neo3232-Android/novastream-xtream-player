@@ -228,7 +228,10 @@ class EffectsEngineTest {
         assertTrue(chrome.contains("featuredAuroraColors"))
         assertTrue(hero.contains("infoTextBrush"))
         assertTrue(hero.contains("metaTextBrush"))
-        assertTrue(chrome.contains("hue in 12f..55f"))
+        assertTrue(chrome.contains("rawHue in 12f..38f"))
+        assertTrue(chrome.contains("rawHue in 62f..95f"))
+        assertTrue(chrome.contains("FeaturedGradientText"))
+        assertTrue(hero.contains("outlineBrush"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's
         // BoxWithConstraints and crashes composition

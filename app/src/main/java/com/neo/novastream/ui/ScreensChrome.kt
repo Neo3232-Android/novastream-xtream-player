@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -490,59 +492,106 @@ fun GlassRail(
 }
 
 /**
- * Aurora Diagonal dynamic colours (Mohammed approved
- * soft previews 2026-12-27): derive vivid info stops
- * from the sampled artwork hue, but steer brown/amber
- * hues to crimson/magenta and yellow-green to teal so
- * no title can produce a brown or muted panel.
- * Saturation is boosted, lightness is capped deep
- * (soft, never eye-hurting bright), and the gradient
- * walks ~100 degrees of hue (e.g. magenta -> violet
- * -> cyan, crimson -> magenta -> indigo).
- * Returns info stops + two gradient-text accents.
+ * Distinct dynamic colours (Mohammed approved previews
+ * 2026-12-27): sample the artwork hue, anchor the card
+ * in ITS family (crimson / magenta / violet / blue /
+ * cyan / teal stay genuinely different per title), and
+ * remap only banned tones — brown/olive/yellow-green/
+ * muted (red-brown -> crimson, warm amber -> magenta,
+ * yellow/gold -> violet, olive -> teal, grey -> plum).
+ * The gradient walks inside the family (~52 degrees),
+ * never the old ~98-degree walk that made every card
+ * end purple. Saturation boosted, lightness capped
+ * deep: vivid but soft, never eye-hurting.
+ * Returns info stops, gradient-text accents and deep
+ * gradient-outline accents.
  */
 private fun featuredAuroraColors(
     sampled: Color,
-): Pair<List<Color>, Pair<Color, Color>> {
+): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
     val r = sampled.red
     val g = sampled.green
     val b = sampled.blue
     val max = maxOf(r, g, b)
     val min = minOf(r, g, b)
     val delta = max - min
-    var hue = when {
+    val rawHue = when {
         delta <= 0.001f -> 285f
         max == r -> ((g - b) / delta + 6f) % 6f * 60f
         max == g -> ((b - r) / delta + 2f) * 60f
         else -> ((r - g) / delta + 4f) * 60f
     }
     val saturation = if (max <= 0.001f) 0f else delta / max
-    if (saturation < 0.18f) hue = 285f
-    // No browns/muted: warm amber/brown art becomes
-    // crimson-magenta; yellow/olive becomes teal-green.
-    hue = when {
-        hue in 12f..55f -> 328f + (hue - 12f) * 0.55f
-        hue in 55f..95f -> 145f + (hue - 55f) * 0.7f
-        else -> hue
+    // Anchor in the sampled family; remap banned tones
+    // only. Brown is dark orange (hue 12-38 at low
+    // lightness in art) and olive is 62-95: neither can
+    // survive — they land crimson/magenta/teal instead.
+    val hue = when {
+        saturation < 0.18f -> 285f
+        rawHue < 12f || rawHue >= 345f -> 350f
+        rawHue in 12f..38f -> 332f
+        rawHue in 38f..62f -> 272f
+        rawHue in 62f..95f -> 172f
+        rawHue in 95f..145f -> 158f
+        else -> rawHue
     }
-    val vividSat = saturation.coerceIn(0.62f, 0.82f)
-    fun stop(shift: Float, lightness: Float) = Color.hsl(
-        (hue + shift + 360f) % 360f, vividSat, lightness,
-    )
+    val vividSat = saturation.coerceIn(0.66f, 0.85f)
+    fun stop(shift: Float, lightness: Float, sat: Float = vividSat) =
+        Color.hsl((hue + shift + 360f) % 360f, sat, lightness)
     val infoStops = listOf(
-        stop(0f, 0.20f),
-        stop(48f, 0.17f),
-        stop(98f, 0.15f),
+        stop(-18f, 0.21f),
+        stop(8f, 0.18f),
+        stop(34f, 0.16f),
     )
-    // Gradient-text accents: vivid but luminance-capped
-    // so they stay readable and soft on the deep panel.
-    val textStart = Color.hsl(
-        (hue + 360f) % 360f, 0.72f, 0.78f,
+    // Gradient-text accents: vivid, luminance-capped,
+    // readable on the deep panel.
+    val textAccents = stop(-8f, 0.80f, 0.74f) to
+        stop(34f, 0.74f, 0.74f)
+    // Gradient outline: deep vivid stops of the same
+    // family behind the fill, so text reads on any
+    // panel without a black outline.
+    val outlineStops = listOf(
+        stop(-24f, 0.30f, 0.88f),
+        stop(6f, 0.26f, 0.88f),
+        stop(38f, 0.32f, 0.88f),
     )
-    val textEnd = Color.hsl(
-        (hue + 98f) % 360f, 0.72f, 0.72f,
-    )
-    return infoStops to (textStart to textEnd)
+    return Triple(infoStops, textAccents, outlineStops)
+}
+
+/** Gradient fill text with a gradient outline layer. */
+@Composable
+private fun FeaturedGradientText(
+    text: String,
+    style: androidx.compose.ui.text.TextStyle,
+    fillBrush: Brush,
+    outlineBrush: Brush,
+    fontWeight: FontWeight,
+    letterSpacing: androidx.compose.ui.unit.TextUnit =
+        androidx.compose.ui.unit.TextUnit.Unspecified,
+) {
+    Box {
+        Text(
+            text,
+            color = Color.Unspecified,
+            style = style.copy(
+                brush = outlineBrush,
+                drawStyle = Stroke(width = 3f, join = StrokeJoin.Round),
+            ),
+            fontWeight = fontWeight,
+            letterSpacing = letterSpacing,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Text(
+            text,
+            color = Color.Unspecified,
+            style = style.copy(brush = fillBrush),
+            fontWeight = fontWeight,
+            letterSpacing = letterSpacing,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
@@ -706,7 +755,7 @@ fun HeroCarousel(
             // section only (art untouched, no tint).
             // infoColor crossfades on swipe, so stops
             // and text accents blend title-to-title.
-            val (auroraStops, auroraText) =
+            val (auroraStops, auroraText, auroraOutline) =
                 featuredAuroraColors(infoColor)
             val richStart = auroraStops[0]
             val richMid = auroraStops[1]
@@ -721,6 +770,7 @@ fun HeroCarousel(
             val metaTextBrush = Brush.linearGradient(
                 listOf(auroraText.first, auroraText.second),
             )
+            val outlineBrush = Brush.linearGradient(auroraOutline)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -918,7 +968,7 @@ fun HeroCarousel(
                         ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
+                        FeaturedGradientText(
                             L10n.t(
                                 when (item.type) {
                                     ContentType.LIVE -> "Live"
@@ -926,13 +976,11 @@ fun HeroCarousel(
                                     else -> "Movie"
                                 },
                             ).uppercase(),
-                            color = Color.Unspecified,
-                            style = MaterialTheme.typography.labelMedium
-                                .copy(brush = metaTextBrush),
+                            style = MaterialTheme.typography.labelMedium,
+                            fillBrush = metaTextBrush,
+                            outlineBrush = outlineBrush,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
-                            maxLines = 1,
-                            softWrap = false,
                         )
                         Spacer(Modifier.height(2.dp))
                         // One-line smaller title (Mohammed:
@@ -950,6 +998,8 @@ fun HeroCarousel(
                                 ),
                             modifier = Modifier.fillMaxWidth(),
                             brush = infoTextBrush,
+                            outlineBrush = outlineBrush,
+                            outlineWidth = 4f,
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(
@@ -960,29 +1010,23 @@ fun HeroCarousel(
                             ImdbRatingBadge(item)
                             val year = item.releaseDate.take(4)
                             if (year.isNotBlank()) {
-                                Text(
+                                FeaturedGradientText(
                                     year,
-                                    color = Color.Unspecified,
-                                    style = MaterialTheme.typography
-                                        .labelLarge
-                                        .copy(brush = metaTextBrush),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fillBrush = metaTextBrush,
+                                    outlineBrush = outlineBrush,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
                                 )
                             }
                             val duration =
                                 formatDuration(item.durationSecs)
                             if (duration.isNotBlank()) {
-                                Text(
+                                FeaturedGradientText(
                                     duration,
-                                    color = Color.Unspecified,
-                                    style = MaterialTheme.typography
-                                        .labelLarge
-                                        .copy(brush = metaTextBrush),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fillBrush = metaTextBrush,
+                                    outlineBrush = outlineBrush,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
                                 )
                             }
                             val genres = com.neo.novastream.data
@@ -1011,6 +1055,8 @@ fun HeroCarousel(
                                         ),
                                     modifier = Modifier.weight(1f),
                                     brush = metaTextBrush,
+                                    outlineBrush = outlineBrush,
+                                    outlineWidth = 3f,
                                 )
                             }
                         }
