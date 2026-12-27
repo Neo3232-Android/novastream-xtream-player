@@ -139,20 +139,70 @@ class MainActivity : AppCompatActivity(), SingletonImageLoader.Factory {
                     OkHttpNetworkFetcherFactory(
                         callFactory = {
                             OkHttpClient.Builder()
+                                // Audit1 #32/#33: art URLs are
+                                // untrusted (provider catalog /
+                                // metadata answers). Never let
+                                // the image loader probe private
+                                // LAN hosts, and never fetch a
+                                // credentialed URL whose
+                                // credential Coil would persist
+                                // in its disk-cache key. The
+                                // card falls back to monogram /
+                                // canonical record art.
+                                .addInterceptor { chain ->
+                                    val url = chain.request().url
+                                    if (com.neo.novastream.data
+                                            .ArtUrlSafety
+                                            .isPrivateOrLocalHost(
+                                                url.host,
+                                            ) ||
+                                        com.neo.novastream.data
+                                            .ArtUrlSafety
+                                            .isCredentialed(
+                                                url.toString(),
+                                            )
+                                    ) {
+                                        throw java.io.IOException(
+                                            "blocked art host",
+                                        )
+                                    }
+                                    chain.proceed(chain.request())
+                                }
                                 .addInterceptor(uaInterceptor)
                                 // Art URLs are effectively
                                 // immutable + picture-hash keyed;
-                                // provider no-store/short-expiry
-                                // headers must not defeat Coil's
-                                // disk cache (Coil 3 has no
-                                // respectCacheHeaders knob).
+                                // ordinary short-expiry headers
+                                // must not defeat Coil's disk
+                                // cache (Coil 3 has no
+                                // respectCacheHeaders knob) —
+                                // but an explicit no-store /
+                                // no-cache / private directive
+                                // is kept (audit1 #32): the
+                                // origin said do not retain it.
                                 .addNetworkInterceptor { chain ->
-                                    chain.proceed(chain.request())
-                                        .newBuilder()
-                                        .removeHeader("Cache-Control")
-                                        .removeHeader("Expires")
-                                        .removeHeader("Pragma")
-                                        .build()
+                                    val response =
+                                        chain.proceed(chain.request())
+                                    if (com.neo.novastream.data
+                                            .ArtUrlSafety
+                                            .mayStripCacheHeaders(
+                                                response.header(
+                                                    "Cache-Control",
+                                                ),
+                                                response.header(
+                                                    "Pragma",
+                                                ),
+                                            )
+                                    ) {
+                                        response.newBuilder()
+                                            .removeHeader(
+                                                "Cache-Control",
+                                            )
+                                            .removeHeader("Expires")
+                                            .removeHeader("Pragma")
+                                            .build()
+                                    } else {
+                                        response
+                                    }
                                 }
                                 .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
                                 .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)

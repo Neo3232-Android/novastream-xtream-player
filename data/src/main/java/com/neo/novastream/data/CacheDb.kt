@@ -66,10 +66,26 @@ class CacheDb(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
-        // Disposable: drop and recreate; everything refetches.
+        // Disposable entries: drop and recreate; everything
+        // refetches. Audit2 #35: cache_meta is KEPT — dropping it
+        // made a cleared cache look unmigrated and resurrected
+        // the frozen legacy DataStore blob on next launch.
         db.execSQL("DROP TABLE IF EXISTS cache_entries")
-        db.execSQL("DROP TABLE IF EXISTS cache_meta")
-        onCreate(db)
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS cache_meta(" +
+                "cache_name TEXT PRIMARY KEY, migrated_at INTEGER)",
+        )
+        db.execSQL(
+            "CREATE TABLE cache_entries(" +
+                "cache_name TEXT NOT NULL, entry_key TEXT NOT NULL," +
+                " value TEXT NOT NULL, seq INTEGER NOT NULL," +
+                " PRIMARY KEY(cache_name, entry_key))",
+        )
+        db.execSQL(
+            "CREATE INDEX idx_cache_seq" +
+                " ON cache_entries(cache_name, seq)",
+        )
+        synchronized(rowsLock) { lastRows.clear() }
     }
 
     fun isMigrated(cacheName: String): Boolean = runCatching {
@@ -96,8 +112,13 @@ class CacheDb(context: Context) :
     /** All rows for [cacheName] in insertion (eviction) order. */
     fun readAll(cacheName: String): LinkedHashMap<String, String> =
         synchronized(rowsLock) {
-            val rows = readRows(cacheName)
-            lastRows[cacheName] = rows
+            // Audit2 #35: serve the exact in-process row cache
+            // instead of holding the lock across a full SQLite
+            // read (20k rating rows) on every flow emission.
+            // This process is the only writer and every write
+            // path maintains lastRows; failures invalidate it.
+            val rows = lastRows[cacheName] ?: readRows(cacheName)
+                .also { lastRows[cacheName] = it }
             LinkedHashMap(rows.associate { it.key to it.value })
         }
 
@@ -183,11 +204,20 @@ class CacheDb(context: Context) :
     }
 
     fun clear(cacheName: String) {
-        synchronized(rowsLock) { lastRows.remove(cacheName) }
-        runCatching {
-            writableDatabase.delete(
-                "cache_entries", "cache_name=?", arrayOf(cacheName),
-            )
+        // Audit2 #35: delete under the same lock as replaceAll,
+        // so a concurrent save cannot resurrect cleared rows
+        // (or clear rows a save just wrote).
+        synchronized(rowsLock) {
+            lastRows[cacheName] = emptyList()
+            runCatching {
+                writableDatabase.delete(
+                    "cache_entries", "cache_name=?",
+                    arrayOf(cacheName),
+                )
+            }.onFailure {
+                lastRows.remove(cacheName)
+                AppLog.w("cache-db") { "clear failed: $cacheName" }
+            }
         }
     }
 

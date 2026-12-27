@@ -23,7 +23,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 
 /**
@@ -60,6 +62,19 @@ object ArtRecords {
      *  title gains canonical art quickly. */
     const val MISS_RETRY_MS = 3L * 86_400_000L
 
+    /** Audit1 #30: a found record is no longer final
+     *  forever. Canonical art re-resolves after 90 days,
+     *  search/cache art (lower confidence) after 30; the old
+     *  record keeps painting until the replacement lands,
+     *  so expiry can never flash or blank a poster. */
+    const val FOUND_TTL_MS = 90L * 86_400_000L
+    const val SEARCH_TTL_MS = 30L * 86_400_000L
+
+    /** Snapshot/DB retention cap (audit1 #35): a ~60k
+     *  catalog fits whole; beyond this the oldest
+     *  provider-miss/search records evict first. */
+    const val MAX_RECORDS = 75_000
+
     /** Distinct identities resolved per catalog publish, same
      *  session cap as RatingPrefetch: a ~60k catalog is never
      *  bulk-scanned in one go; each launch continues. */
@@ -78,6 +93,10 @@ object ArtRecords {
         val confidence: Int,
         val resolvedAt: Long,
         val version: Int = VERSION,
+        /** Identity-input fingerprint at resolve time
+         *  (audit1 #30); "" on pre-fingerprint records,
+         *  which re-resolve lazily while still painting. */
+        val fingerprint: String = "",
     )
 
     /**
@@ -108,16 +127,55 @@ object ArtRecords {
         }
     }
 
+    /**
+     * Identity-input fingerprint (audit1 #30): type +
+     * canonical id + normalized title + year. When the
+     * provider reuses an item id for a different title or
+     * re-stamps identity, the fingerprint changes and the
+     * record re-resolves instead of painting the old
+     * title's art until a VERSION bump. Provider art URLs
+     * are deliberately excluded (signed-URL rotation must
+     * not churn the queue; miss records retry in 3 days).
+     */
+    fun fingerprintFor(item: StreamItem): String {
+        val input = "${item.type}|" +
+            normalizedCanonicalId(item.canonicalId) + "|" +
+            CatalogQuery.titleKey(item.name) + "|" +
+            (CatalogQuery.yearOf(item)?.toString() ?: "")
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(input.toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") {
+            "%02x".format(it)
+        }
+    }
+
     /** TMDB URL -> file path ("/abc.jpg"); anything else keeps
-     *  its normalized URL. Junk/null/relative fixed here, once. */
+     *  its normalized URL. Junk/null/relative fixed here, once.
+     *  Audit1 #32/#33: the TMDB marker is a parsed-host
+     *  check (a substring alias on another host is provider
+     *  art, not a TMDB path), and credentialed/private art
+     *  URLs become blank so they are never persisted in a
+     *  record or painted through Coil's disk cache. */
     fun pathOf(url: String, poster: Boolean = true): String {
         val normalized = CatalogQuery.normalizeArtUrl(url, poster)
-        val marker = "image.tmdb.org/t/p/"
-        val at = normalized.indexOf(marker)
-        if (at < 0) return normalized
-        val rest = normalized.substring(at + marker.length)
-        val slash = rest.indexOf('/')
-        return if (slash >= 0) rest.substring(slash) else normalized
+        if (normalized.isBlank()) return ""
+        if (ArtUrlSafety.isTmdbImageHost(normalized)) {
+            val marker = "/t/p/"
+            val at = normalized.indexOf(marker)
+            if (at >= 0) {
+                val rest = normalized.substring(at + marker.length)
+                val slash = rest.indexOf('/')
+                if (slash >= 0) {
+                    // Strip any query/fragment a stamped TMDB
+                    // URL carried; the path is the identity.
+                    return rest.substring(slash)
+                        .substringBefore('?').substringBefore('#')
+                }
+            }
+            return ArtUrlSafety.safeArtUrl(normalized)
+        }
+        return ArtUrlSafety.safeArtUrl(normalized)
     }
 
     /** One URL per slot: official TMDB sizes only (grid w342,
@@ -164,6 +222,7 @@ object ArtRecords {
                     },
                     confidence = if (canonical) 90 else 70,
                     resolvedAt = nowMs,
+                    fingerprint = fingerprintFor(item),
                 )
             }
         }
@@ -191,6 +250,7 @@ object ArtRecords {
             source = SOURCE_PROVIDER_MISS,
             confidence = 30,
             resolvedAt = nowMs,
+            fingerprint = fingerprintFor(item),
         )
     }
 
@@ -211,6 +271,7 @@ object ArtRecords {
             source = SOURCE_CACHE,
             confidence = 70,
             resolvedAt = nowMs,
+            fingerprint = fingerprintFor(item),
         )
     }
 
@@ -252,15 +313,95 @@ object ArtRecords {
         }
     }
 
-    /** True when resolving can add something: no record, an old
-     *  record version, or a definitive miss past its retry date.
-     *  A found record is final for its version. */
-    fun needsResolve(record: Record?, nowMs: Long): Boolean {
+    /**
+     * True when resolving can add something (audit1 #30):
+     * no record, an old record version, a definitive miss
+     * past its retry date, a found record past its TTL, or
+     * a fingerprint mismatch (identity inputs changed; a
+     * blank pre-fingerprint record also re-resolves once).
+     * The old record keeps painting meanwhile — expiry is
+     * a background refresh, never a blank/flash.
+     */
+    fun needsResolve(
+        record: Record?,
+        nowMs: Long,
+        fingerprint: String = "",
+    ): Boolean {
         if (record == null) return true
         if (record.version < VERSION) return true
-        return record.source == SOURCE_PROVIDER_MISS &&
-            nowMs - record.resolvedAt >= MISS_RETRY_MS
+        if (fingerprint.isNotEmpty() &&
+            record.fingerprint != fingerprint
+        ) {
+            return true
+        }
+        val age = nowMs - record.resolvedAt
+        return when (record.source) {
+            SOURCE_PROVIDER_MISS -> age >= MISS_RETRY_MS
+            SOURCE_CANONICAL -> age >= FOUND_TTL_MS
+            else -> age >= SEARCH_TTL_MS
+        }
     }
+
+    /**
+     * Adopt/publish race guard (audit1 #31): may [incoming]
+     * replace [current]? A fresh found record is never
+     * overwritten by a miss or by an older outcome that
+     * resolved before it landed; anything else (no current,
+     * current stale/miss, incoming at least as new) may.
+     */
+    fun shouldReplace(
+        current: Record?,
+        incoming: Record,
+        nowMs: Long,
+    ): Boolean {
+        if (current == null) return true
+        if (current.identityKey != incoming.identityKey) {
+            return true
+        }
+        val currentFound =
+            current.source != SOURCE_PROVIDER_MISS &&
+                (current.posterPath.isNotBlank() ||
+                    current.backdropPath.isNotBlank())
+        if (!currentFound) return true
+        if (needsResolve(current, nowMs)) return true
+        if (incoming.source == SOURCE_PROVIDER_MISS) return false
+        return incoming.resolvedAt >= current.resolvedAt
+    }
+
+    /**
+     * Retention eviction (audit1 #35): keys to drop so at
+     * most [cap] records remain — oldest provider-miss
+     * first, then oldest search/cache, canonical last.
+     * Pure; callers apply to snapshot and DB.
+     */
+    fun evictionKeys(
+        records: Collection<Record>,
+        cap: Int = MAX_RECORDS,
+    ): List<String> {
+        if (records.size <= cap) return emptyList()
+        fun rank(source: String): Int = when (source) {
+            SOURCE_PROVIDER_MISS -> 0
+            SOURCE_CANONICAL -> 2
+            else -> 1
+        }
+        return records
+            .sortedWith(
+                compareBy<Record> { rank(it.source) }
+                    .thenBy { it.resolvedAt },
+            )
+            .take(records.size - cap)
+            .map { it.identityKey }
+    }
+
+    /** True when [identityKey] is a provider record of a
+     *  profile other than [profileId] (audit1 #35: the
+     *  snapshot holds the active profile + shared cid
+     *  records only). */
+    fun isOtherProfileKey(
+        identityKey: String,
+        profileId: String,
+    ): Boolean = identityKey.startsWith("provider|") &&
+        !identityKey.startsWith("provider|$profileId|")
 
     data class Plan(
         val items: List<StreamItem>,
@@ -491,8 +632,13 @@ object ArtRecords {
                 normalizedCanonicalId(series.canonicalId),
                 series.type,
             )
-        val own = CatalogQuery.normalizeArtUrl(
-            episodeIcon, poster = false,
+        // Audit1 #33: a credentialed/private still URL is
+        // never painted (Coil would persist it in its cache
+        // key); the series record fallback below takes over.
+        val own = ArtUrlSafety.safeArtUrl(
+            CatalogQuery.normalizeArtUrl(
+                episodeIcon, poster = false,
+            ),
         )
         val providerUrls = setOf(
             CatalogQuery.normalizeArtUrl(
@@ -628,14 +774,32 @@ data class ArtRecordEntity(
 ) {
     fun toRecord(): ArtRecords.Record = ArtRecords.Record(
         identityKey, posterPath, backdropPath,
-        source, confidence, resolvedAt, version,
+        source.substringBefore(FP_SEP), confidence,
+        resolvedAt, version,
+        fingerprint = source.substringAfter(FP_SEP, ""),
     )
 
     companion object {
+        // Audit1 #30: the fingerprint rides in the source
+        // column ("canonical|fp=<hex>") instead of a schema
+        // bump — a DB version bump here destructively wipes
+        // ~60k records and canonical posters would revert
+        // to provider art for days. Source values are
+        // internal constants with no other writer; every
+        // reader goes through toRecord()/of(). Pre-existing
+        // rows have no separator and read fingerprint="",
+        // which needsResolve refreshes lazily.
+        private const val FP_SEP = "|fp="
+
         fun of(record: ArtRecords.Record): ArtRecordEntity =
             ArtRecordEntity(
                 record.identityKey, record.posterPath,
-                record.backdropPath, record.source,
+                record.backdropPath,
+                if (record.fingerprint.isEmpty()) {
+                    record.source
+                } else {
+                    record.source + FP_SEP + record.fingerprint
+                },
                 record.confidence, record.resolvedAt, record.version,
             )
     }
@@ -664,12 +828,26 @@ interface ArtRecordDao {
         "DELETE FROM art_records WHERE identityKey = :key",
     )
     suspend fun delete(key: String)
+
+    @Query(
+        "DELETE FROM art_records WHERE identityKey IN (:keys)",
+    )
+    suspend fun deleteKeys(keys: List<String>)
+
+    // Profile eviction (audit1 #35): substr prefix match,
+    // not LIKE, so a profile id containing %/_ cannot
+    // widen the delete.
+    @Query(
+        "DELETE FROM art_records WHERE " +
+            "substr(identityKey, 1, length(:prefix)) = :prefix",
+    )
+    suspend fun deleteByPrefix(prefix: String)
 }
 
 @Database(
     entities = [ArtRecordEntity::class],
     version = 1,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class ArtRecordDatabase : RoomDatabase() {
     abstract fun artRecordDao(): ArtRecordDao
@@ -723,6 +901,15 @@ class ArtRecordStore(context: Context) {
         dao.all().map { it.toRecord() }
 
     suspend fun delete(key: String) = dao.delete(key)
+
+    suspend fun deleteKeys(keys: Collection<String>) {
+        for (chunk in keys.chunked(400)) dao.deleteKeys(chunk)
+    }
+
+    suspend fun deleteProfile(profileId: String) {
+        if (profileId.isBlank()) return
+        dao.deleteByPrefix("provider|$profileId|")
+    }
 }
 
 /**
@@ -740,6 +927,53 @@ object ArtRecordSnapshot {
     var loaded by mutableStateOf(false)
         private set
     var profileId by mutableStateOf("")
+        private set
+
+    /**
+     * Active-profile switch (audit1 #35): provider records
+     * of other profiles leave the in-memory snapshot (they
+     * stay in the DB for a switch back; cid records are
+     * shared identity and stay). Keeps snapshot memory at
+     * one catalog, not every profile ever opened.
+     */
+    fun setProfile(id: String) {
+        if (profileId == id) return
+        profileId = id
+        retainActiveProfile()
+    }
+
+    /** Evict other profiles' provider records for the
+     *  current [profileId] (also re-run after preload,
+     *  which may land after a switch). */
+    fun retainActiveProfile() {
+        val id = profileId
+        if (id.isBlank()) return
+        val stale = records.keys.filter {
+            ArtRecords.isOtherProfileKey(it, id)
+        }
+        if (stale.isNotEmpty()) {
+            androidx.compose.runtime.snapshots.Snapshot
+                .withMutableSnapshot {
+                    stale.forEach { records.remove(it) }
+                }
+        }
+    }
+
+    /** Drop one profile's provider records from memory
+     *  (profile deleted; DB side is deleteProfile). */
+    fun evictProfile(id: String) {
+        if (id.isBlank()) return
+        val prefix = "provider|$id|"
+        val stale = records.keys.filter {
+            it.startsWith(prefix)
+        }
+        if (stale.isNotEmpty()) {
+            androidx.compose.runtime.snapshots.Snapshot
+                .withMutableSnapshot {
+                    stale.forEach { records.remove(it) }
+                }
+        }
+    }
 
     fun publish(list: Collection<ArtRecords.Record>) {
         if (list.size <= 1) {
@@ -753,6 +987,21 @@ object ArtRecordSnapshot {
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot {
                 list.forEach { records[it.identityKey] = it }
+            }
+        trimToCap()
+    }
+
+    /** Retention cap (audit1 #35), checked only when a
+     *  publish crossed it — never per card. */
+    private fun trimToCap() {
+        if (records.size <= ArtRecords.MAX_RECORDS) return
+        val evict = ArtRecords.evictionKeys(
+            records.values.toList(),
+        )
+        if (evict.isEmpty()) return
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot {
+                evict.forEach { records.remove(it) }
             }
     }
 
@@ -815,19 +1064,96 @@ object ArtRecordResolver {
     var lastCoverage: ArtRecords.Coverage? = null
         private set
 
+    // Audit2 #41: bounded, insertion-ordered sets. Suspect
+    // was an unbounded session set; requested could grow
+    // with every distinct card ever composed.
     private val requested =
-        java.util.Collections.synchronizedSet(HashSet<String>())
+        java.util.Collections.synchronizedSet(
+            LinkedHashSet<String>(),
+        )
     private val suspect =
-        java.util.Collections.synchronizedSet(HashSet<String>())
+        java.util.Collections.synchronizedSet(
+            LinkedHashSet<String>(),
+        )
+    private const val MAX_REQUESTED = 4_000
+    private const val MAX_SUSPECT = 2_000
+
+    /** Serializes check-then-publish so a miss outcome can
+     *  never overwrite a found record that landed while it
+     *  was resolving (audit1 #31). Held only for the
+     *  snapshot check + upsert + publish, never a fetch. */
+    private val publishMutex = Mutex()
+
+    private fun trimSet(
+        set: MutableSet<String>,
+        cap: Int,
+    ) {
+        synchronized(set) {
+            val it = set.iterator()
+            while (set.size > cap && it.hasNext()) {
+                it.next()
+                it.remove()
+            }
+        }
+    }
+
+    /**
+     * Guarded write (audit1 #31): under [publishMutex],
+     * drop records that would overwrite a fresher found
+     * record, upsert the rest, then publish — but only
+     * while [profileId] is still the active profile, so a
+     * late outcome from the previous profile cannot
+     * repopulate its records into the new snapshot
+     * (audit2 #37/#41). DB write happens either way.
+     */
+    private suspend fun publishGuarded(
+        artStore: ArtRecordStore,
+        profileId: String,
+        records: List<ArtRecords.Record>,
+    ) {
+        if (records.isEmpty()) return
+        publishMutex.withLock {
+            val now = System.currentTimeMillis()
+            val accepted = records.filter { incoming ->
+                ArtRecords.shouldReplace(
+                    ArtRecordSnapshot.records[
+                        incoming.identityKey
+                    ],
+                    incoming,
+                    now,
+                )
+            }
+            if (accepted.isEmpty()) return@withLock
+            runCatching { artStore.upsert(accepted) }
+            if (ArtRecordSnapshot.profileId == profileId) {
+                ArtRecordSnapshot.publish(accepted)
+            }
+        }
+    }
     @Volatile
     private var preloaded = false
     @Volatile
     private var appContext: Context? = null
 
+    // Audit2 #41: one store instance process-wide; the
+    // unsynchronized lazy init could build duplicate Room
+    // instances racing each other.
+    @Synchronized
     private fun storeFor(context: Context): ArtRecordStore {
         appContext = context.applicationContext
         return store ?: ArtRecordStore(context).also {
             store = it
+        }
+    }
+
+    /** Profile deleted (audit1 #35): drop its provider
+     *  records from snapshot and DB. cid records are
+     *  shared identity and survive for other profiles. */
+    fun evictProfile(context: Context, profileId: String) {
+        ArtRecordSnapshot.evictProfile(profileId)
+        val artStore = storeFor(context)
+        scope.launch {
+            runCatching { artStore.deleteProfile(profileId) }
         }
     }
 
@@ -839,7 +1165,25 @@ object ArtRecordResolver {
         val artStore = storeFor(context)
         scope.launch {
             runCatching {
-                ArtRecordSnapshot.publish(artStore.all())
+                // Audit1 #35: if the active profile is
+                // already known, other profiles' provider
+                // records never enter memory. When it is
+                // not known yet, setProfile evicts them as
+                // soon as the ViewModel publishes it.
+                val active = ArtRecordSnapshot.profileId
+                val all = artStore.all()
+                ArtRecordSnapshot.publish(
+                    if (active.isBlank()) {
+                        all
+                    } else {
+                        all.filter {
+                            !ArtRecords.isOtherProfileKey(
+                                it.identityKey, active,
+                            )
+                        }
+                    },
+                )
+                ArtRecordSnapshot.retainActiveProfile()
             }.onFailure {
                 AppLog.w("ArtRecord") {
                     "snapshot preload failed: " +
@@ -869,7 +1213,23 @@ object ArtRecordResolver {
         val context = appContext ?: return
         val profileId = ArtRecordSnapshot.profileId
         val key = ArtRecords.identityKey(item, profileId)
-        if (ArtRecordSnapshot.records.containsKey(key)) return
+        // A landed record still paints; only a stale one
+        // (TTL/fingerprint, audit1 #30) re-resolves behind
+        // it, and only on an explicit visible request.
+        val current = ArtRecordSnapshot.records[key]
+        // Age/version/miss only here: fingerprint hashing
+        // per visible card is scroll-path work, and the
+        // background drain already rechecks fingerprints
+        // for the whole plan.
+        if (current != null &&
+            !ArtRecords.needsResolve(
+                current,
+                System.currentTimeMillis(),
+            )
+        ) {
+            return
+        }
+        if (requested.size >= MAX_REQUESTED) return
         if (!requested.add(key)) return
         val artStore = storeFor(context)
         scope.launch {
@@ -894,8 +1254,9 @@ object ArtRecordResolver {
                 // total concurrency; priority only here.
                 val record = resolveOne(item, profileId, urgent = true)
                 if (record != null) {
-                    artStore.upsert(listOf(record))
-                    ArtRecordSnapshot.publish(listOf(record))
+                    publishGuarded(
+                        artStore, profileId, listOf(record),
+                    )
                 }
             } catch (e: Exception) {
                 AppLog.w("ArtRecord") {
@@ -920,6 +1281,7 @@ object ArtRecordResolver {
         val profileId = ArtRecordSnapshot.profileId
         val key = ArtRecords.identityKey(item, profileId)
         if (!suspect.add(key)) return
+        trimSet(suspect, MAX_SUSPECT)
         ArtRecordSnapshot.records.remove(key)
         val artStore = storeFor(context)
         scope.launch {
@@ -948,14 +1310,19 @@ object ArtRecordResolver {
     fun adoptFetched(
         item: StreamItem,
         result: BackdropArt.FetchResult,
+        profileId: String = ArtRecordSnapshot.profileId,
     ) {
         val context = appContext ?: return
         if (item.type == ContentType.LIVE) return
-        val profileId = ArtRecordSnapshot.profileId
+        // Audit2 #37: an outcome fetched under a previous
+        // profile must not be recorded under the new one
+        // (provider keys would name the wrong catalog).
+        if (profileId != ArtRecordSnapshot.profileId) return
         val key = ArtRecords.identityKey(item, profileId)
         val now = System.currentTimeMillis()
         if (!ArtRecords.needsResolve(
                 ArtRecordSnapshot.records[key], now,
+                ArtRecords.fingerprintFor(item),
             )
         ) return
         val record = ArtRecords.recordFor(
@@ -963,8 +1330,10 @@ object ArtRecordResolver {
         ) ?: return
         val artStore = storeFor(context)
         scope.launch {
-            runCatching { artStore.upsert(listOf(record)) }
-            ArtRecordSnapshot.publish(listOf(record))
+            // Rechecked under the publish mutex: a found
+            // record landing between the check above and
+            // this write wins over this outcome (#31).
+            publishGuarded(artStore, profileId, listOf(record))
         }
     }
 
@@ -975,24 +1344,25 @@ object ArtRecordResolver {
         legacyArt: Map<String, String> = emptyMap(),
         onLegacySeeded: (() -> Unit)? = null,
     ) {
-        ArtRecordSnapshot.profileId = profileId
+        ArtRecordSnapshot.setProfile(profileId)
         val artStore = storeFor(context)
         // A new catalog publish supersedes the old queue; records
         // already written stay, the new plan re-checks existing.
-        worker?.cancel()
-        worker = scope.launch {
-            runCatching {
-                drain(
-                    artStore, profileId, plan,
-                    legacyArt, onLegacySeeded,
-                )
-            }
-                .onFailure {
+        synchronized(this) {
+            worker?.cancel()
+            worker = scope.launch {
+                runCatching {
+                    drain(
+                        artStore, profileId, plan,
+                        legacyArt, onLegacySeeded,
+                    )
+                }.onFailure {
                     AppLog.w("ArtRecord") {
                         "resolver stopped: " +
                             (it.message ?: it.javaClass.simpleName)
                     }
                 }
+            }
         }
     }
 
@@ -1007,7 +1377,9 @@ object ArtRecordResolver {
             ArtRecords.identityKey(it, profileId)
         }
         val existing = artStore.existing(keys).toMutableMap()
-        ArtRecordSnapshot.publish(existing.values)
+        if (ArtRecordSnapshot.profileId == profileId) {
+            ArtRecordSnapshot.publish(existing.values)
+        }
         logCoverage(artStore, plan)
         val now = System.currentTimeMillis()
         // One-time legacy migration (batch 5/6): seed records
@@ -1037,8 +1409,7 @@ object ArtRecordResolver {
                 existing[key] = seed
             }
             if (seeds.isNotEmpty()) {
-                artStore.upsert(seeds)
-                ArtRecordSnapshot.publish(seeds)
+                publishGuarded(artStore, profileId, seeds)
                 legacySeeded = seeds.size
             }
             onLegacySeeded?.invoke()
@@ -1047,6 +1418,7 @@ object ArtRecordResolver {
             ArtRecords.needsResolve(
                 existing[ArtRecords.identityKey(item, profileId)],
                 now,
+                ArtRecords.fingerprintFor(item),
             )
         }
         var seeded = legacySeeded
@@ -1056,7 +1428,16 @@ object ArtRecordResolver {
         // Chunked so a fling/playback starting mid-drain pauses
         // the next chunk instead of competing with posters.
         for (chunk in pending.chunked(4)) {
-            while (!RatingPrefetch.gateOpen()) delay(5_000)
+            // Audit2 #41: a permanently closed Data-saver
+            // gate must not retain the whole plan forever;
+            // after 30 min the drain stops and the next
+            // catalog publish re-enqueues what is left.
+            var gateWaitMs = 0L
+            while (!RatingPrefetch.gateOpen()) {
+                if (gateWaitMs >= 30L * 60_000L) return
+                delay(5_000)
+                gateWaitMs += 5_000L
+            }
             BackgroundWorkGate.awaitIdle()
             val records = coroutineScope {
                 chunk.map { item ->
@@ -1071,6 +1452,7 @@ object ArtRecordResolver {
                         if (!ArtRecords.needsResolve(
                                 ArtRecordSnapshot.records[key],
                                 System.currentTimeMillis(),
+                                ArtRecords.fingerprintFor(item),
                             )
                         ) {
                             null
@@ -1101,8 +1483,22 @@ object ArtRecordResolver {
                     }
                 }
             }
-            artStore.upsert(toWrite)
-            ArtRecordSnapshot.publish(toWrite)
+            publishGuarded(artStore, profileId, toWrite)
+        }
+        // Retention (audit1 #35): prune the DB past the cap
+        // at drain end only, oldest miss/search first.
+        runCatching {
+            if (artStore.count() > ArtRecords.MAX_RECORDS) {
+                val evict = ArtRecords.evictionKeys(
+                    artStore.all(),
+                )
+                artStore.deleteKeys(evict)
+                if (ArtRecordSnapshot.profileId == profileId) {
+                    evict.forEach {
+                        ArtRecordSnapshot.records.remove(it)
+                    }
+                }
+            }
         }
         val coverage = logCoverage(artStore, plan)
         AppLog.w("ArtRecord") {

@@ -54,9 +54,13 @@
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.neo.novastream.player.CastOptionsProvider" />
 
+        <!-- fontScale/density/locale/layoutDirection handled
+             in Compose (audit2 #40): a system font/language
+             change must not recreate the activity, re-lock
+             the PIN or drop the player. -->
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTop"
             android:resizeableActivity="true"

@@ -60,6 +60,16 @@ object DesignPrefs {
 object AnimationPrefs {
     var bouncy: Boolean by mutableStateOf(true)
 
+    /**
+     * Reduce motion (audit2 #45): bouncy=false only calmed
+     * springs; infinite transitions (shimmer, splash, logo
+     * pulse, loading orbs) kept running. Components with
+     * endless animation read this and render their static
+     * frame instead. Animation v2 entrance/press is
+     * untouched when the toggle is off (default).
+     */
+    var reduceMotion: Boolean by mutableStateOf(false)
+
     fun <T> springSpec() = if (bouncy) {
         spring<T>(
             dampingRatio = 0.5f,
@@ -211,6 +221,48 @@ object NovaColors {
      *  follow the accent/theme trio via setAccents. */
     var accentGradientVertical: Brush by mutableStateOf(Brush.verticalGradient(accentColors))
 
+    /**
+     * Contrast-safe accent gradient for surfaces carrying
+     * WHITE text (primary buttons, selected nav pill —
+     * audit1 #44): white on the raw cyan stop is ~1.8:1.
+     * Each stop is darkened only until white reaches
+     * 4.5:1; hue family and order are unchanged, and the
+     * raw accentGradient still drives glows/borders/
+     * progress where no text sits. Preview-needed: the
+     * cyan end reads deeper teal on buttons/nav.
+     */
+    var accentColorsContrastSafe: List<Color> by mutableStateOf(
+        accentColors.map { contrastSafeForWhite(it) }
+    )
+    var accentGradientContrastSafe: Brush by mutableStateOf(
+        Brush.horizontalGradient(accentColorsContrastSafe)
+    )
+    var accentGradientDiagonalContrastSafe: Brush by mutableStateOf(
+        Brush.linearGradient(accentColorsContrastSafe)
+    )
+
+    /** Darken [color] until white text on it is >= 4.5:1. */
+    fun contrastSafeForWhite(color: Color): Color {
+        // Relative luminance ceiling for 4.5:1 with white:
+        // (1.0 + 0.05) / (L + 0.05) >= 4.5  =>  L <= 0.1833.
+        if (relativeLuminance(color) <= 0.1833f) return color
+        var factor = 0.99f
+        while (factor > 0.25f) {
+            val scaled = Color(
+                color.red * factor,
+                color.green * factor,
+                color.blue * factor,
+                color.alpha,
+            )
+            if (relativeLuminance(scaled) <= 0.1833f) return scaled
+            factor -= 0.01f
+        }
+        return Color(
+            color.red * 0.25f, color.green * 0.25f,
+            color.blue * 0.25f, color.alpha,
+        )
+    }
+
     private fun Color.darken(factor: Float): Color =
         Color(red * factor, green * factor, blue * factor, alpha)
 
@@ -226,6 +278,12 @@ object NovaColors {
         accentGradient = Brush.horizontalGradient(colors)
         accentGradientDiagonal = Brush.linearGradient(colors)
         accentGradientVertical = Brush.verticalGradient(colors)
+        accentColorsContrastSafe =
+            colors.map { contrastSafeForWhite(it) }
+        accentGradientContrastSafe =
+            Brush.horizontalGradient(accentColorsContrastSafe)
+        accentGradientDiagonalContrastSafe =
+            Brush.linearGradient(accentColorsContrastSafe)
         // Aurora BUTTONS are highlights, so they follow the accent.
         // Card rims/fills/glass are pack mood (applyPack below).
         auroraButtonFill = Brush.horizontalGradient(
@@ -785,6 +843,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     L10n.arabic = arabic
     AnimationPrefs.bouncy = settings.bouncyAnimations &&
         !settings.dataSaver && !settings.reduceMotion
+    AnimationPrefs.reduceMotion = settings.reduceMotion
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"

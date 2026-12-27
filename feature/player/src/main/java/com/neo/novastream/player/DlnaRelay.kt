@@ -5,6 +5,7 @@ import android.net.wifi.WifiManager
 import android.os.PowerManager
 import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.PlaybackNet
+import com.neo.novastream.data.PublicHostGuard
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.InputStream
@@ -267,63 +268,8 @@ object DlnaRelay {
      * (4 or 16), or null when [host] is not an IP literal
      * (i.e. it is a hostname needing DNS). Pure, tested.
      */
-    fun parseIpLiteral(host: String): ByteArray? {
-        var h = host.trim().lowercase()
-        if (h.startsWith("[") && h.endsWith("]")) {
-            h = h.substring(1, h.length - 1)
-        }
-        // IPv6 zone id (fe80::1%25wlan0 / %wlan0).
-        val zone = h.indexOf('%')
-        if (zone >= 0) {
-            if (':' !in h) return null
-            h = h.substring(0, zone)
-        }
-        if (':' in h) {
-            // Valid IPv6 literal: getByName parses without DNS.
-            val addr = runCatching {
-                java.net.InetAddress.getByName(h)
-            }.getOrNull() ?: return null
-            // Reject anything the parser treated as a name.
-            return addr.address.takeIf {
-                it.size == 16 || it.size == 4
-            }
-        }
-        if (h.endsWith(".")) h = h.dropLast(1)
-        if (h.isEmpty()) return null
-        val parts = h.split('.')
-        if (parts.size > 4) return null
-        val values = LongArray(parts.size)
-        for ((index, part) in parts.withIndex()) {
-            if (part.isEmpty()) return null
-            val value = when {
-                part.startsWith("0x") ->
-                    part.drop(2).takeIf { it.isNotEmpty() }
-                        ?.toLongOrNull(16)
-                part.length > 1 && part.startsWith("0") ->
-                    part.toLongOrNull(8)
-                else -> part.toLongOrNull(10)
-            } ?: return null
-            if (value < 0L) return null
-            values[index] = value
-        }
-        // inet_aton: leading parts are single bytes, the last
-        // part fills the remaining bytes.
-        for (i in 0 until values.size - 1) {
-            if (values[i] > 255L) return null
-        }
-        val lastMax = 1L shl (8 * (5 - values.size))
-        if (values.last() >= lastMax) return null
-        val bytes = ByteArray(4)
-        for (i in 0 until values.size - 1) {
-            bytes[i] = values[i].toByte()
-        }
-        var last = values.last()
-        for (i in 3 downTo values.size - 1) {
-            bytes[i] = (last and 0xFFL).toByte()
-            last = last shr 8
-        }
-        return bytes
-    }
+    fun parseIpLiteral(host: String): ByteArray? =
+        PublicHostGuard.parseIpLiteral(host)
 
     /**
      * True when address [bytes] is loopback/private/link-local/
@@ -331,53 +277,8 @@ object DlnaRelay {
      * is not a normal public unicast address (audit #23).
      * IPv4-mapped/NAT64 IPv6 unwraps to its IPv4. Pure.
      */
-    fun isPrivateOrReservedAddress(bytes: ByteArray): Boolean {
-        fun u(index: Int): Int = bytes[index].toInt() and 0xFF
-        return when (bytes.size) {
-            4 -> when {
-                u(0) == 0 || u(0) == 10 || u(0) == 127 -> true
-                u(0) == 100 && u(1) in 64..127 -> true
-                u(0) == 169 && u(1) == 254 -> true
-                u(0) == 172 && u(1) in 16..31 -> true
-                u(0) == 192 && u(1) == 0 && u(2) == 0 -> true
-                u(0) == 192 && u(1) == 0 && u(2) == 2 -> true
-                u(0) == 192 && u(1) == 168 -> true
-                u(0) == 198 && u(1) in 18..19 -> true
-                u(0) == 198 && u(1) == 51 && u(2) == 100 -> true
-                u(0) == 203 && u(1) == 0 && u(2) == 113 -> true
-                u(0) >= 224 -> true
-                else -> false
-            }
-            16 -> when {
-                // :: and ::1
-                bytes.all { it == 0.toByte() } -> true
-                bytes.dropLast(1).all { it == 0.toByte() } &&
-                    u(15) == 1 -> true
-                // ::ffff:a.b.c.d mapped
-                bytes.take(10).all { it == 0.toByte() } &&
-                    u(10) == 0xFF && u(11) == 0xFF ->
-                    isPrivateOrReservedAddress(
-                        bytes.copyOfRange(12, 16),
-                    )
-                // 64:ff9b::/96 NAT64 embeds the IPv4
-                u(0) == 0x00 && u(1) == 0x64 && u(2) == 0xFF &&
-                    u(3) == 0x9B &&
-                    bytes.copyOfRange(4, 12)
-                        .all { it == 0.toByte() } ->
-                    isPrivateOrReservedAddress(
-                        bytes.copyOfRange(12, 16),
-                    )
-                u(0) == 0x01 && u(1) == 0x00 -> true // 100::/64
-                u(0) == 0x20 && u(1) == 0x01 && u(2) == 0x0D &&
-                    u(3) == 0xB8 -> true // documentation
-                u(0) and 0xFE == 0xFC -> true // fc00::/7 ULA
-                u(0) == 0xFE && u(1) and 0xC0 == 0x80 -> true
-                u(0) == 0xFF -> true // multicast
-                else -> false
-            }
-            else -> true
-        }
-    }
+    fun isPrivateOrReservedAddress(bytes: ByteArray): Boolean =
+        PublicHostGuard.isPrivateOrReservedAddress(bytes)
 
     /** Short-TTL DNS cache for the segment allowlist so a
      *  playlist of segments on one CDN host resolves once. */

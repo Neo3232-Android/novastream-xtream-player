@@ -506,6 +506,9 @@ fun PlayerSubtitleSearchDialog(refs: PlayerRefs) {
                                         imdbId = imdbId,
                                         season = episode?.season,
                                         episode = episode?.episodeNum,
+                                        year = com.neo.novastream
+                                            .data.CatalogQuery
+                                            .yearOf(item),
                                     )
                                 }.onSuccess { results ->
                                     refs.subtitleResults = results

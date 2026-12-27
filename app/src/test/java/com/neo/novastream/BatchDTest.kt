@@ -185,6 +185,8 @@ class BatchDTest {
 
     @Test
     fun `rate limiter sleeps only over budget`() = runBlocking {
+        // Smooth token bucket (P3): each chunk reserves its exact
+        // transmission time; no fixed-window 2x boundary burst.
         var now = 1_000L
         val sleeps = mutableListOf<Long>()
         val limiter = RateLimiter(
@@ -193,13 +195,15 @@ class BatchDTest {
             sleep = { ms -> sleeps += ms; now += ms },
         )
         limiter.throttle(600)
+        assertTrue("first chunk immediate", sleeps.isEmpty())
         limiter.throttle(400)
-        assertTrue("at budget, no sleep", sleeps.isEmpty())
+        assertEquals(listOf(600L), sleeps)
         limiter.throttle(1)
-        assertEquals(listOf(1_000L), sleeps)
-        // Fresh window after the sleep.
+        assertEquals(listOf(600L, 400L), sleeps)
+        // Idle time banks no burst credit beyond one chunk.
+        now += 60_000L
         limiter.throttle(1_000)
-        assertEquals(1, sleeps.size)
+        assertEquals(2, sleeps.size)
     }
 
     @Test

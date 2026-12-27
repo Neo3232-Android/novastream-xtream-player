@@ -209,6 +209,7 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
         // the apply never overwrites it on disk.
         var snapshot = applied
         for (attempt in 0 until 3) {
+            withContinuePersistLock {
             store.saveBridgeBatch(
                 profiles = if (profilesChanged) {
                     _state.value.profiles
@@ -225,6 +226,7 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
                 settings = globalSettings,
                 viewers = allViewers,
             )
+            }
             val unchanged =
                 allFavorites == snapshot.favorites &&
                     allHistory == snapshot.history &&

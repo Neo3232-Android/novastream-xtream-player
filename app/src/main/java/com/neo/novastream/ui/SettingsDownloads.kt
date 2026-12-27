@@ -140,6 +140,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
             GlassButton(

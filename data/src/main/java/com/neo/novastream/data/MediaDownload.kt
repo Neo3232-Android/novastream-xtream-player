@@ -642,6 +642,10 @@ object SegmentedDownloader {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
+        }.onFailure {
+            // Audit1 #49: a lost part-meta silently restarts the
+            // download; at least leave a diagnostic trace.
+            AppLog.w("download") { "part meta write failed" }
         }
     }
 
@@ -2102,17 +2106,20 @@ class MediaDownloadService : Service() {
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = notificationManager()
-            if (manager.getNotificationChannel(CHANNEL) == null) {
-                manager.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL,
-                        localizedContext().getString(
-                            R.string.download_channel_name,
-                        ),
-                        NotificationManager.IMPORTANCE_LOW,
-                    )
+            // Re-create every time (audit2 #44): same id
+            // updates the channel NAME to the current app
+            // language; importance is kept by the system
+            // after first creation. The null-guard froze
+            // the name in the first-run language.
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL,
+                    localizedContext().getString(
+                        R.string.download_channel_name,
+                    ),
+                    NotificationManager.IMPORTANCE_LOW,
                 )
-            }
+            )
         }
     }
 

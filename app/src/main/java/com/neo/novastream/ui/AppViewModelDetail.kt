@@ -880,7 +880,17 @@ internal fun AppViewModel.notifySeriesDetail(key: String, detail: SeriesDetail) 
 
 private val detailSemaphore = kotlinx.coroutines.sync.Semaphore(2)
 internal fun AppViewModel.detailKey(item: StreamItem) =
-    "${_state.value.activeProfileId}_${item.type}_${item.id}"
+    detailKey(item, _state.value.activeProfileId)
+
+/**
+ * Detail cache key for a CAPTURED profile (audit2 #40):
+ * keying by whoever is active at store time filed one
+ * profile's detail under another after a mid-fetch switch.
+ */
+internal fun AppViewModel.detailKey(
+    item: StreamItem,
+    profileId: String,
+) = "${profileId}_${item.type}_${item.id}"
 
 
 fun AppViewModel.cachedDetail(item: StreamItem): StreamItem? =
@@ -1087,7 +1097,14 @@ suspend fun AppViewModel.fetchVodDetail(rawItem: StreamItem): StreamItem {
     // before cache/network so episodes/metadata/play all use
     // the re-uploaded id (v1.2.225).
     val item = resolveCurrentItem(rawItem) ?: rawItem
-    cachedDetail(item)?.let { cached ->
+    val capturedProfile = _state.value.activeProfile
+    val capturedKey = capturedProfile?.let {
+        detailKey(item, it.id)
+    }
+    val cachedForProfile = capturedKey?.let { key ->
+        synchronized(detailCache) { detailCache[key] }
+    }
+    cachedForProfile?.let { cached ->
         if (cached.plot.isNotBlank()) return cached
         // Blank-description cache must not stick forever:
         // canonical overview fills it (English fallback).
@@ -1096,14 +1113,16 @@ suspend fun AppViewModel.fetchVodDetail(rawItem: StreamItem): StreamItem {
         )
         if (description.isBlank()) return cached
         val enriched = cached.copy(plot = description)
-        synchronized(detailCache) {
-            detailCache[detailKey(item)] = enriched
+        if (capturedKey != null) {
+            synchronized(detailCache) {
+                detailCache[capturedKey] = enriched
+            }
         }
         return enriched
     }
-    val profile = _state.value.activeProfile ?: return item
+    val profile = capturedProfile ?: return item
     if (profile.type != ProfileType.XTREAM) return item
-    val key = detailKey(item)
+    val key = detailKey(item, profile.id)
     val deferred = synchronized(vodDetailInFlight) {
         vodDetailInFlight.getOrPut(key) {
             viewModelScope.async {
@@ -1182,13 +1201,18 @@ suspend fun AppViewModel.fetchSeriesDetail(
     hedge: Boolean = true,
 ): Result<SeriesDetail> {
     val item = resolveCurrentItem(rawItem) ?: rawItem
-    val key = detailKey(item)
+    // Capture the profile with the key: a switch during
+    // the fetch must not refile this detail (audit2 #40).
+    val capturedProfileId = _state.value.activeProfileId
+    val key = detailKey(item, capturedProfileId)
     if (onRefreshed != null) {
         synchronized(seriesDetailListeners) {
             seriesDetailListeners[key] = onRefreshed
         }
     }
-    cachedSeriesDetail(item)?.let { cached ->
+    synchronized(seriesCache) { seriesCache[key] }
+        ?.let { sanitizedSeriesDetail(it) }
+        ?.let { cached ->
         if (onRefreshed != null) {
             synchronized(seriesCache) {
                 seriesCacheAccessAt[key] = System.currentTimeMillis()
@@ -1224,11 +1248,15 @@ suspend fun AppViewModel.fetchSeriesDetail(
 
 internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
     item: StreamItem,
-    key: String,
+    callerKey: String,
     hedge: Boolean = true,
 ): Result<SeriesDetail> {
     val profile = _state.value.activeProfile
         ?: return Result.failure(Exception("No active profile"))
+    // The fetch runs against the CURRENT profile, so the
+    // store key is derived from it — never from a stale
+    // caller key captured before a switch.
+    val key = detailKey(item, profile.id)
     val deferred = synchronized(seriesDetailInFlight) {
         seriesDetailInFlight.getOrPut(key) {
             viewModelScope.async {
@@ -1351,6 +1379,11 @@ internal suspend fun AppViewModel.fetchSeriesDetailNetwork(
                             }
                         }
                         recordCastIndex(detail.item)
+                        // Listener may be registered under the
+                        // pre-switch caller key.
+                        if (callerKey != key) {
+                            notifySeriesDetail(callerKey, detail)
+                        }
                         // Titles/stills enrich behind the load,
                         // never in front of Play.
                         enrichSeriesTitlesInBackground(item, key, detail)
@@ -1488,6 +1521,9 @@ internal suspend fun AppViewModel.seriesEpisodeFallback(
     primary: SeriesDetail?,
 ): SeriesDetail? {
     if (profile.type != ProfileType.XTREAM) return null
+    // Twin pool is the CURRENT catalog: after a profile
+    // switch it belongs to someone else (audit2 #40).
+    if (_state.value.activeProfileId != profile.id) return null
     val pool = _state.value.catalog?.series ?: return null
     val candidates = CatalogQuery
         .seriesEpisodeFallbackCandidates(item, pool)
@@ -1730,7 +1766,15 @@ internal data class EpgCacheEntry(
 internal fun AppViewModel.cachedEpg(key: String): List<EpgProgram>? =
     synchronized(epgCache) {
         val entry = epgCache[key] ?: return null
-        if (System.currentTimeMillis() - entry.atMs > 5 * 60_000L) {
+        // Transient failures must not stick for 5 minutes
+        // (audit2 #40): empty results expire in 60s, real
+        // programmes keep the 5-minute cache.
+        val ttlMs = if (entry.programs.isEmpty()) {
+            60_000L
+        } else {
+            5 * 60_000L
+        }
+        if (System.currentTimeMillis() - entry.atMs > ttlMs) {
             epgCache.remove(key)
             null
         } else {
@@ -1759,6 +1803,10 @@ suspend fun AppViewModel.fetchShortEpg(streamId: String): List<EpgProgram> {
         } else {
             runCatching {
                 StalkerIntegration.shortEpg(profile, item)
+            }.recoverCatching {
+                // P3: cancellation is not "no EPG"; never cache it.
+                if (it is CancellationException) throw it
+                emptyList()
             }.getOrDefault(emptyList())
         }
     } else if (profile.type == ProfileType.M3U) {
@@ -1804,6 +1852,10 @@ suspend fun AppViewModel.fetchFullEpg(streamId: String): List<EpgProgram> {
         } else {
             runCatching {
                 StalkerIntegration.shortEpg(profile, item)
+            }.recoverCatching {
+                // P3: cancellation is not "no EPG"; never cache it.
+                if (it is CancellationException) throw it
+                emptyList()
             }.getOrDefault(emptyList())
         }
     } else if (profile.type == ProfileType.M3U) {
@@ -1841,26 +1893,49 @@ internal suspend fun AppViewModel.fetchM3uGuidePrograms(
     val epgUrl = _state.value.catalog?.epgUrl.orEmpty()
     val channelId = item?.epgChannelId.orEmpty()
     if (epgUrl.isBlank() || channelId.isBlank()) return emptyList()
-    val guide = m3uGuideMutex.withLock {
+    // Guide download runs OUTSIDE the mutex (audit2 #40):
+    // holding it across a whole XMLTV fetch serialized
+    // every channel row behind one slow download. Callers
+    // share one in-flight Deferred instead.
+    val deferred = m3uGuideMutex.withLock {
         val cached = m3uGuideCache
         val fresh = cached != null && cached.first == epgUrl &&
             System.currentTimeMillis() - cached.second <
             if (cached.third.isEmpty()) 2 * 60_000L else 30 * 60_000L
         if (fresh) {
-            cached.third
+            return cached.third[channelId].orEmpty()
+        }
+        val existing = m3uGuideInFlight
+        if (existing != null && existing.first == epgUrl) {
+            existing.second
         } else {
-            val nowSec = System.currentTimeMillis() / 1000
-            val fetched = api().fetchXmltvGuide(
-                epgUrl,
-                fromEpochSec = nowSec - 31L * 86_400L,
-                toEpochSec = nowSec + 2L * 86_400L,
-            )
-            m3uGuideCache =
-                Triple(epgUrl, System.currentTimeMillis(), fetched)
-            fetched
+            val created = viewModelScope.async {
+                val nowSec = System.currentTimeMillis() / 1000
+                val fetched = api().fetchXmltvGuide(
+                    epgUrl,
+                    fromEpochSec = nowSec - 31L * 86_400L,
+                    toEpochSec = nowSec + 2L * 86_400L,
+                )
+                m3uGuideMutex.withLock {
+                    m3uGuideCache = Triple(
+                        epgUrl, System.currentTimeMillis(), fetched,
+                    )
+                }
+                fetched
+            }
+            m3uGuideInFlight = epgUrl to created
+            created
         }
     }
-    return guide[channelId].orEmpty()
+    try {
+        return deferred.await()[channelId].orEmpty()
+    } finally {
+        m3uGuideMutex.withLock {
+            if (m3uGuideInFlight?.second === deferred) {
+                m3uGuideInFlight = null
+            }
+        }
+    }
 }
 
 // ---- Live drawer data (Batch B) ----

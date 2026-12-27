@@ -386,6 +386,11 @@ class SyncViewModel(
                         status = "error", error = message,
                     )
                     runCatching { host.saveLocal(local) }
+                        .onFailure {
+                            AppLog.w("bridge") {
+                                "saveLocal after sync error failed"
+                            }
+                        }
                     publish(syncing = false)
                     AppLog.w("bridge") {
                         "sync failed: ${e.javaClass.simpleName}"

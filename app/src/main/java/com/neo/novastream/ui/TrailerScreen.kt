@@ -394,7 +394,7 @@ private fun TrailerLoading(
     detail: String,
 ) {
     val transition = rememberInfiniteTransition(label = "trailerLoading")
-    val pulse by transition.animateFloat(
+    val pulseAnim by transition.animateFloat(
         initialValue = 0.82f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -403,7 +403,7 @@ private fun TrailerLoading(
         ),
         label = "orbPulse",
     )
-    val shimmer by transition.animateFloat(
+    val shimmerAnim by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -412,6 +412,9 @@ private fun TrailerLoading(
         ),
         label = "shimmer",
     )
+    // Reduce motion: static orb/shimmer (audit2 #45).
+    val pulse = if (AnimationPrefs.reduceMotion) 0.92f else pulseAnim
+    val shimmer = if (AnimationPrefs.reduceMotion) 0.5f else shimmerAnim
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
@@ -628,6 +631,13 @@ private fun TrailerMedia3Player(
                         .build()
                 )
         }
+        // 720p max even for adaptive HLS/DASH attempts whose
+        // height is unknown at parse time (audit2 #34).
+        exoPlayer.trackSelectionParameters =
+            androidx.media3.common.TrackSelectionParameters.DEFAULT
+                .buildUpon()
+                .setMaxVideoSize(Int.MAX_VALUE, 720)
+                .build()
         exoPlayer.setMediaSource(mediaSource)
         if (startPositionMs > 0) exoPlayer.seekTo(startPositionMs)
         exoPlayer.prepare()

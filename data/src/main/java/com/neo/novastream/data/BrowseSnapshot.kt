@@ -83,6 +83,36 @@ object BrowseSnapshotLogic {
         return sha256Hex(scope)
     }
 
+    /**
+     * Audit2 #39: strong fingerprint of a key set. The browse
+     * cache key used Set.hashCode() (32-bit, order-insensitive
+     * sum): two different hidden/taste sets could collide and
+     * serve a list filtered for someone else — including adult
+     * titles a kids viewer must not see. SHA-256 over sorted,
+     * length-prefixed entries cannot collide in practice and
+     * cannot be confused by separator characters in keys.
+     */
+    fun setFingerprint(values: Set<String>): String {
+        if (values.isEmpty()) return "empty"
+        val digest = MessageDigest.getInstance("SHA-256")
+        for (value in values.sorted()) {
+            digest.update(value.length.toString().toByteArray())
+            digest.update(':'.code.toByte())
+            digest.update(value.toByteArray(Charsets.UTF_8))
+            digest.update(';'.code.toByte())
+        }
+        return digest.digest()
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Length-prefixed key encoding: fields containing the old
+     * '|' separator (query text, profile ids) can no longer
+     * alias a different field split (audit2 #39).
+     */
+    fun encodeKeyParts(parts: List<String>): String =
+        parts.joinToString("") { "${it.length}:${it};" }
+
     fun sha256Hex(value: String): String =
         MessageDigest.getInstance("SHA-256")
             .digest(value.toByteArray(Charsets.UTF_8))
@@ -310,7 +340,24 @@ class SharedCompute<K, V>(
             return task.deferred.await()
         } finally {
             synchronized(lock) { task.waiters-- }
+            // Audit2 #39: queued work nobody waits for anymore
+            // (typing moved on, catalog replaced) is dropped
+            // instead of retained until it reaches the front.
+            pruneObsolete()
         }
+    }
+
+    /** Drop queued (not started) tasks with zero waiters. */
+    private fun pruneObsolete() {
+        val dropped = synchronized(lock) {
+            val obsolete = tasks.values.filter {
+                !it.started && it.waiters <= 0
+            }
+            obsolete.forEach { tasks.remove(it.key) }
+            obsolete
+        }
+        dropped.forEach { it.deferred.cancel() }
+        if (dropped.isNotEmpty()) pump()
     }
 
     private fun hasHigherPriorityWaiting(priority: Int): Boolean =

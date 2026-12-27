@@ -21,6 +21,11 @@ object ImdbRatings {
      *  Old entries lack the genre segment and backfill on display. */
     val resolved = ShardedSnapshotMap<String>()
 
+    /** In-memory bound (audit1 #34), matching the persisted
+     *  cap in Store: the map used to grow unbounded for the
+     *  whole session while only the persisted copy trimmed. */
+    const val MAX_ENTRIES = 20_000
+
     /** Lazy persist signal: the saver snapshots [resolved] itself
      *  when it actually writes, so prefetching thousands of titles
      *  does not copy the whole map per title (v1.2.122). */
@@ -34,6 +39,23 @@ object ImdbRatings {
         val incoming = cached.filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
+        trimToCap()
+    }
+
+    /** Age-ordered eviction (oldest resolve day, misses
+     *  first) with headroom so trimming amortizes. */
+    private fun trimToCap() {
+        if (resolved.size <= MAX_ENTRIES) return
+        val kept = trimRatingCache(
+            resolved.snapshotMap(),
+            MAX_ENTRIES - 1_000,
+            Long.MAX_VALUE,
+        )
+        val evict = resolved.keys.filter { it !in kept }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot {
+                evict.forEach { resolved.remove(it) }
+            }
     }
 
     /** Cached IMDb rating for an item, null when unknown/miss. */
@@ -96,9 +118,13 @@ object ImdbRatings {
         return out.joinToString(" / ")
     }
 
+    // Trailing "|epochDay" (audit1 #34) stamps resolve age
+    // for eviction; readers use fixed segments, so old
+    // entries without it still parse (and evict first).
     private fun encode(rating: Double, imdbId: String, genres: List<String>): String =
         "%.1f".format(java.util.Locale.US, rating) + "|" + imdbId + "|" +
-            genres.joinToString("/")
+            genres.joinToString("/") + "|" +
+            (System.currentTimeMillis() / 86_400_000L)
 
     /** No IMDb rating yet but the title matched: keep id + genres
      *  under a miss stamp so the rating retries in 30 days while
@@ -170,6 +196,7 @@ object ImdbRatings {
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] =
             encodeOrMiss(rating, imdbId, genres, today)
+        trimToCap()
         persist?.invoke()
     }
 
@@ -180,6 +207,7 @@ object ImdbRatings {
         if (!needsResolve(item)) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
+        trimToCap()
         persist?.invoke()
     }
 

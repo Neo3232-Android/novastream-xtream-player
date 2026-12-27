@@ -22,6 +22,7 @@ import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.RecordingJob
 import com.neo.novastream.data.RecordingJobState
 import com.neo.novastream.data.RecordingOccurrence
+import com.neo.novastream.data.RecordingHeaders
 import com.neo.novastream.data.RecordingPlanner
 import com.neo.novastream.data.RecordingRule
 import com.neo.novastream.data.Store
@@ -969,11 +970,15 @@ class RecordingCaptureService : Service() {
     private fun request(
         url: String,
         headers: Map<String, String>,
+        originUrl: String = url,
     ): Request {
         val builder = Request.Builder().url(url)
-        headers.forEach { (name, value) ->
-            runCatching { builder.header(name, value) }
-        }
+        // P3: sensitive provider headers never follow segments
+        // to a different (CDN) host.
+        RecordingHeaders.forRequest(url, originUrl, headers)
+            .forEach { (name, value) ->
+                runCatching { builder.header(name, value) }
+            }
         return builder.build()
     }
 
@@ -1004,7 +1009,12 @@ class RecordingCaptureService : Service() {
                     ".m3u8", ignoreCase = true,
                 )
             if (looksHls) {
-                val text = probe.body?.string().orEmpty()
+                val text = com.neo.novastream.data.BoundedBody
+                    .readString(
+                        probe.body,
+                        com.neo.novastream.data.BoundedBody
+                            .METADATA_BYTES,
+                    ).orEmpty()
                 probe.close()
                 captureHls(
                     url, text, headers, out, deadlineMs, job,
@@ -1095,7 +1105,9 @@ class RecordingCaptureService : Service() {
         initialBytes: Long = 0L,
     ) {
         var text = firstText
-        val seen = HashSet<String>()
+        // P3: bounded seen-set (long recordings grew it forever);
+        // eldest sequences prune first, they never reappear.
+        val seen = LinkedHashSet<String>()
         var written = 0L
         while (System.currentTimeMillis() < deadlineMs) {
             when (val playlist = RecordingEngine.parseHlsPlaylist(
@@ -1123,23 +1135,57 @@ class RecordingCaptureService : Service() {
                         val key =
                             "${playlist.mediaSequence + index}|$seg"
                         if (!seen.add(key)) return@forEachIndexed
+                        if (seen.size > 2_000) {
+                            val iterator = seen.iterator()
+                            repeat(500) {
+                                if (iterator.hasNext()) {
+                                    iterator.next()
+                                    iterator.remove()
+                                }
+                            }
+                        }
                         if (System.currentTimeMillis() >=
                             deadlineMs
                         ) {
                             return@forEachIndexed
                         }
-                        http.newCall(request(seg, headers))
-                            .execute().use { reply ->
+                        http.newCall(
+                            request(seg, headers, playlistUrl),
+                        ).execute().use { reply ->
                                 if (!reply.isSuccessful) {
                                     throw RecordingFailure(
                                         "A stream segment " +
                                             "failed to download.",
                                     )
                                 }
-                                val bytes = reply.body?.bytes()
-                                    ?: ByteArray(0)
-                                out.write(bytes)
-                                written += bytes.size
+                                // P3: stream the segment with the
+                                // disk cap checked per chunk;
+                                // body.bytes() buffered unbounded.
+                                val input = reply.body?.byteStream()
+                                if (input != null) {
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        out.write(buffer, 0, read)
+                                        written += read
+                                        if (RecordingPlanner
+                                                .diskCapReached(
+                                                    initialBytes +
+                                                        written,
+                                                    capBytes,
+                                                )
+                                        ) {
+                                            throw RecordingFailure(
+                                                "Recording stopped — " +
+                                                    "storage limit " +
+                                                    "reached. The part " +
+                                                    "recorded so far is " +
+                                                    "saved.",
+                                            )
+                                        }
+                                    }
+                                }
                                 if (RecordingPlanner
                                         .diskCapReached(
                                             initialBytes + written,
@@ -1172,7 +1218,11 @@ class RecordingCaptureService : Service() {
                                 "responding.",
                         )
                     }
-                    reply.body?.string().orEmpty()
+                    com.neo.novastream.data.BoundedBody.readString(
+                        reply.body,
+                        com.neo.novastream.data.BoundedBody
+                            .METADATA_BYTES,
+                    ).orEmpty()
                 }
         }
     }

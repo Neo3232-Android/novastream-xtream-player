@@ -326,7 +326,7 @@ object StalkerPortal {
                     )
                 }
             }
-        }.sortedWith(compareBy({ it.number }, { it.name.lowercase() }))
+        }.sortedWith(compareBy({ it.number }, { CatalogQuery.nameSortKey(it.name) }))
     }
 
     /**

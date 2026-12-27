@@ -190,7 +190,7 @@ fun ActorScreen(
             else -> searched
         }
         when (sortMode) {
-            "az" -> typed.sortedBy { it.name.lowercase() }
+            "az" -> typed.sortedBy { CatalogQuery.nameSortKey(it.name) }
             "year" -> typed.sortedByDescending {
                 CatalogQuery.yearOf(it) ?: 0
             }

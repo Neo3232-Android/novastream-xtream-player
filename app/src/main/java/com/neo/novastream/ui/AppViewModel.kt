@@ -484,6 +484,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var continuePersistJob: Job? = null
     private var continueDirtySinceMs = 0L
     private var lastContinuePersistMs = 0L
+    // Audit2 #36: generation + write mutex. invalidate* bumps
+    // the generation; a drain that started before a replacement
+    // (delete/import/sync apply) can never write its stale
+    // snapshot after the replacement lands.
+    @Volatile private var continuePersistGeneration = 0L
+    private val continueWriteMutex =
+        kotlinx.coroutines.sync.Mutex()
+
+    /** Replacement paths write Continue/History under the same
+     *  mutex as the coalesced drain (audit2 #36). */
+    internal suspend fun <T> withContinuePersistLock(
+        block: suspend () -> T,
+    ): T = continueWriteMutex.withLock { block() }
 
     private fun authoritativeContinue(
         stored: List<ContinueItem>,
@@ -550,10 +563,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             pendingContinueHistory = null
             continueDirtySinceMs = 0L
             inFlightContinueHistory = latest
+            val generation = continuePersistGeneration
             try {
-                store.saveContinueAndHistory(latest.first, latest.second)
-                lastPersistedContinueHistory = latest
-                lastContinuePersistMs = System.currentTimeMillis()
+                continueWriteMutex.withLock {
+                    if (generation == continuePersistGeneration) {
+                        store.saveContinueAndHistory(
+                            latest.first, latest.second,
+                        )
+                    }
+                }
+                if (generation == continuePersistGeneration) {
+                    lastPersistedContinueHistory = latest
+                    lastContinuePersistMs =
+                        System.currentTimeMillis()
+                }
             } catch (e: CancellationException) {
                 // An immediate flush cancelled this drain; the
                 // newest snapshot is already pending (or is this
@@ -598,6 +621,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         continueWatching: List<ContinueItem>,
         history: List<HistoryItem>,
     ) {
+        continuePersistGeneration++
         continuePersistJob?.cancel()
         continuePersistJob = null
         pendingContinueHistory = null
@@ -672,18 +696,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // viewModelScope is being cancelled; hand any pending
         // resume snapshot to a short-lived IO scope so clearing
         // the ViewModel cannot drop the exact position.
-        pendingContinueHistory?.let { snapshot ->
-            pendingContinueHistory = null
-            kotlinx.coroutines.CoroutineScope(
-                kotlinx.coroutines.SupervisorJob() + Dispatchers.IO,
-            ).launch {
-                runCatching {
-                    store.saveContinueAndHistory(
-                        snapshot.first, snapshot.second,
-                    )
+        // Audit2 #36: an in-flight drain snapshot is just as
+        // exact as a pending one; clearing must not drop it.
+        (pendingContinueHistory ?: inFlightContinueHistory)
+            ?.let { snapshot ->
+                pendingContinueHistory = null
+                inFlightContinueHistory = null
+                kotlinx.coroutines.CoroutineScope(
+                    kotlinx.coroutines.SupervisorJob() +
+                        Dispatchers.IO,
+                ).launch {
+                    runCatching {
+                        store.saveContinueAndHistory(
+                            snapshot.first, snapshot.second,
+                        )
+                    }.onFailure {
+                        AppLog.w("continue-persist") {
+                            "onCleared save failed"
+                        }
+                    }
                 }
             }
-        }
         networkListener?.let { NetworkMonitor.removeListener(it) }
         networkListener = null
         RatingPrefetch.gateOpen = { true }
@@ -917,7 +950,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             store.saveViewerProfiles(viewers)
             store.saveFavorites(favorites)
-            store.saveContinueAndHistory(continueWatching, history)
+            withContinuePersistLock {
+                store.saveContinueAndHistory(
+                    continueWatching, history,
+                )
+            }
             store.saveWatched(watched)
             store.saveFavGroups(groups)
             store.saveTasteSignals(taste)
@@ -1197,8 +1234,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 coreReady = true
                 // Art-record provider keys need the active
                 // profile before Home snapshot paints.
+                // setProfile also evicts other profiles'
+                // provider records from memory (#35).
                 com.neo.novastream.data.ArtRecordSnapshot
-                    .profileId = q.b
+                    .setProfile(q.b)
                 _state.update {
                     it.copy(profiles = q.a, activeProfileId = q.b)
                 }
@@ -1549,51 +1588,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         ChannelLogos.init(application, emptyMap())
         // Debounced cache persistence (v1.2.57): every rating/logo
-        // resolution used to copy + DataStore-write the WHOLE map,
-        // and the collector then re-read it — disk churn exactly
-        // while scrolling settled. Coalesce to one write per burst.
+        // resolution used to copy + DataStore-write the WHOLE map.
+        // Coalesce to one write per burst. Extracted to
+        // DebouncedPersist (audit1 #48 / audit2 #36): generation-
+        // stamped, mutex-serialized, older save never lands after
+        // a newer one. Lazy variant snapshots at write time
+        // (5s debounce / 60s max wait, v1.2.123).
         fun debouncedPersist(
             save: suspend (Map<String, String>) -> Unit,
         ): (Map<String, String>) -> Unit {
-            var job: kotlinx.coroutines.Job? = null
-            var latest: Map<String, String>? = null
-            return { map ->
-                latest = map
-                job?.cancel()
-                job = viewModelScope.launch(Dispatchers.IO) {
-                    delay(2_000)
-                    latest?.let { save(it) }
-                }
-            }
+            val persist = com.neo.novastream.data.DebouncedPersist(
+                viewModelScope, debounceMs = 2_000L, save = save,
+            )
+            return { map -> persist(map) }
         }
-        // Lazy rating persist (v1.2.122): prefetch resolves
-        // thousands of titles; snapshot the map only when the
-        // debounced write actually runs, and never let a
-        // continuous prefetch stream postpone the write forever.
-        // v1.2.123: 5s debounce / 60s max wait (was 2s/20s) —
-        // serializing a 20k-entry map is CPU/IO that competed
-        // with poster loading; a kill loses at most a minute of
-        // background prefetch, which simply refetches.
         fun debouncedPersistLazy(
             save: suspend () -> Unit,
         ): () -> Unit {
-            var job: kotlinx.coroutines.Job? = null
-            var firstPendingMs = 0L
-            return {
-                val now = System.currentTimeMillis()
-                if (job?.isActive != true) firstPendingMs = now
-                val waitMs = minOf(5_000L, 60_000L - (now - firstPendingMs))
-                    .coerceAtLeast(0L)
-                job?.cancel()
-                job = viewModelScope.launch(Dispatchers.IO) {
-                    delay(waitMs)
-                    save()
-                }
-            }
+            val persist =
+                com.neo.novastream.data.DebouncedPersistLazy(
+                    viewModelScope, save = save,
+                )
+            return { persist() }
         }
-        ChannelLogos.persist = debouncedPersist { metadataRepository.saveChannelLogos(it) }
+        ChannelLogos.persist = debouncedPersistLazy {
+            metadataRepository.saveChannelLogos(
+                ChannelLogos.resolved.snapshotMap(),
+            )
+        }
         ImdbRatings.persist = debouncedPersistLazy {
-            metadataRepository.saveImdbRatings(ImdbRatings.resolved.toMap())
+            metadataRepository.saveImdbRatings(
+                ImdbRatings.resolved.snapshotMap(),
+            )
         }
         viewModelScope.launch {
             delay(StartupStage.CHANNEL_LOGOS_MS)
@@ -1607,7 +1633,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ImdbRatings.loadCached(metadataRepository.imdbRatings.first())
         }
         TmdbRatings.persist = debouncedPersistLazy {
-            metadataRepository.saveTmdbRatings(TmdbRatings.resolved.toMap())
+            metadataRepository.saveTmdbRatings(
+                TmdbRatings.resolved.snapshotMap(),
+            )
         }
         viewModelScope.launch {
             TmdbRatings.loadCached(metadataRepository.tmdbRatings.first())
@@ -2291,9 +2319,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             invalidateContinueHistoryPersist(
                 cleaned.continueWatching, cleaned.history,
             )
-            store.saveContinueAndHistory(
-                cleaned.continueWatching, cleaned.history,
-            )
+            withContinuePersistLock {
+                store.saveContinueAndHistory(
+                    cleaned.continueWatching, cleaned.history,
+                )
+            }
             store.saveFavGroups(cleaned.groups)
             store.saveHiddenCategories(cleaned.hiddenCategories)
             store.saveReminders(cleaned.reminders)
@@ -2358,6 +2388,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             catalogRepository.deleteCatalogCache(id)
             runCatching { castDb.deleteProfile(id) }
+            // Audit1 #35: the deleted profile's provider
+            // art records leave snapshot + DB too.
+            com.neo.novastream.data.ArtRecordResolver
+                .evictProfile(getApplication<Application>(), id)
             _metadataState.update {
                 it.copy(externalActorTitles = emptyMap())
             }
@@ -2628,8 +2662,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     catalog, hideAdult,
                     java.util.Calendar.getInstance()
                         .get(java.util.Calendar.DAY_OF_YEAR),
-                    imdbCache = ImdbRatings.resolved.toMap(),
-                    tmdbCache = TmdbRatings.resolved.toMap(),
+                    imdbCache = ImdbRatings.resolved.snapshotMap(),
+                    tmdbCache = TmdbRatings.resolved.snapshotMap(),
                     hiddenKeys = hiddenKeys,
                 )
                 // Taste-hidden titles leave Home rows (Batch C).
@@ -3277,7 +3311,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     if (_state.value.catalog === catalog) {
-                        RatingPrefetch.enqueue(plan)
+                        RatingPrefetch.enqueue(
+                            plan,
+                            profileId = profileId,
+                            replace = true,
+                        )
                     }
                     // Canonical Art Record resolver: priority
                     // = Featured/Home rows, then Continue/My
@@ -4061,6 +4099,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal val m3uGuideMutex = Mutex()
     internal var m3uGuideCache:
         Triple<String, Long, Map<String, List<EpgProgram>>>? = null
+    internal var m3uGuideInFlight:
+        Pair<String, Deferred<Map<String, List<EpgProgram>>>>? = null
     internal var visibleLiveCache: Pair<String, List<StreamItem>>? = null
 
     internal val downloadIdCounter = java.util.concurrent.atomic.AtomicLong(0)

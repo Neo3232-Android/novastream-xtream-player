@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -239,6 +240,22 @@ object NovaToast {
         seq++
     }
 
+    /**
+     * Error toasts must not wear a check mark (audit2 #45).
+     * Conservative wording match, English + Arabic; anything
+     * else keeps the success check.
+     */
+    fun isErrorMessage(text: String): Boolean {
+        val lower = text.lowercase()
+        return listOf(
+            "failed", "failure", "error", "couldn't",
+            "could not", "unable", "no connection",
+            "not found", "invalid", "wrong", "expired",
+            "فشل", "خطأ", "تعذّر", "تعذر", "غير صالح",
+            "لا يوجد اتصال", "انتهت",
+        ).any { it in lower }
+    }
+
     fun clearIfCurrent(forSeq: Int) {
         if (seq == forSeq) message = null
     }
@@ -281,13 +298,31 @@ fun NovaToastHost(modifier: Modifier = Modifier) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
             ) {
+                val isError = NovaToast.isErrorMessage(msg.orEmpty())
                 Box(
                     modifier = Modifier.size(24.dp).clip(CircleShape)
-                        .background(NovaColors.accentGradientDiagonal),
+                        .background(
+                            if (isError) {
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        NovaColors.LiveRed,
+                                        NovaColors.Magenta,
+                                    ),
+                                )
+                            } else {
+                                NovaColors
+                                    .accentGradientDiagonalContrastSafe
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Filled.Check, contentDescription = null,
+                        if (isError) {
+                            Icons.Filled.Close
+                        } else {
+                            Icons.Filled.Check
+                        },
+                        contentDescription = null,
                         tint = Color.White, modifier = Modifier.size(14.dp),
                     )
                 }

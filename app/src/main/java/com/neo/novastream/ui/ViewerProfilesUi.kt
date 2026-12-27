@@ -362,6 +362,7 @@ fun ViewerSwitcherDialog(
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -418,6 +419,7 @@ fun ViewerSwitcherDialog(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                         }
                     }

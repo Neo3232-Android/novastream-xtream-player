@@ -256,7 +256,6 @@ object L10n {
         "File missing — delete to remove" to "الملف مفقود — احذفه للإزالة",
         "Downloaded" to "تم التنزيل",
         "Downloaded — tap to play offline" to "تم التنزيل — اضغط للتشغيل دون اتصال",
-        "Download" to "تنزيل",
         "Failed" to "فشل",
         "Failed — tap Retry to resume" to "فشل — اضغط إعادة المحاولة للاستئناف",
         "Unknown status" to "حالة غير معروفة",
@@ -277,6 +276,8 @@ object L10n {
         "Done" to "تم",
         "Retry" to "إعادة المحاولة",
         "Later" to "لاحقًا",
+        "Today" to "اليوم",
+        "Yesterday" to "أمس",
         "Refresh now" to "تحديث الآن",
         "Refresh" to "تحديث",
         "Clear" to "مسح",
@@ -364,17 +365,12 @@ object L10n {
         "account" to "حساب",
         "Show account details" to "إظهار تفاصيل الحساب",
         "Hide account details" to "إخفاء تفاصيل الحساب",
-        "Expanded" to "موسّع",
-        "Collapsed" to "مطوي",
         "1 day left" to "تبقّى يوم واحد",
         "Active" to "نشط",
         "Expired" to "منتهي",
         "Expires" to "ينتهي",
         "Connections" to "الاتصالات",
         "Status" to "الحالة",
-        "Good morning" to "صباح الخير",
-        "Good afternoon" to "طاب يومك",
-        "Good evening" to "مساء الخير",
         "Watch Together" to "المشاهدة معًا",
         "Join a room" to "الانضمام إلى غرفة",
         "Join room" to "انضم إلى الغرفة",
@@ -831,7 +827,6 @@ object L10n {
         "Unlock controls" to "فتح عناصر التحكم",
         "Back 10 seconds" to "رجوع ١٠ ثوانٍ",
         "Forward 10 seconds" to "تقديم ١٠ ثوانٍ",
-        "Next channel" to "القناة التالية",
         "Previous channel" to "القناة السابقة",
         "Close channel list" to "إغلاق قائمة القنوات",
         "TV volume" to "صوت التلفاز",
@@ -926,7 +921,6 @@ object L10n {
         "Expand room options" to "توسيع خيارات الغرفة",
         "Sound on" to "الصوت مفعّل",
         "Sound off" to "الصوت متوقف",
-        "Channels" to "القنوات",
         "Room options" to "خيارات الغرفة",
         "Scheduled pause" to "إيقاف مجدول",
         "Recording ready to start" to "التسجيل جاهز للبدء",
@@ -1489,6 +1483,24 @@ object L10n {
         }
         Regex("""^Size (\d+)sp$""").matchEntire(text)?.let {
             return "الحجم ${it.groupValues[1]}sp"
+        }
+        // Audit2 #44: update-dialog missed-versions line was
+        // hardcoded English.
+        Regex("""^Includes (\d+) updates you missed$""")
+            .matchEntire(text)?.let {
+                val n = it.groupValues[1].toInt()
+                return "يشمل " + counted(
+                    n, "update", "لا تحديثات", "تحديثًا واحدًا",
+                    "تحديثين", "تحديثات", "تحديثًا", "تحديث",
+                ) + " فاتتك"
+            }
+        Regex("""^Move (.+) (up|down)$""").matchEntire(text)?.let {
+            val dir = if (it.groupValues[2] == "up") {
+                "لأعلى"
+            } else {
+                "لأسفل"
+            }
+            return "نقل ${isolate(it.groupValues[1])} $dir"
         }
         return null
     }

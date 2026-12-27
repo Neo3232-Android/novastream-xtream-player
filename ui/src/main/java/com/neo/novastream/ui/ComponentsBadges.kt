@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.neo.novastream.data.UiData
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
@@ -120,7 +121,13 @@ fun OneRowShrinkText(
         }
         // Arabic tracking breaks joining (audit #38).
         val safeStyle = style.arabicTrackingSafe(text)
-        Box {
+        // Outline + fill are the same words twice: one
+        // TalkBack read (audit1 #41), pixels unchanged.
+        Box(
+            modifier = Modifier.clearAndSetSemantics {
+                contentDescription = text
+            },
+        ) {
             // Gradient outline layer (Featured info text):
             // same shrink-fit size, stroked gradient behind
             // the gradient fill, no layout change.
@@ -546,7 +553,11 @@ fun NovaSearchField(
             unfocusedTextColor = if (dark) Color.White else MaterialTheme.colorScheme.onSurface,
             cursorColor = NovaColors.Magenta,
         ),
-        modifier = modifier.then(
+        // Placeholder is not a label (audit2 #45): name the
+        // field for TalkBack even after text is entered.
+        modifier = modifier
+            .semantics { contentDescription = placeholder }
+            .then(
             if (gradientBorder) {
                 Modifier.border(
                     1.5.dp,

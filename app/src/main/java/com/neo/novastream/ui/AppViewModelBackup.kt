@@ -591,6 +591,7 @@ suspend fun AppViewModel.importBackup(preview: BackupPreview): Result<Int> =
             // One atomic edit for the whole import: a failure
             // or process death mid-import can no longer leave
             // half the backup applied (structural phase).
+            withContinuePersistLock {
             store.saveImportBatch(
                 profiles = merge.profiles,
                 activeProfileId = restoredActiveId.takeIf {
@@ -610,6 +611,7 @@ suspend fun AppViewModel.importBackup(preview: BackupPreview): Result<Int> =
                 reminders = mergedReminders,
                 downloads = mergedDownloads,
             )
+            }
             // Restored reminders need their alarms armed now,
             // not after the next reboot.
             ReminderScheduler.rearmAll(

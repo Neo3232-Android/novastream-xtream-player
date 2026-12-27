@@ -80,7 +80,6 @@ import com.neo.novastream.ui.PosterImage
 import com.neo.novastream.ui.popEntrance
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -208,12 +207,14 @@ fun ChannelDrawerPanel(
                         fontWeight = FontWeight.ExtraBold,
                         color = NovaColors.TextPrimary,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     Text(
                         "${result.totalMatches} channels",
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.TextSecondary,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
                 GlassIconButton(
@@ -590,6 +591,7 @@ fun CatchupSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.TextSecondary,
                         maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -882,7 +884,8 @@ private fun CatchupProgrammeRow(
 }
 
 private fun formatClock(epochSec: Long): String =
-    SimpleDateFormat("HH:mm", Locale.getDefault())
+    // App language, not system locale (audit2 #44).
+    SimpleDateFormat("HH:mm", L10n.locale())
         .format(Date(epochSec * 1000L))
 
 private fun dayLabel(dayEpochSec: Long, nowEpochSec: Long): String {
@@ -890,9 +893,9 @@ private fun dayLabel(dayEpochSec: Long, nowEpochSec: Long): String {
         nowEpochSec, java.util.TimeZone.getDefault(),
     )
     return when (dayEpochSec) {
-        today -> "Today"
-        today - 86_400L -> "Yesterday"
-        else -> SimpleDateFormat("EEE d MMM", Locale.getDefault())
+        today -> L10n.t("Today")
+        today - 86_400L -> L10n.t("Yesterday")
+        else -> SimpleDateFormat("EEE d MMM", L10n.locale())
             .format(Date(dayEpochSec * 1000L))
     }
 }

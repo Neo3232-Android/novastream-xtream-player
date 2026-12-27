@@ -1329,8 +1329,11 @@ fun LiveEdgeBar(nowProgram: EpgProgram?, nowSec: Long) {
                 modifier = Modifier.weight(1f),
             )
             if (nowProgram != null) {
-                val fmt = remember {
-                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                val fmt = remember(L10n.arabic) {
+                    // App language, not system (audit2 #44).
+                    java.text.SimpleDateFormat(
+                        "HH:mm", L10n.locale(),
+                    )
                 }
                 Text(
                     "${fmt.format(java.util.Date(nowProgram.start * 1000))} – " +

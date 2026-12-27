@@ -58,8 +58,23 @@ object SkipSegments {
     fun cacheKey(imdbId: String, season: Int, episode: Int): String =
         "$imdbId|$season|$episode"
 
+    // Audit2 #42: bounded session+persisted cache.
+    const val MAX_ENTRIES = 5_000
+
     fun loadCached(cached: Map<String, String>) {
-        for ((k, v) in cached) resolved.putIfAbsent(k, v)
+        for ((k, v) in cached) {
+            if (resolved.size >= MAX_ENTRIES) break
+            resolved.putIfAbsent(k, v)
+        }
+    }
+
+    private fun putBounded(key: String, value: String) {
+        if (resolved.size >= MAX_ENTRIES && key !in resolved) {
+            // Drop an arbitrary eldest chunk; segments refetch.
+            resolved.keys.take(MAX_ENTRIES / 10)
+                .forEach { resolved.remove(it) }
+        }
+        resolved[key] = value
     }
 
     /**
@@ -87,11 +102,11 @@ object SkipSegments {
             runCatching { fetchRemote(imdbId, season, episode) }.getOrNull()
         }
         if (found == null || found.isEmpty) {
-            resolved[key] = "!$today"
+            putBounded(key, "!$today")
             persist?.invoke(resolved.toMap())
             return null
         }
-        resolved[key] = encode(found, today)
+        putBounded(key, encode(found, today))
         persist?.invoke(resolved.toMap())
         return validate(found, durationMs)
     }

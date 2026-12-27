@@ -492,7 +492,11 @@ fun Modifier.classicButton(
             }
             return Color(ch(red), ch(green), ch(blue), alpha)
         }
-        Brush.horizontalGradient(NovaColors.accentColors.map { it.deepen() })
+        Brush.horizontalGradient(
+            NovaColors.accentColors.map {
+                NovaColors.contrastSafeForWhite(it.deepen())
+            },
+        )
     } else {
         null
     }
@@ -523,7 +527,9 @@ fun Modifier.classicButton(
                 // designs (v1.2.40: Aurora previously hardcoded
                 // violet/blue/teal, so theme packs did nothing).
                 deepPrimary && deepBrush != null -> deepBrush
-                primary -> NovaColors.accentGradient
+                // White label sits on this: contrast-safe
+                // stops (audit1 #44), same hue family/order.
+                primary -> NovaColors.accentGradientContrastSafe
                 // Aurora glass: pack-tinted translucent fill.
                 dark && DesignPrefs.aurora -> NovaColors.auroraButtonFill
                 dark -> Brush.horizontalGradient(

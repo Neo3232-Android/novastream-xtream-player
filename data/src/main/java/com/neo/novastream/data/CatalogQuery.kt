@@ -459,7 +459,7 @@ object CatalogQuery {
             .sortedWith(
                 compareByDescending<Pair<PersonHit, Double>> { it.second }
                     .thenByDescending { it.first.titleCount }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .take(limit)
             .map { it.first }
@@ -593,6 +593,19 @@ object CatalogQuery {
         return sb.toString()
     }
 
+    /**
+     * Name sort key (audit2 #44): Arabic names sorted by
+     * raw codepoint put أ/إ/آ far from ا and ة/ى away from
+     * their base letters. Fold those (same fold as search),
+     * lowercase, and skip leading decoration so
+     * "---\u2022\u2605| NFL" sorts under N. Display names
+     * are never changed.
+     */
+    fun nameSortKey(name: String): String =
+        foldArabicChars(name.lowercase())
+            .trimStart { !it.isLetterOrDigit() }
+            .trim()
+
     /** Harakat, tatweel and bidi/zero-width marks: never significant. */
     internal fun isArabicMark(ch: Char): Boolean =
         ch.code in 0x064B..0x065F || ch.code == 0x0670 ||
@@ -708,7 +721,7 @@ object CatalogQuery {
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
                     .thenByDescending { it.first.added }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .take(limit)
             .map { it.first }
@@ -919,7 +932,7 @@ object CatalogQuery {
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
                     .thenByDescending { it.first.added }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .take(limit)
             .map { it.first }
@@ -1011,7 +1024,7 @@ object CatalogQuery {
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { knownRating(it.first) }
                     .thenByDescending { it.first.added }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .take(limit)
             .map { it.first }
@@ -1073,7 +1086,7 @@ object CatalogQuery {
             }
             if (!shouldContinue()) return emptyList()
             val tiebreak: Comparator<Pair<StreamItem, Double>> = when (sort) {
-                SortMode.NAME -> compareBy { it.first.name.lowercase() }
+                SortMode.NAME -> compareBy { nameSortKey(it.first.name) }
                 SortMode.RECENT -> compareByDescending<Pair<StreamItem, Double>> {
                     it.first.added
                 }.thenByDescending { yearOf(it.first) ?: 0 }
@@ -1093,7 +1106,7 @@ object CatalogQuery {
         // stable order as the old comparator sorts.
         return when (sort) {
             SortMode.NAME -> filtered
-                .map { it to it.name.lowercase() }
+                .map { it to nameSortKey(it.name) }
                 .sortedBy { it.second }
                 .map { it.first }
             SortMode.RECENT -> {
@@ -1106,7 +1119,7 @@ object CatalogQuery {
                 filtered.map {
                     Decorated(
                         it, yearOf(it) ?: 0,
-                        it.id.toLongOrNull() ?: 0L, it.name.lowercase(),
+                        it.id.toLongOrNull() ?: 0L, nameSortKey(it.name),
                     )
                 }.sortedWith(
                     compareByDescending<Decorated> { it.item.added }
@@ -1131,7 +1144,7 @@ object CatalogQuery {
                 filtered.map {
                     RatingDecorated(
                         it, knownRating(it),
-                        normalizeRating(it.rating), it.name.lowercase(),
+                        normalizeRating(it.rating), nameSortKey(it.name),
                     )
                 }.sortedWith(
                     compareByDescending<RatingDecorated> { it.known }
@@ -1428,7 +1441,7 @@ object CatalogQuery {
         return matched.sortedWith(
             compareByDescending<StreamItem> { normalizeRating(it.rating) }
                 .thenByDescending { yearOf(it) ?: 0 }
-                .thenBy { it.name.lowercase() }
+                .thenBy { nameSortKey(it.name) }
         )
     }
 
@@ -1465,7 +1478,7 @@ object CatalogQuery {
                     .thenByDescending {
                         ImdbRatings.effectiveRating(it, imdbCache, tmdbCache)
                     }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy { nameSortKey(it.name) }
             )
         } else {
             smartSearch(
@@ -1791,7 +1804,7 @@ object CatalogQuery {
             return byItem.values.sortedWith(
                 compareByDescending<StreamItem> { normalizeRating(it.rating) }
                     .thenByDescending { yearOf(it) ?: 0 }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy { nameSortKey(it.name) }
             )
         }
     }
@@ -1940,7 +1953,7 @@ object CatalogQuery {
         return byItemKey.values.sortedWith(
             compareByDescending<StreamItem> { normalizeRating(it.rating) }
                 .thenByDescending { yearOf(it) ?: 0 }
-                .thenBy { it.name.lowercase() }
+                .thenBy { nameSortKey(it.name) }
         )
     }
 
@@ -2103,7 +2116,7 @@ object CatalogQuery {
             .sortedWith(
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .map { it.first }
             .toList()
@@ -2312,7 +2325,7 @@ object CatalogQuery {
             .sortedWith(
                 compareByDescending<Pair<StreamItem, Double>> { it.second }
                     .thenByDescending { normalizeRating(it.first.rating) }
-                    .thenBy { it.first.name.lowercase() }
+                    .thenBy { nameSortKey(it.first.name) }
             )
             .map { it.first }
             .toList()
@@ -2655,7 +2668,7 @@ object CatalogQuery {
                     else kotlin.math.abs((yearOf(it) ?: entryYear) - entryYear)
                 }.thenBy { qualityRank(it.name) }
                     .thenByDescending { normalizeRating(it.rating) }
-                    .thenBy { it.name.lowercase() }
+                    .thenBy { nameSortKey(it.name) }
             ).first()
         }
     }
@@ -2733,7 +2746,7 @@ object CatalogQuery {
         items.sortedWith(
             compareByDescending<StreamItem> { yearOf(it) ?: 0 }
                 .thenByDescending { normalizeRating(it.rating) }
-                .thenBy { it.name.lowercase() }
+                .thenBy { nameSortKey(it.name) }
         )
 
     /** Merge local-index titles with external filmography matches. */

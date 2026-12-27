@@ -1,5 +1,9 @@
 # Streamora release rules (R8 minify + shrink, v1.2.30).
 -keepattributes Signature,InnerClasses,EnclosingMethod
+# Audit2 #46: release stack traces stay deobfuscatable with
+# the R8 mapping uploaded by CI.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**

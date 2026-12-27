@@ -22,7 +22,6 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.runtime.LaunchedEffect
@@ -184,10 +183,12 @@ fun NovaSlider(
     LaunchedEffect(value) {
         if (sliderState.value != value) sliderState.value = value
     }
-    // Physical LTR always: a slider's fill/thumb/gesture must
-    // not mirror in RTL (min stays left, max right), matching
-    // the player seek bar. Design/animation unchanged.
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    // RTL mirrors (audit2 #45): settings/player-sheet
+    // sliders follow layout direction like Material —
+    // min at the start edge (right in Arabic). The player
+    // seek bar is a separate component and stays physical.
+    // Preview-needed in Arabic: fill grows from the right.
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Slider(
         state = sliderState,
         onValueChange = onValueChange,
@@ -236,7 +237,7 @@ fun NovaSlider(
             ) {
                 Box(
                     modifier = Modifier
-                        .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
+                        .align(Alignment.CenterStart)
                         .fillMaxWidth(fraction)
                         .height(6.dp)
                         .clip(RoundedCornerShape(50))
@@ -247,8 +248,18 @@ fun NovaSlider(
                         val tickFraction = i.toFloat() / (state.steps + 1)
                         Box(
                             modifier = Modifier
-                                .align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
-                                .offset(x = (maxWidth - 5.dp) * tickFraction)
+                                .align(
+                                    androidx.compose.ui
+                                        .AbsoluteAlignment.CenterLeft,
+                                )
+                                .offset(
+                                    x = (maxWidth - 5.dp) *
+                                        if (rtl) {
+                                            1f - tickFraction
+                                        } else {
+                                            tickFraction
+                                        },
+                                )
                                 .size(5.dp)
                                 .clip(CircleShape)
                                 .background(
@@ -265,7 +276,6 @@ fun NovaSlider(
             }
         },
     )
-    }
 }
 
 /** Compose colour for a stored subtitle colour name. */

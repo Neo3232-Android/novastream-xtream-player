@@ -217,6 +217,45 @@ internal fun downloadResumeLabel(entry: DownloadEntry): String {
  * paused Resume, failed Retry, missing file Delete only.
  */
 @Composable
+/**
+ * 48dp touch target around the unchanged 40dp gradient
+ * circle (audit1 #43), with button role + label.
+ */
+@Composable
+private fun DownloadCircleButton(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .semantics {
+                contentDescription = label
+                role = Role.Button
+            }
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(
+                    NovaColors.accentGradientDiagonalContrastSafe,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
 internal fun DownloadedEpisodeCard(
     entry: DownloadEntry,
     fallbackPoster: String,
@@ -440,25 +479,11 @@ L10n.date(entry.createdAt)
                 }
                 Spacer(Modifier.width(8.dp))
                 when {
-                    playable -> Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                NovaColors.accentGradientDiagonal,
-                            )
-                            .clickable { onPlay() }
-                            .semantics {
-                                contentDescription = L10n.t("Play episode")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                        )
-                    }
+                    playable -> DownloadCircleButton(
+                        label = L10n.t("Play episode"),
+                        icon = Icons.Filled.PlayArrow,
+                        onClick = onPlay,
+                    )
                     downloading -> Box(
                         modifier = Modifier.size(40.dp),
                         contentAlignment = Alignment.Center,
@@ -477,44 +502,16 @@ L10n.date(entry.createdAt)
                             fontWeight = FontWeight.Bold,
                         )
                     }
-                    paused -> Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                NovaColors.accentGradientDiagonal,
-                            )
-                            .clickable { onResume() }
-                            .semantics {
-                                contentDescription = L10n.t("Resume download")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                        )
-                    }
-                    failed -> Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                NovaColors.accentGradientDiagonal,
-                            )
-                            .clickable { onRetry() }
-                            .semantics {
-                                contentDescription = L10n.t("Retry download")
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = null,
-                            tint = Color.White,
-                        )
-                    }
+                    paused -> DownloadCircleButton(
+                        label = L10n.t("Resume download"),
+                        icon = Icons.Filled.PlayArrow,
+                        onClick = onResume,
+                    )
+                    failed -> DownloadCircleButton(
+                        label = L10n.t("Retry download"),
+                        icon = Icons.Filled.Refresh,
+                        onClick = onRetry,
+                    )
                 }
             }
             if (downloading) {

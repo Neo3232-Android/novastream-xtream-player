@@ -1564,13 +1564,24 @@ class XtreamApi(private val userAgent: String) {
         }
     }
 
-    fun parseEpg(listings: JsonArray): List<EpgProgram> =
+    /**
+     * [naiveZone] interprets offset-less panel timestamps.
+     * Panels send naive times in the SERVER timezone; until the
+     * auth response timezone is plumbed through, the device zone
+     * remains the default (Mohammed's provider is same-zone),
+     * but the seam exists and is tested (deferred EPG item).
+     */
+    fun parseEpg(
+        listings: JsonArray,
+        naiveZone: java.util.TimeZone =
+            java.util.TimeZone.getDefault(),
+    ): List<EpgProgram> =
         listings.mapNotNull { el ->
             val o = el.obj() ?: return@mapNotNull null
             var start = o.long("start_timestamp").takeIf { it > 0 }
-                ?: parseEpgDate(o.str("start"))
+                ?: parseEpgDate(o.str("start"), naiveZone)
             var end = o.long("stop_timestamp").takeIf { it > 0 }
-                ?: parseEpgDate(o.str("end"))
+                ?: parseEpgDate(o.str("end"), naiveZone)
             if (start > 10_000_000_000L) start /= 1000 // milliseconds, not seconds
             if (end > 10_000_000_000L) end /= 1000
             if (end <= start) return@mapNotNull null
@@ -1582,13 +1593,19 @@ class XtreamApi(private val userAgent: String) {
             )
         }.sortedBy { it.start }
 
-    private fun parseEpgDate(raw: String): Long {
+    fun parseEpgDate(
+        raw: String,
+        naiveZone: java.util.TimeZone =
+            java.util.TimeZone.getDefault(),
+    ): Long {
         if (raw.isBlank()) return 0L
         // Explicit-offset forms first (honored exactly); naive
-        // forms keep the device-timezone reading panels expect.
+        // forms read in [naiveZone].
         val offsetFormats = listOf(
             "yyyy-MM-dd HH:mm:ss XXX", "yyyy-MM-dd HH:mm XXX",
             "yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd HH:mm:ss Z",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
         )
         for (f in offsetFormats) {
             try {
@@ -1599,11 +1616,16 @@ class XtreamApi(private val userAgent: String) {
                 // try next
             }
         }
-        val formats = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm")
+        val formats = listOf(
+            "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm",
+            "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm",
+        )
         for (f in formats) {
             try {
                 val sdf = SimpleDateFormat(f, Locale.US)
-                return (sdf.parse(raw)?.time ?: 0L) / 1000
+                sdf.timeZone = naiveZone
+                sdf.isLenient = false
+                return (sdf.parse(raw.trim())?.time ?: 0L) / 1000
             } catch (e: Exception) {
                 // try next
             }

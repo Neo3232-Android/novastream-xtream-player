@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,22 +58,38 @@ private val Context.cacheDataStore by preferencesDataStore(
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
+/**
+ * Audit2 #42: persistent DataStore IO failure must surface, not
+ * retry forever with the UI never ready. After a few attempts
+ * [Store.dataStoreError] flips true (diagnostics/UI can show it);
+ * retries continue at the capped delay so a healed disk recovers
+ * without a restart, and the flag clears on the next good read.
+ */
+private fun retryDelayMs(attempt: Long): Long =
+    minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt())
+
 /** DataStore reads that degrade to empty instead of crashing on IO corruption. */
 private val Context.safeData
     // retryWhen, not catch+emit: catch completes the flow, so one
     // transient IO error killed every collector for the process
     // lifetime while saves kept succeeding (audit v1.2.83).
-    get() = dataStore.data.retryWhen { e, attempt ->
-        if (e is IOException) {
-            delay(minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt()))
-            true
-        } else false
-    }
+    get() = dataStore.data
+        .map { prefs ->
+            Store.clearDataStoreError()
+            prefs
+        }
+        .retryWhen { e, attempt ->
+            if (e is IOException) {
+                if (attempt >= 3) Store.markDataStoreError()
+                delay(retryDelayMs(attempt))
+                true
+            } else false
+        }
 
 private val Context.safeCacheData
     get() = cacheDataStore.data.retryWhen { e, attempt ->
         if (e is IOException) {
-            delay(minOf(30_000L, 1_000L shl minOf(attempt, 5L).toInt()))
+            delay(retryDelayMs(attempt))
             true
         } else false
     }
@@ -235,32 +253,52 @@ class Store(rawContext: Context) {
             }
             .flowOn(Dispatchers.IO)
 
+    /**
+     * Audit2 #35: migration is serialized per key and the
+     * in-memory "done" mark lands only AFTER the import. Before,
+     * the mark was set first, so a concurrent reader saw an empty
+     * cache and a concurrent save could overwrite the import;
+     * a failed import also never retried in this process.
+     */
     private suspend fun ensureSqliteMigrated(
         key: androidx.datastore.preferences.core.Preferences.Key<String>,
     ) {
-        synchronized(sqliteMigrated) {
-            if (key.name in sqliteMigrated) return
-            sqliteMigrated.add(key.name)
+        if (synchronized(sqliteMigrated) { key.name in sqliteMigrated }) {
+            return
         }
-        val db = CacheDb.get(context)
-        if (db.isMigrated(key.name)) return
-        // Import the DataStore blob (cache store wins over legacy
-        // main store, same precedence as cacheKeyFlow). The blobs
-        // are left FROZEN in place for this first SQLite release:
-        // never written again (killing the per-save main-store
-        // edit), but a rollback to v1.2.150 still finds its caches
-        // exactly as they were. Deleting them is a later release,
-        // after the device verdict.
-        val raw = runCatching {
-            context.safeCacheData.map { it[key] }.first()
-                ?: context.safeData.map { it[key] }.first()
-        }.getOrNull()
-        val entries = raw?.let {
-            StoreRecovery.salvageStringMap(json, it)
-        }.orEmpty()
-        if (entries.isEmpty() || db.replaceAll(key.name, entries)) {
-            db.markMigrated(key.name)
-            if (entries.isNotEmpty()) bumpCacheVersion(key.name)
+        sqliteMutex(key.name).withLock {
+            if (synchronized(sqliteMigrated) {
+                    key.name in sqliteMigrated
+                }
+            ) {
+                return
+            }
+            val db = CacheDb.get(context)
+            if (!db.isMigrated(key.name)) {
+                // Import the DataStore blob (cache store wins over
+                // legacy main store, same precedence as
+                // cacheKeyFlow). Blobs stay FROZEN for rollback.
+                val raw = runCatching {
+                    context.safeCacheData.map { it[key] }.first()
+                        ?: context.safeData.map { it[key] }.first()
+                }.getOrNull()
+                val entries = raw?.let {
+                    StoreRecovery.salvageStringMap(json, it)
+                }.orEmpty()
+                if (entries.isNotEmpty() &&
+                    !db.replaceAll(key.name, entries)
+                ) {
+                    // Import failed: stay unmarked so the next
+                    // touch retries instead of serving empty.
+                    AppLog.w("store") {
+                        "sqlite cache migration failed: ${key.name}"
+                    }
+                    return
+                }
+                db.markMigrated(key.name)
+                if (entries.isNotEmpty()) bumpCacheVersion(key.name)
+            }
+            synchronized(sqliteMigrated) { sqliteMigrated.add(key.name) }
         }
     }
 
@@ -276,13 +314,18 @@ class Store(rawContext: Context) {
         entries: Map<String, String>,
     ) {
         ensureSqliteMigrated(key)
-        if (CacheDb.get(context).replaceAll(key.name, entries)) {
-            bumpCacheVersion(key.name)
-            // Legacy DataStore blob stays frozen for rollback;
-            // it is never written again from here.
+        // Serialize replace+bump per key so an older save cannot
+        // land after a newer one (audit2 #35/#36).
+        sqliteMutex(key.name).withLock {
+            if (CacheDb.get(context).replaceAll(key.name, entries)) {
+                bumpCacheVersion(key.name)
+            } else {
+                AppLog.w("store") {
+                    "sqlite cache save failed: ${key.name}"
+                }
+            }
         }
     }
-
 
     init {
         DataStoreBackup.dir = context.filesDir
@@ -301,10 +344,23 @@ class Store(rawContext: Context) {
             // churn disk.
             processScope.launch {
                 var pending: kotlinx.coroutines.Job? = null
+                var firstPendingMs = 0L
                 context.safeData.collect { prefs ->
+                    // Audit2 #42: playback ticks edit DataStore
+                    // more often than the 30s debounce, starving
+                    // the backup forever. Cap the wait at 5 min
+                    // from the first pending change.
+                    val now = System.currentTimeMillis()
+                    if (pending?.isActive != true) {
+                        firstPendingMs = now
+                    }
+                    val waitMs = minOf(
+                        30_000L,
+                        300_000L - (now - firstPendingMs),
+                    ).coerceAtLeast(0L)
                     pending?.cancel()
                     pending = processScope.launch {
-                        kotlinx.coroutines.delay(30_000)
+                        kotlinx.coroutines.delay(waitMs)
                         DataStoreBackup.write(prefs)
                     }
                 }
@@ -630,10 +686,17 @@ class Store(rawContext: Context) {
         cap: Int,
         cache: Boolean = false,
         maxBytes: Long = 4L * 1024 * 1024,
+        ratingCache: Boolean = false,
     ) {
         // Count cap AND byte budget (see trimStringCacheBytes):
         // JSON-list values make count-only caps meaningless.
-        val capped = trimStringCacheBytes(map, cap, maxBytes)
+        // Rating caches trim by resolve age (audit1 #34),
+        // not map iteration (shard/hash) order.
+        val capped = if (ratingCache) {
+            trimRatingCache(map, cap, maxBytes)
+        } else {
+            trimStringCacheBytes(map, cap, maxBytes)
+        }
         if (cache) {
             // Row-per-entry SQLite, diff write (see CacheDb).
             withContext(Dispatchers.IO) { saveSqliteCache(key, capped) }
@@ -658,12 +721,18 @@ class Store(rawContext: Context) {
     // catalog titles so chips are instant while scrolling; the
     // old 5k cap evicted prefetched ratings before they were seen.
     suspend fun saveImdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.IMDB_RATINGS, map, 20_000, cache = true)
+        saveStringMap(
+            Keys.IMDB_RATINGS, map, 20_000, cache = true,
+            ratingCache = true,
+        )
 
     val tmdbRatings: Flow<Map<String, String>> get() = stringMapFlow(Keys.TMDB_RATINGS, cache = true)
 
     suspend fun saveTmdbRatings(map: Map<String, String>) =
-        saveStringMap(Keys.TMDB_RATINGS, map, 20_000, cache = true)
+        saveStringMap(
+            Keys.TMDB_RATINGS, map, 20_000, cache = true,
+            ratingCache = true,
+        )
 
     /** "imdbId|s|e" -> intro/credits timestamps (see SkipSegments). */
     val skipSegments: Flow<Map<String, String>> get() = stringMapFlow(Keys.SKIP_SEGMENTS, cache = true)
@@ -1581,6 +1650,28 @@ class Store(rawContext: Context) {
         private val cacheVersions =
             MutableStateFlow<Map<String, Long>>(emptyMap())
         private val sqliteMigrated = HashSet<String>()
+        private val sqliteMutexes = HashMap<String, Mutex>()
+
+        private fun sqliteMutex(name: String): Mutex =
+            synchronized(sqliteMutexes) {
+                sqliteMutexes.getOrPut(name) { Mutex() }
+            }
+
+        /** Audit2 #42: true while DataStore reads keep failing. */
+        private val _dataStoreError = MutableStateFlow(false)
+        val dataStoreError: kotlinx.coroutines.flow.StateFlow<Boolean> =
+            _dataStoreError
+
+        internal fun markDataStoreError() {
+            if (!_dataStoreError.value) {
+                _dataStoreError.value = true
+                AppLog.w("store") { "DataStore reads failing" }
+            }
+        }
+
+        internal fun clearDataStoreError() {
+            if (_dataStoreError.value) _dataStoreError.value = false
+        }
 
         // Single-catalog sanity cap; the 50 MB total budget above is
         // the real limit, this only rejects a corrupt/huge file.

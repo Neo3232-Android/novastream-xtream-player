@@ -39,6 +39,9 @@ object TmdbRatings {
      *  ("6.8") and backfill genres once on display (v1.2.121). */
     val resolved = ShardedSnapshotMap<String>()
 
+    /** In-memory bound (audit1 #34), matching Store's cap. */
+    const val MAX_ENTRIES = 20_000
+
     /** Lazy persist signal (see ImdbRatings.persist, v1.2.122). */
     @Volatile var persist: (() -> Unit)? = null
 
@@ -48,6 +51,22 @@ object TmdbRatings {
         val incoming = cached.filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
+        trimToCap()
+    }
+
+    /** Age-ordered eviction (see ImdbRatings.trimToCap). */
+    private fun trimToCap() {
+        if (resolved.size <= MAX_ENTRIES) return
+        val kept = trimRatingCache(
+            resolved.snapshotMap(),
+            MAX_ENTRIES - 1_000,
+            Long.MAX_VALUE,
+        )
+        val evict = resolved.keys.filter { it !in kept }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot {
+                evict.forEach { resolved.remove(it) }
+            }
     }
 
     /** Cached TMDB rating for an item, null when unknown/miss. */
@@ -70,13 +89,16 @@ object TmdbRatings {
 
     fun genresFromCacheValue(raw: String?): List<String> =
         raw?.takeUnless { it.startsWith("!") }
-            ?.substringAfter('|', "")
+            // Segment 1 only: segment 2 is the resolve-day
+            // stamp (audit1 #34), never a genre.
+            ?.split('|')?.getOrNull(1)
             ?.split('/')?.map { it.trim() }?.filter { it.isNotBlank() }
             .orEmpty()
 
     fun encodeCache(rating: Double, genres: List<String>): String =
         "%.1f".format(java.util.Locale.US, rating) + "|" +
-            genres.joinToString("/")
+            genres.joinToString("/") + "|" +
+            (System.currentTimeMillis() / 86_400_000L)
 
     /** Believable vote average; > 9.5 means too few votes to trust.
      *  Exactly 9.5 is real (Breaking Bad) and must show. */
@@ -116,6 +138,7 @@ object TmdbRatings {
     ) {
         if (!needsResolve(item)) return
         resolved[cacheKey(item)] = encodeCache(rating, genres)
+        trimToCap()
         persist?.invoke()
     }
 
@@ -125,6 +148,7 @@ object TmdbRatings {
         if (!needsResolve(item)) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
+        trimToCap()
         persist?.invoke()
     }
 

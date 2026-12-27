@@ -67,7 +67,7 @@ object SubtitleSearch {
     ): List<Result> {
         val root = JsonUtil.parseOrNull(jsonText).obj() ?: return emptyList()
         val items = root["subtitles"].obj()?.get("items").arr()
-        return items.mapNotNull { element ->
+        return items.take(200).mapNotNull { element ->
             val item = element.obj() ?: return@mapNotNull null
             val url = item.str("download_url")
             if (url.isBlank()) return@mapNotNull null
@@ -83,12 +83,23 @@ object SubtitleSearch {
                 downloadUrl = url,
                 bytes = item.long("bytes"),
                 provider = provider,
+                // Audit2 #33: a bare "hash" field is just the
+                // file's hash value, not proof it matches OUR
+                // file — treating any hash as hashMatch gave
+                // every such result +10000 ranking. Only the
+                // provider's explicit match flags count.
                 hashMatch = item.bool("hash_match") ||
-                    item.bool("movie_hash_match") ||
-                    item.str("hash").isNotBlank(),
+                    item.bool("movie_hash_match"),
             )
         }.filter { it.format in setOf("srt", "vtt", "ass", "ssa") }
-            .filter { it.downloadUrl.startsWith("https://") }
+            // SSRF (audit2 #33): provider-supplied download
+            // hosts must be public https, never LAN/loopback
+            // literals. DNS is re-checked at download time.
+            .filter {
+                PublicHostGuard.isPublicHttpsUrlLiteral(
+                    it.downloadUrl,
+                )
+            }
             .distinctBy {
                 it.downloadUrl + "|" + it.language.lowercase()
             }
@@ -123,13 +134,16 @@ object SubtitleSearch {
                 score += 25
             }
             if (season != null && episode != null) {
-                val wanted = "s%02de%02d".format(season, episode)
-                val anyEpisode = Regex("""s\d{1,2}e\d{1,3}""")
-                    .find(release)?.value
+                // Audit2 #33: s1e2 / 1x02 are the same episode
+                // as s01e02 — normalize before judging, the
+                // old exact-string compare gave the correct
+                // unpadded release the -500 wrong-episode hit.
+                val found = episodeTag(release)
                 score += when {
-                    anyEpisode == wanted -> 500
-                    anyEpisode != null -> -500
-                    else -> 0
+                    found == null -> 0
+                    found.first == season &&
+                        found.second == episode -> 500
+                    else -> -500
                 }
             }
             if (!result.hearingImpaired) score += 5
@@ -140,6 +154,21 @@ object SubtitleSearch {
             compareByDescending<Result> { score(it) }
                 .thenByDescending { it.bytes }
         )
+    }
+
+    /** (season, episode) from s1e2 / S01E02 / 1x02 tags. */
+    fun episodeTag(releaseName: String): Pair<Int, Int>? {
+        val release = releaseName.lowercase()
+        Regex("""s(\d{1,2})e(\d{1,3})""").find(release)?.let {
+            return it.groupValues[1].toInt() to
+                it.groupValues[2].toInt()
+        }
+        Regex("""(?<!\d)(\d{1,2})x(\d{2})(?!\d)""")
+            .find(release)?.let {
+                return it.groupValues[1].toInt() to
+                    it.groupValues[2].toInt()
+            }
+        return null
     }
 
     /**
@@ -193,9 +222,15 @@ object SubtitleSearch {
         season: Int? = null,
         episode: Int? = null,
     ): List<SearchAttempt> {
-        val lang = language.ifBlank { "ar" }
+        // Path/query injection guard: lang and IMDb id are
+        // interpolated into the provider URL.
+        val lang = language.lowercase()
+            .takeIf { it.matches(Regex("[a-z]{2,3}(-[a-z]{2})?")) }
+            ?: "ar"
         val attempts = mutableListOf<SearchAttempt>()
-        if (!imdbId.isNullOrBlank() && imdbId.startsWith("tt")) {
+        if (!imdbId.isNullOrBlank() &&
+            imdbId.matches(Regex("tt\\d{5,10}"))
+        ) {
             val url = if (season != null && episode != null) {
                 "https://api.thesubtitledb.org/v1/by-imdb/$imdbId" +
                     "/season/$season/episode/$episode?lang=$lang&limit=30"
@@ -225,6 +260,10 @@ object SubtitleSearch {
         imdbId: String? = null,
         season: Int? = null,
         episode: Int? = null,
+        // Release year from the catalog item, when known.
+        // Audit2 #33: never scrape it from the title text —
+        // "1917" the film ranked 1917 releases first.
+        year: Int? = null,
     ): List<Result> = withContext(Dispatchers.IO) {
         val attempts = searchAttempts(
             title, language, imdbId, season, episode,
@@ -237,7 +276,7 @@ object SubtitleSearch {
                 .header("User-Agent", "Streamora (Android IPTV player)")
                 .build()
             val results = runCatching {
-                PlaybackNet.client.newCall(request).execute()
+                PlaybackNet.client.newCall(request).awaitResponse()
                     .use { response ->
                         if (!response.isSuccessful) {
                             throw IllegalStateException(
@@ -253,6 +292,11 @@ object SubtitleSearch {
                         )
                     }
             }.getOrElse { failure ->
+                if (failure is
+                    kotlinx.coroutines.CancellationException
+                ) {
+                    throw failure
+                }
                 // A failed exact attempt falls through to the
                 // title attempt instead of surfacing nothing.
                 lastFailure = failure
@@ -264,10 +308,9 @@ object SubtitleSearch {
             // or nothing for the requested episode.
             val episodeCovered = season == null || episode == null ||
                 merged.any {
-                    it.hashMatch || it.releaseName.contains(
-                        "s%02de%02d".format(season, episode),
-                        ignoreCase = true,
-                    )
+                    it.hashMatch ||
+                        episodeTag(it.releaseName) ==
+                        (season to episode)
                 }
             if (merged.isNotEmpty() && episodeCovered &&
                 index == 0 && attempts.size > 1
@@ -279,8 +322,6 @@ object SubtitleSearch {
             lastFailure?.let { throw it }
             return@withContext emptyList()
         }
-        val year = Regex("""(19|20)\d{2}""").find(title)
-            ?.value?.toIntOrNull()
         rankResults(
             merged.distinctBy {
                 it.downloadUrl + "|" + it.language.lowercase()
@@ -302,35 +343,83 @@ object SubtitleSearch {
         cacheDir: File,
         delayMs: Long = 0L,
     ): File = withContext(Dispatchers.IO) {
-        require(result.downloadUrl.startsWith("https://")) {
-            "Subtitle download must be https"
-        }
+        // SSRF (audit2 #33): full public-host check incl.
+        // DNS before fetching a provider-supplied URL.
+        require(
+            PublicHostGuard.isPublicHttpsUrl(result.downloadUrl),
+        ) { "Subtitle download host is not public https" }
         val request = Request.Builder()
             .url(result.downloadUrl)
             .header("User-Agent", "Streamora (Android IPTV player)")
             .build()
-        val bytes = PlaybackNet.client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Subtitle download HTTP ${response.code}")
+        val bytes = PlaybackNet.client.newCall(request).awaitResponse()
+            .use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(
+                        "Subtitle download HTTP ${response.code}",
+                    )
+                }
+                // A redirect must not land on the LAN either.
+                require(
+                    PublicHostGuard.isPublicHttpsUrlLiteral(
+                        response.request.url.toString(),
+                    ),
+                ) { "Subtitle redirect host is not public https" }
+                // Bounded streaming read: the 5MB cap applies
+                // DURING the download, not after bytes() has
+                // already buffered an unbounded body.
+                BoundedBody.readBytes(response.body, 5_000_000L)
             }
-            response.body?.let { body ->
-                val bytes = body.bytes()
-                require(bytes.size <= 5_000_000) { "Subtitle file too large" }
-                bytes
-            } ?: throw IllegalStateException("Empty subtitle file")
-        }
         val dir = File(cacheDir, "subtitles").apply { mkdirs() }
         val ext = result.format.lowercase()
             .takeIf { it in setOf("srt", "vtt", "ass", "ssa") } ?: "srt"
-        val safeId = result.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
-        val file = File(dir, "sub_${safeId}_${delayMs}.$ext")
-        if (delayMs != 0L && (ext == "srt" || ext == "vtt")) {
+        val safeId = result.id.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            .take(64).ifBlank { "sub" }
+        // Cache key (audit2 #33): id+delay alone collided
+        // across languages/providers serving the same id.
+        // Language + a short URL digest make each distinct
+        // subtitle its own file.
+        val digest = java.security.MessageDigest
+            .getInstance("SHA-256")
+            .digest(result.downloadUrl.toByteArray(Charsets.UTF_8))
+            .take(6).joinToString("") { "%02x".format(it) }
+        val safeLang = result.language.lowercase()
+            .replace(Regex("[^a-z0-9_-]"), "_").take(12)
+            .ifBlank { "und" }
+        val file = File(
+            dir, "sub_${safeId}_${safeLang}_${digest}_${delayMs}.$ext",
+        )
+        if (delayMs != 0L) {
+            // ASS/SSA delay shifts Dialogue start/end too —
+            // it used to be silently unshifted (audit2 #33).
             val text = decodeSubtitle(bytes)
-            file.writeText(shiftTimestamps(text, delayMs), Charsets.UTF_8)
+            val shifted = if (ext == "ass" || ext == "ssa") {
+                shiftAssTimestamps(text, delayMs)
+            } else {
+                shiftTimestamps(text, delayMs)
+            }
+            file.writeText(shifted, Charsets.UTF_8)
         } else {
             file.writeBytes(bytes)
         }
+        pruneSubtitleCache(dir, keep = file)
         file
+    }
+
+    /** Bounded subtitle cache: newest 40 files, ~20MB total. */
+    internal fun pruneSubtitleCache(dir: File, keep: File? = null) {
+        val files = dir.listFiles()?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return
+        var total = 0L
+        files.forEachIndexed { index, file ->
+            total += file.length()
+            if (file != keep &&
+                (index >= 40 || total > 20L * 1024 * 1024)
+            ) {
+                runCatching { file.delete() }
+            }
+        }
     }
 
     /**
@@ -465,8 +554,52 @@ object SubtitleSearch {
         .replace("&#39;", "'")
         .trim()
 
-    /** Arabic subtitles often arrive CP1256; decode tolerantly. */
+    /**
+     * Arabic subtitles often arrive CP1256; decode tolerantly.
+     * UTF-16 (BOM or NUL-pattern) is detected first — it used
+     * to fall through to CP1256 and come out as garbage
+     * (audit2 #33).
+     */
     fun decodeSubtitle(bytes: ByteArray): String {
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return String(bytes, Charsets.UTF_16LE)
+                    .removePrefix("\uFEFF")
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return String(bytes, Charsets.UTF_16BE)
+                    .removePrefix("\uFEFF")
+            }
+            if (b0 == 0xEF && b1 == 0xBB && bytes.size >= 3 &&
+                (bytes[2].toInt() and 0xFF) == 0xBF
+            ) {
+                return String(bytes, Charsets.UTF_8)
+                    .removePrefix("\uFEFF")
+            }
+        }
+        // BOM-less UTF-16: ASCII-heavy cue text has a NUL in
+        // every second byte, consistently on one side.
+        if (bytes.size >= 100) {
+            val sample = minOf(bytes.size, 2000)
+            var evenNul = 0
+            var oddNul = 0
+            for (i in 0 until sample) {
+                if (bytes[i] == 0.toByte()) {
+                    if (i % 2 == 0) evenNul++ else oddNul++
+                }
+            }
+            val pairs = sample / 2
+            if (oddNul > pairs / 3 && evenNul < pairs / 20) {
+                return String(bytes, Charsets.UTF_16LE)
+                    .removePrefix("\uFEFF")
+            }
+            if (evenNul > pairs / 3 && oddNul < pairs / 20) {
+                return String(bytes, Charsets.UTF_16BE)
+                    .removePrefix("\uFEFF")
+            }
+        }
         val utf8 = String(bytes, Charsets.UTF_8)
         val replacements = utf8.count { it == '\uFFFD' }
         if (replacements == 0) return utf8
@@ -475,26 +608,91 @@ object SubtitleSearch {
         }.getOrDefault(utf8)
     }
 
+    // H:MM:SS,mmm / MM:SS.mmm (VTT short form) cue times.
     private val timeRegex = Regex(
-        """(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})"""
+        """(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{1,3})"""
     )
 
-    /** Shift every SRT/VTT cue timestamp by [delayMs] (clamped at 0). */
+    /**
+     * Shift SRT/VTT cue timestamps by [delayMs] (clamped at
+     * 0). Only timing lines (containing -->) are touched —
+     * a time spoken in dialogue text is not a cue boundary
+     * (audit2 #33). Fraction digits are decimal: .05 is
+     * 50ms, .5 is 500ms.
+     */
     fun shiftTimestamps(text: String, delayMs: Long): String {
         if (delayMs == 0L) return text
-        return timeRegex.replace(text) { match ->
-            val (h, m, s, ms) = match.destructured
-            val total = h.toLong() * 3_600_000 + m.toLong() * 60_000 +
-                s.toLong() * 1_000 + ms.padEnd(3, '0').toLong()
-            val shifted = (total + delayMs).coerceAtLeast(0)
-            val separator = if (match.value.contains('.')) "." else ","
-            "%02d:%02d:%02d%s%03d".format(
-                shifted / 3_600_000,
-                (shifted / 60_000) % 60,
-                (shifted / 1_000) % 60,
-                separator,
-                shifted % 1_000,
-            )
+        val joined = text.lineSequence().joinToString("\n") { line ->
+            if ("-->" !in line) {
+                line
+            } else {
+                timeRegex.replace(line) { match ->
+                    val h = match.groupValues[1]
+                        .toLongOrNull() ?: 0L
+                    val m = match.groupValues[2].toLong()
+                    val sec = match.groupValues[3].toLong()
+                    val ms = match.groupValues[4]
+                        .padEnd(3, '0').toLong()
+                    val total = h * 3_600_000 + m * 60_000 +
+                        sec * 1_000 + ms
+                    val shifted = (total + delayMs)
+                        .coerceAtLeast(0)
+                    val separator =
+                        if (match.value.contains('.')) "." else ","
+                    "%02d:%02d:%02d%s%03d".format(
+                        shifted / 3_600_000,
+                        (shifted / 60_000) % 60,
+                        (shifted / 1_000) % 60,
+                        separator,
+                        shifted % 1_000,
+                    )
+                }
+            }
         }
+        return if (text.endsWith("\n")) joined + "\n" else joined
+    }
+
+    /**
+     * Shift ASS/SSA Dialogue start/end by [delayMs]
+     * (clamped at 0); every other line/field untouched.
+     */
+    fun shiftAssTimestamps(text: String, delayMs: Long): String {
+        if (delayMs == 0L) return text
+        val joined = text.lineSequence().joinToString("\n") { line ->
+            if (!line.trimStart()
+                    .startsWith("Dialogue:", ignoreCase = true)
+            ) {
+                line
+            } else {
+                val prefix = line.substringBefore(':') + ":"
+                val parts = line.substringAfter(':')
+                    .split(',', limit = 10)
+                    .toMutableList()
+                if (parts.size < 10) {
+                    line
+                } else {
+                    for (index in listOf(1, 2)) {
+                        parseAssTime(parts[index])?.let { ms ->
+                            val shifted = (ms + delayMs)
+                                .coerceAtLeast(0)
+                            parts[index] = " " +
+                                formatAssTime(shifted)
+                        }
+                    }
+                    prefix + parts.joinToString(",")
+                }
+            }
+        }
+        return if (text.endsWith("\n")) joined + "\n" else joined
+    }
+
+    private fun formatAssTime(ms: Long): String {
+        val total = ms.coerceAtLeast(0L)
+        return "%d:%02d:%02d.%02d".format(
+            total / 3_600_000L,
+            (total / 60_000L) % 60L,
+            (total / 1_000L) % 60L,
+            (total % 1_000L) / 10L,
+        )
     }
 }

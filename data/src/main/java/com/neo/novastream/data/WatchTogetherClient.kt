@@ -82,10 +82,9 @@ class WatchTogetherClient(
     private var networkListener: ((NetSnapshot) -> Unit)? = null
     private var everConnected = false
     private var lastEmittedStatus = ""
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-        .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
+    // P3: one process-wide client (pool/dispatcher shared);
+    // a fresh OkHttpClient per room leaked threads/pools.
+    private val httpClient = sharedHttpClient
 
     fun connect() {
         stopped = false
@@ -719,5 +718,12 @@ class WatchTogetherClient(
 
         fun mqttPingReq(): ByteArray = byteArrayOf(0xC0.toByte(), 0)
         fun mqttDisconnect(): ByteArray = byteArrayOf(0xE0.toByte(), 0)
+    }
+
+    companion object {
+        private val sharedHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
     }
 }

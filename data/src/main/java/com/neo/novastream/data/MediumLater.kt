@@ -63,15 +63,15 @@ object MediumLater {
         fun pinOf(item: StreamItem): Int =
             pinRank[pinnedKey(profileId, item)] ?: Int.MAX_VALUE
         val comparator = when (sort) {
-            "name" -> compareBy<StreamItem> { it.name.lowercase() }
+            "name" -> compareBy<StreamItem> { CatalogQuery.nameSortKey(it.name) }
             "rating" -> compareByDescending<StreamItem> { it.rating }
-                .thenBy { it.name.lowercase() }
+                .thenBy { CatalogQuery.nameSortKey(it.name) }
             "year" -> compareByDescending<StreamItem> {
                 it.releaseDate.take(4).toIntOrNull() ?: 0
-            }.thenBy { it.name.lowercase() }
+            }.thenBy { CatalogQuery.nameSortKey(it.name) }
             else -> compareByDescending<StreamItem> {
                 addedAtByKey["${it.type}_${it.id}"] ?: it.added
-            }.thenBy { it.name.lowercase() }
+            }.thenBy { CatalogQuery.nameSortKey(it.name) }
         }
         return filtered.sortedWith(
             compareBy<StreamItem> { pinOf(it) }.then(comparator)
@@ -670,7 +670,7 @@ object MediumLater {
             .sortedWith(
                 compareBy<StreamItem> {
                     CatalogQuery.yearOf(it) ?: Int.MAX_VALUE
-                }.thenBy { it.name.lowercase() }
+                }.thenBy { CatalogQuery.nameSortKey(it.name) }
             )
             .take(100)
     }

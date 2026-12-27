@@ -145,6 +145,15 @@ object DataStoreBackup {
         if (previousKeyCount >= 4 && newKeyCount * 2 < previousKeyCount) {
             return false
         }
+        // Audit2 #42: same key count but drastically smaller
+        // payload = emptied lists overwriting a good backup.
+        // A stale-but-complete backup beats a fresh empty one;
+        // legitimate mass deletion simply keeps the older copy.
+        if (previousJson != null && previousJson.length > 4096 &&
+            newJson.length * 2 < previousJson.length
+        ) {
+            return false
+        }
         return true
     }
 

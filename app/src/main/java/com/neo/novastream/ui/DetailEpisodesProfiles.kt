@@ -974,15 +974,31 @@ fun ProfilesScreen(
                         }
                         // Reorder: persisted list order is the
                         // display/switch order everywhere.
+                        // Named actions, not bare arrows
+                        // (audit2 #45).
                         IconButton(
                             onClick = { vm.moveProfile(profile.id, -1) },
                             enabled = profileIndex > 0,
+                            modifier = Modifier.semantics(
+                                mergeDescendants = true,
+                            ) {
+                                contentDescription = L10n.t(
+                                    "Move ${profile.name} up",
+                                )
+                            },
                         ) {
                             Text("↑", style = MaterialTheme.typography.titleMedium)
                         }
                         IconButton(
                             onClick = { vm.moveProfile(profile.id, 1) },
                             enabled = profileIndex < state.profiles.lastIndex,
+                            modifier = Modifier.semantics(
+                                mergeDescendants = true,
+                            ) {
+                                contentDescription = L10n.t(
+                                    "Move ${profile.name} down",
+                                )
+                            },
                         ) {
                             Text("↓", style = MaterialTheme.typography.titleMedium)
                         }

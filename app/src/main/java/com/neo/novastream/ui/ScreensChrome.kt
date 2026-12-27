@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -148,6 +149,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.CatalogQuery
@@ -284,6 +290,20 @@ fun FloatingGlassNav(
             )
             .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
+        // Audit1 #42: unselected tabs were 38dp wide.
+        // Touch width is now 48dp wherever the bar fits it
+        // (GT 6 and most phones), stepping down only on
+        // narrow screens where 6x48 + the selected label
+        // physically cannot fit. The visual pill is
+        // unchanged: unselected pills are transparent, and
+        // the selected pill keeps its exact label width.
+        val touchWidth = when {
+            androidx.compose.ui.platform.LocalConfiguration
+                .current.screenWidthDp >= 390 -> 48.dp
+            androidx.compose.ui.platform.LocalConfiguration
+                .current.screenWidthDp >= 360 -> 44.dp
+            else -> 40.dp
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -311,14 +331,20 @@ fun FloatingGlassNav(
                                     maxWidth = Int.MAX_VALUE,
                                 )
                             )
-                            val iconOnly = 38.dp.roundToPx()
-                            val extra = (placeable.width - iconOnly)
+                            val visualOnly = 38.dp.roundToPx()
+                            val touchOnly = touchWidth.roundToPx()
+                            val extra = (placeable.width - visualOnly)
                                 .coerceAtLeast(0)
-                            val w = iconOnly + (extra *
+                            val visualW = visualOnly + (extra *
                                 progress.value.coerceIn(0f, 1.08f))
                                 .toInt()
+                            val w = maxOf(touchOnly, visualW)
                             layout(w, placeable.height) {
-                                placeable.placeRelative(0, 0)
+                                // Centre the visual pill in
+                                // the wider touch bounds.
+                                placeable.placeRelative(
+                                    (w - visualW) / 2, 0,
+                                )
                             }
                         }
                         .pressBounce(interaction, 0.88f)
@@ -326,15 +352,34 @@ fun FloatingGlassNav(
                         .drawBehind {
                             val a = progress.value.coerceIn(0f, 1f)
                             if (a > 0.01f) {
+                                // Contrast-safe stops: white
+                                // label/icon sit on this pill.
+                                // Inset by the touch expansion
+                                // while morphing so the visual
+                                // pill width is exactly as
+                                // before at every progress.
+                                val inset = (touchWidth - 38.dp)
+                                    .toPx() * (1f - a) / 2f
                                 drawRoundRect(
-                                    brush = NovaColors.accentGradient,
+                                    brush = NovaColors
+                                        .accentGradientContrastSafe,
+                                    topLeft = androidx.compose.ui
+                                        .geometry.Offset(inset, 0f),
+                                    size = androidx.compose.ui
+                                        .geometry.Size(
+                                            size.width - inset * 2f,
+                                            size.height,
+                                        ),
                                     cornerRadius = androidx.compose.ui.geometry
                                         .CornerRadius(size.height / 2f),
                                     alpha = a,
                                 )
                             }
                         }
-                        .semantics {
+                        // One TalkBack node per tab (audit1
+                        // #42): icon + label used to read the
+                        // name twice.
+                        .semantics(mergeDescendants = true) {
                             role = Role.Tab
                             this.selected = selected
                         }
@@ -352,7 +397,7 @@ fun FloatingGlassNav(
                         )
                         Icon(
                             s.icon,
-                            contentDescription = stringResource(s.labelRes),
+                            contentDescription = null,
                             tint = if (selected) Color.White
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
@@ -384,7 +429,14 @@ fun FloatingGlassNav(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.graphicsLayer {
+                        // Arabic/large-font cap: the label
+                        // ellipsizes instead of pushing the
+                        // bar off-screen (audit1 #42).
+                        overflow = androidx.compose.ui.text.style
+                            .TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .widthIn(max = 96.dp)
+                            .graphicsLayer {
                             alpha = progress.value.coerceIn(0f, 1f)
                             translationX = (1f - progress.value) * -10f
                         },
@@ -431,14 +483,23 @@ fun GlassRail(
             Column(
                 modifier = Modifier
                     .pressBounce(interaction, 0.9f)
-                    .semantics {
+                    .heightIn(min = 48.dp)
+                    .semantics(mergeDescendants = true) {
                         role = Role.Tab
                         this.selected = selected
                     }
                     .clip(RoundedCornerShape(18.dp))
                     .background(
-                        if (selected) NovaColors.accentGradient
-                        else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                        if (selected) {
+                            NovaColors.accentGradientContrastSafe
+                        } else {
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Color.Transparent,
+                                ),
+                            )
+                        }
                     )
                     .clickable(interactionSource = interaction, indication = null) {
                         onSelect(s)
@@ -454,7 +515,7 @@ fun GlassRail(
                     )
                     Icon(
                         s.icon,
-                        contentDescription = stringResource(s.labelRes),
+                        contentDescription = null,
                         tint = if (selected) Color.White
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -486,6 +547,8 @@ fun GlassRail(
                     color = if (selected) Color.White
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style
+                        .TextOverflow.Ellipsis,
                 )
             }
         }
@@ -837,7 +900,13 @@ private fun FeaturedGradientText(
     } else {
         letterSpacing
     }
-    Box {
+    // Outline + fill are the same words twice: one
+    // TalkBack read (audit1 #41), pixels unchanged.
+    Box(
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = text
+        },
+    ) {
         Text(
             text,
             color = Color.Unspecified,
@@ -1297,6 +1366,19 @@ fun HeroCarousel(
                     .clickable(interactionSource = interaction, indication = null) {
                         onOpen(item)
                     }
+                    // Ghost neighbours (audit1 #41): peeking
+                    // pages stay tappable/swipeable, but
+                    // TalkBack must not focus their title,
+                    // Play/Details/heart as if they were the
+                    // current card. Only the settled page
+                    // exposes semantics.
+                    .then(
+                        if (page != pagerState.settledPage) {
+                            Modifier.clearAndSetSemantics { }
+                        } else {
+                            Modifier
+                        },
+                    )
             ) {
                 // Orbit Editorial Rail (Mohammed approved
                 // preview 2026-12-27): narrower centre card,
@@ -1825,7 +1907,16 @@ private fun UpdateProgressSection(state: UpdateState) {
                 .fillMaxWidth()
                 .height(9.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.12f)),
+                .background(Color.White.copy(alpha = 0.12f))
+                // TalkBack progress (audit2 #45): the bar
+                // was a plain Box with no range info.
+                .semantics {
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = state.updateProgress
+                            .coerceIn(0, 100).toFloat(),
+                        range = 0f..100f,
+                    )
+                },
         ) {
             Box(
                 modifier = Modifier
@@ -1850,6 +1941,9 @@ private fun UpdateProgressSection(state: UpdateState) {
             style = MaterialTheme.typography.bodySmall,
             color = Color.White,
             fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+            },
         )
         if (installing &&
             state.updateStatus.isNotBlank()
@@ -1940,7 +2034,10 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(NovaColors.accentGradient)
+                            .background(
+                                NovaColors
+                                    .accentGradientContrastSafe,
+                            )
                             .padding(horizontal = 11.dp, vertical = 5.dp),
                     ) {
                         Text(
@@ -1954,8 +2051,11 @@ fun UpdateDialog(vm: AppViewModel, state: UpdateState) {
                 if (state.availableUpdates.size > 1) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Includes " + state.availableUpdates.size +
-                            " updates you missed",
+                        L10n.t(
+                            "Includes " +
+                                state.availableUpdates.size +
+                                " updates you missed",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.Magenta,
                         fontWeight = FontWeight.Bold,

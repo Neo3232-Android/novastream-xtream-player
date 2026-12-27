@@ -42,13 +42,54 @@ jobs:
           fi
           FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
           echo "$FILES"
-          if echo "$FILES" | grep -Eq '^(app/src/main/|app/src/androidTest/|feature/|ui/src/main/|core/src/main/|data/src/main/)'; then
+          if echo "$FILES" | grep -Eq '^(app/|feature/|ui/|core/|data/|baselineprofile/|macrobenchmark/|gradle/|\.github/|config/|build\.gradle\.kts$|settings\.gradle\.kts$|gradle\.properties$)'; then
             echo "ui=true" >> "$GITHUB_OUTPUT"
           else
             echo "ui=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # Audit1 #46: the local preflight (prevention checks, seeded
+  # self-test, version-bump guard) runs in CI as a BLOCKING gate,
+  # so a change that skips the local run cannot merge green and
+  # break the updater. Fast: no Gradle, no SDK.
+  preflight:
+    name: Preflight (blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run preflight
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$EVENT_BEFORE" ] && \
+             git cat-file -e "$EVENT_BEFORE" 2>/dev/null; then
+            export PREFLIGHT_BASE="$EVENT_BEFORE"
+          fi
+          bash .github/scripts/preflight.sh
+
+  # Audit2 #46: Watch Together relay node tests run in CI.
+  # Runner-preinstalled node; no extra action to pin. Blocking:
+  # a relay change that breaks its tests must not merge green.
+  relay:
+    name: Watch Together relay tests (blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Run relay tests
+        working-directory: watch-together-relay/cloudflare
+        run: |
+          node --version
+          npm test
+
   build:
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -89,15 +130,16 @@ jobs:
       # until re-baselined deliberately. Runs before lockfile
       # verification so the baseline is generated even on the
       # run where adding the plugin drifts the lockfiles.
-      - name: Dependency Guard (warning only)
-        continue-on-error: true
+      # Audit1 #46: BLOCKING. The baseline is committed, so an
+      # unexpected dependency/version change fails the build
+      # until deliberately re-baselined.
+      - name: Dependency Guard (blocking)
         run: |
           if [ -f app/dependencies/releaseRuntimeClasspath.txt ]; then
             ./gradlew :app:dependencyGuard --stacktrace
           else
-            echo "::warning::No Dependency Guard baseline committed yet (bootstrap). Generating app/dependencies/ for review/commit; enforcement starts once committed."
-            ./gradlew :app:dependencyGuardBaseline --stacktrace
-            ls -la app/dependencies/
+            echo "::error::Dependency Guard baseline missing; regenerate and commit app/dependencies/ deliberately."
+            exit 1
           fi
 
       - name: Upload Dependency Guard baseline
@@ -112,8 +154,10 @@ jobs:
       # Track E: dependency-lock drift check. Bootstrap-safe: warns
       # and uploads generated lockfiles until they are committed,
       # then fails on any drift. See .github/scripts/verify-locks.sh.
-      - name: Verify Gradle lockfiles (warning only)
-        continue-on-error: true
+      # Audit1 #46: BLOCKING for committed gradle.lockfile drift
+      # (buildscript lockfiles bootstrap-upload until committed;
+      # see verify-locks.sh).
+      - name: Verify Gradle lockfiles (blocking)
         run: bash .github/scripts/verify-locks.sh
 
       - name: Upload generated lockfiles
@@ -165,6 +209,29 @@ jobs:
       # testReleaseUnitTest run.
       - name: Unit tests (blocking, real tests)
         run: ./gradlew :app:testDebugUnitTest :ui:testDebugUnitTest -Pstreamora.blockingTests=true --stacktrace
+
+      # Audit2 #47: Room schemas are exported (exportSchema=true)
+      # and uploaded every run; once committed under data/schemas,
+      # drift fails here instead of silently changing the DB.
+      - name: Verify Room schemas
+        run: |
+          if [ -d data/schemas ] && \
+             git ls-files --error-unmatch data/schemas >/dev/null 2>&1; then
+            git diff --exit-code -- data/schemas
+            test -z "$(git ls-files --others --exclude-standard data/schemas)"
+          else
+            echo "::warning::Room schemas not committed yet (bootstrap); generated schemas uploaded for review/commit."
+            find data/schemas -type f 2>/dev/null || true
+          fi
+
+      - name: Upload Room schemas
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: room-schemas
+          path: data/schemas/**
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Guard tests (warning only)
         continue-on-error: true
@@ -425,6 +492,53 @@ jobs:
             exit 1
           fi
           echo "FFmpeg audio fallback bundled: libffmpegJNI.so (arm64-v8a, armeabi-v7a, x86_64) + LGPL notices" >> "$GITHUB_STEP_SUMMARY"
+
+      # Audit2 #46: merged-manifest snapshot. Library manifests
+      # cannot silently add permissions/exported components:
+      # bootstrap-uploads until config/merged-manifest-snapshot.txt
+      # is committed, then drift fails.
+      - name: Merged manifest snapshot
+        run: |
+          AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort | tail -1)"
+          "$AAPT2" dump xmltree \
+            app/build/outputs/apk/release/app-release.apk \
+            --file AndroidManifest.xml > merged-manifest.xmltree.txt
+          python3 .github/scripts/manifest-snapshot.py \
+            merged-manifest.xmltree.txt \
+            --write merged-manifest-snapshot.txt
+
+      - name: Upload merged manifest snapshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: merged-manifest-snapshot
+          path: |
+            merged-manifest-snapshot.txt
+            merged-manifest.xmltree.txt
+          if-no-files-found: ignore
+          retention-days: 3
+
+      # Audit2 #48: 16 KB page alignment of shipped .so files.
+      # Report-only (upstream FFmpeg binary); warns with facts.
+      - name: 16 KB native alignment report
+        continue-on-error: true
+        run: >-
+          python3 .github/scripts/check-16kb-alignment.py
+          app/build/outputs/apk/release/app-release.apk
+          | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Audit2 #46: keep the R8 mapping so release crashes can be
+      # deobfuscated (with SourceFile/LineNumberTable attributes
+      # in proguard-rules.pro). Short retention: mapping is only
+      # useful while this build is current.
+      - name: Upload R8 mapping
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: r8-mapping
+          path: app/build/outputs/mapping/release/**
+          if-no-files-found: ignore
+          retention-days: 14
 
       # APK size analyzer (quality-tools batch): category +
       # top-file breakdown vs the committed baseline

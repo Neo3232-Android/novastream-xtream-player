@@ -54,6 +54,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -239,7 +241,11 @@ fun WatchTogetherSheet(
                     colors = wtFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp),
+                        .height(64.dp)
+                        .semantics {
+                            contentDescription =
+                                L10n.t("Enter room code")
+                        },
                 )
                 if (joinCode.isNotBlank() &&
                     !WatchTogether.isJoinableRoomCode(joinCode)
@@ -571,7 +577,11 @@ fun WatchTogetherSheet(
                         colors = wtFieldColors(),
                         modifier = Modifier
                             .weight(1f)
-                            .height(58.dp),
+                            .height(58.dp)
+                            .semantics {
+                                contentDescription =
+                                    L10n.t("Message…")
+                            },
                     )
                     val sendInteraction =
                         remember { MutableInteractionSource() }
@@ -755,6 +765,7 @@ private fun WtChip(label: String, modifier: Modifier = Modifier) {
             color = NovaColors.TextSecondary,
             textAlign = TextAlign.Center,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }
@@ -865,6 +876,7 @@ private fun WtMemberCard(name: String, modifier: Modifier = Modifier) {
             color = NovaColors.TextPrimary,
             textAlign = TextAlign.Start,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
         Box(
             Modifier
@@ -1197,6 +1209,7 @@ private fun WtPauseChip(
                 NovaColors.TextPrimary,
             textAlign = TextAlign.Center,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }

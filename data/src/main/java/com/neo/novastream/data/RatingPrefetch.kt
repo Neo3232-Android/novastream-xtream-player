@@ -65,6 +65,20 @@ object RatingPrefetch {
     private val frontQueue = LinkedHashMap<String, StreamItem>()
     private var worker: Job? = null
 
+    /** Profile the queues belong to (audit2 #37): titles
+     *  queued under one profile must not drain (and adopt
+     *  art) under another after a switch. */
+    @Volatile
+    private var queueProfileId: String = ""
+    private val enqueueSeq =
+        java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var lastFrontSeq = 0L
+    @Volatile
+    private var lastTailSeq = 0L
+
+    private const val FRONT_CAP = 1_000
+
     /** A title needs prefetch work only while it has no chip yet:
      *  genre-only backfills stay on the visible path. */
     fun needsWork(item: StreamItem): Boolean {
@@ -119,31 +133,95 @@ object RatingPrefetch {
 
     /** Queue titles for background resolution. [front] puts them
      *  ahead of the catalog tail (the grid the user is looking at
-     *  right now beats titles they may scroll to later). */
-    fun enqueue(items: List<StreamItem>, front: Boolean = false) {
+     *  right now beats titles they may scroll to later).
+     *  [replace] swaps the whole tail (new catalog publish)
+     *  instead of accumulating behind the previous catalog.
+     *  [profileId] scopes the queue: a different profile
+     *  clears everything queued for the old one. */
+    fun enqueue(
+        items: List<StreamItem>,
+        front: Boolean = false,
+        profileId: String = ArtRecordSnapshot.profileId,
+        replace: Boolean = false,
+    ) {
+        // Sequence stamped on the caller's thread: the
+        // launched coroutines below can run out of order,
+        // and a stale browse window must not overwrite a
+        // newer front queue (audit2 #37).
+        val seq = enqueueSeq.incrementAndGet()
         // Off the caller's thread (v1.2.123): browse ahead-prefetch
         // fires on every grid window while scrolling, and filtering
         // 450 titles + rebuilding a multi-thousand-entry queue map
         // on the main thread was scroll/poster jank.
-        scope.launch { enqueueNow(items, front) }
+        scope.launch {
+            enqueueNow(items, front, profileId, replace, seq)
+        }
     }
 
-    private fun enqueueNow(items: List<StreamItem>, front: Boolean) {
+    private fun enqueueNow(
+        items: List<StreamItem>,
+        front: Boolean,
+        profileId: String,
+        replace: Boolean,
+        seq: Long,
+    ) {
         val fresh = items.filter { needsWork(it) }
-        if (fresh.isEmpty()) return
         synchronized(queue) {
-            // Perf audit: a new settled window replaces the
-            // stale front queue instead of appending behind
-            // titles from an old grid/filter.
-            if (front) frontQueue.clear()
-            val target = if (front) frontQueue else queue
-            for (item in fresh) {
-                target.putIfAbsent(ImdbRatings.cacheKey(item), item)
+            if (profileId != queueProfileId) {
+                // Profile switch: old titles (and their
+                // adult/hidden filtering) are not this
+                // catalog's work any more.
+                queueProfileId = profileId
+                queue.clear()
+                frontQueue.clear()
             }
+            if (fresh.isEmpty()) return
+            if (front) {
+                if (seq < lastFrontSeq) return
+                lastFrontSeq = seq
+                // Perf audit: a new settled window replaces
+                // the stale front queue instead of appending
+                // behind titles from an old grid/filter.
+                frontQueue.clear()
+            } else {
+                if (seq < lastTailSeq) return
+                lastTailSeq = seq
+                if (replace) queue.clear()
+            }
+            val target = if (front) frontQueue else queue
+            val other = if (front) queue else frontQueue
+            for (item in fresh) {
+                val key = ImdbRatings.cacheKey(item)
+                // One queue owns a title: front promotion
+                // removes the tail copy and vice versa.
+                other.remove(key)
+                target.putIfAbsent(key, item)
+            }
+            // Bounded accumulation (audit2 #37): repeated
+            // publishes/windows used to grow both queues
+            // without limit. Eldest tail titles drop first.
+            trimQueue(frontQueue, FRONT_CAP)
+            trimQueue(queue, SESSION_CAP)
             if (worker?.isActive != true) {
                 worker = scope.launch { drain() }
             }
         }
+    }
+
+    private fun trimQueue(
+        map: LinkedHashMap<String, StreamItem>,
+        cap: Int,
+    ) {
+        val it = map.entries.iterator()
+        while (map.size > cap && it.hasNext()) {
+            it.next()
+            it.remove()
+        }
+    }
+
+    /** Test/diagnostic visibility into queue bounds. */
+    fun queuedCount(): Int = synchronized(queue) {
+        queue.size + frontQueue.size
     }
 
     /** Wait until posters and visible-card resolves are idle.
@@ -151,24 +229,55 @@ object RatingPrefetch {
      *  one small chunk of rating requests ever overlaps poster
      *  loading, and none start during it (v1.2.123). */
     suspend fun awaitIdle() {
+        // Audit2 #38: was a 120ms poll per waiter. The
+        // background gate wait is signal-driven (bounded);
+        // the Data-saver/visible conditions recheck at 1s,
+        // which is plenty for a background queue.
         while (!gateOpen() ||
             !BackgroundWorkGate.canRunNow() ||
             IdentityMetadata.visiblePending.get() > 0
         ) {
-            delay(120)
+            if (gateOpen() &&
+                IdentityMetadata.visiblePending.get() == 0
+            ) {
+                BackgroundWorkGate.awaitIdle(maxWaitMs = 5_000L)
+            } else {
+                delay(1_000)
+            }
         }
     }
 
     private suspend fun drain() {
         while (true) {
             awaitIdle()
-            val chunk = synchronized(queue) {
+            // Lost-wakeup fix (audit2 #37): the empty check
+            // and worker=null happen under the same lock
+            // enqueue uses to decide whether to start a
+            // worker. Before, an enqueue landing between
+            // "chunk empty" and worker completion saw an
+            // active worker, started none, and its titles
+            // stranded until the next enqueue.
+            val (chunk, profileId) = synchronized(queue) {
                 val source = if (frontQueue.isNotEmpty()) frontQueue else queue
                 val taken = source.values.take(CHUNK)
                 for (item in taken) source.remove(ImdbRatings.cacheKey(item))
-                taken
+                if (taken.isEmpty() &&
+                    queue.isEmpty() && frontQueue.isEmpty()
+                ) {
+                    worker = null
+                }
+                taken to queueProfileId
             }
-            if (chunk.isEmpty()) return
+            if (chunk.isEmpty()) {
+                // Either fully drained (worker cleared
+                // above) or a race refilled a queue: loop
+                // rechecks instead of exiting stranded.
+                val stranded = synchronized(queue) {
+                    queue.isNotEmpty() || frontQueue.isNotEmpty()
+                }
+                if (!stranded) return
+                continue
+            }
             coroutineScope {
                 chunk.map { item ->
                     async {
@@ -186,9 +295,11 @@ object RatingPrefetch {
                             val bundle =
                                 IdentityMetadata.fetch(item)
                             // Batch 6/6: same fetch lands the
-                            // art record too (queue collapse).
+                            // art record too (queue collapse),
+                            // under the profile it was queued
+                            // for — dropped if switched (#37).
                             ArtRecordResolver.adoptFetched(
-                                item, bundle.art,
+                                item, bundle.art, profileId,
                             )
                         }
                     }

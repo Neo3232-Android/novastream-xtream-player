@@ -72,7 +72,7 @@ object Updater {
     private const val PARALLEL_SEGMENTS = 8
     private const val RELEASES_URL =
         "https://api.github.com/repos/Neo3232-Android/" +
-            "streamora-downloads/releases?per_page=30"
+            "streamora-downloads/releases?per_page=100"
     // Current UA (audit item 9): was hardcoded 1.2.61 forever.
     // The ViewModel notes the installed version at init; until
     // then a version-less descriptive UA (never a stale one).
@@ -99,6 +99,23 @@ object Updater {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    // Audit2 #43: the releases API gets its own client with a
+    // hard call timeout — a slow-drip API response must not hang
+    // the update check forever. Downloads keep the client above
+    // (a call timeout there would kill a large slow APK).
+    private val apiClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    // Audit2 #43: ETag revalidation. A 304 does not count against
+    // GitHub's 60/hr unauthenticated budget, so foreground checks
+    // on a shared CGNAT IP stop burning the quota. In-memory only:
+    // process death refetches once, which is correct.
+    @Volatile private var releasesEtag: String = ""
+    @Volatile private var releasesCache: List<ReleaseInfo> = emptyList()
 
     // ---- Pure version logic (unit-tested) ----
 
@@ -244,55 +261,153 @@ object Updater {
         }
     }
 
+    /** Next-page URL from a GitHub Link header; pure + tested. */
+    fun parseLinkNext(
+        linkHeader: String?,
+        allowedHost: String = "api.github.com",
+    ): String? {
+        if (linkHeader.isNullOrBlank()) return null
+        for (part in linkHeader.split(',')) {
+            val match = Regex("""<([^>]+)>\s*;\s*rel="next"""")
+                .find(part.trim()) ?: continue
+            val url = match.groupValues[1]
+            // Pagination must stay on the GitHub API host.
+            val host = runCatching {
+                java.net.URI(url).host?.lowercase()
+            }.getOrNull()
+            if (host == allowedHost &&
+                (url.startsWith("https://") ||
+                    allowedHost != "api.github.com")
+            ) {
+                return url
+            }
+            return null
+        }
+        return null
+    }
+
     /** Fetch releases; empty list on any failure (offline degrades silently). */
     suspend fun fetchReleases(): List<ReleaseInfo> =
         fetchReleasesOutcome().releases
 
-    suspend fun fetchReleasesOutcome(): FetchOutcome =
-        withContext(Dispatchers.IO) {
+    /**
+     * Audit2 #43: paginate (Android releases can hide behind
+     * Windows/iOS tags on page 1), revalidate with ETag (304 is
+     * free against the rate budget), and stop paging once a page
+     * reaches [installedVersion] — older notes are never needed.
+     * At most 3 pages: a hard bound on quota burn per check.
+     */
+    suspend fun fetchReleasesOutcome(
+        installedVersion: String = "",
+        // Test seam (audit2 #47): MockWebServer integration
+        // tests drive pagination/ETag against a local server.
+        baseUrl: String = RELEASES_URL,
+    ): FetchOutcome = withContext(Dispatchers.IO) {
         try {
-            val request = Request.Builder()
-                .url(RELEASES_URL)
-                .header("User-Agent", userAgent())
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val until = rateLimitedUntilMs(
-                        code = response.code,
-                        remaining = response.header("X-RateLimit-Remaining"),
-                        resetEpochSec = response.header("X-RateLimit-Reset"),
-                        retryAfterSec = response.header("Retry-After"),
-                        nowMs = System.currentTimeMillis(),
-                    )
-                    return@use FetchOutcome(
-                        rateLimitedUntilMs = until, failed = true,
-                    )
+            val all = mutableListOf<ReleaseInfo>()
+            var url: String? = baseUrl
+            val allowedHost = runCatching {
+                java.net.URI(baseUrl).host?.lowercase()
+            }.getOrNull() ?: "api.github.com"
+            var page = 0
+            while (url != null && page < 3) {
+                page++
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", userAgent())
+                    .header("Accept", "application/vnd.github+json")
+                if (page == 1 && releasesEtag.isNotBlank()) {
+                    builder.header("If-None-Match", releasesEtag)
                 }
-                val bytes = response.body?.byteStream()?.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (out.size() + read > 4 * 1024 * 1024) {
-                            return@use ByteArray(0)
+                val (outcome, linkNext) = apiClient
+                    .newCall(builder.build())
+                    .execute().use { response ->
+                        when {
+                            response.code == 304 &&
+                                releasesCache.isNotEmpty() ->
+                                FetchOutcome(
+                                    releases = releasesCache,
+                                ) to null
+                            !response.isSuccessful -> FetchOutcome(
+                                rateLimitedUntilMs = rateLimitedUntilMs(
+                                    code = response.code,
+                                    remaining = response.header(
+                                        "X-RateLimit-Remaining",
+                                    ),
+                                    resetEpochSec = response.header(
+                                        "X-RateLimit-Reset",
+                                    ),
+                                    retryAfterSec = response.header(
+                                        "Retry-After",
+                                    ),
+                                    nowMs = System.currentTimeMillis(),
+                                ),
+                                failed = true,
+                            ) to null
+                            else -> {
+                                val bytes = BoundedBody.readString(
+                                    response.body, 4L * 1024 * 1024,
+                                )
+                                if (bytes.isNullOrEmpty()) {
+                                    FetchOutcome(failed = true) to null
+                                } else {
+                                    if (page == 1) {
+                                        releasesEtag = response.header(
+                                            "ETag",
+                                        ).orEmpty()
+                                    }
+                                    FetchOutcome(
+                                        releases = parseReleases(bytes),
+                                    ) to parseLinkNext(
+                                        response.header("Link"),
+                                        allowedHost,
+                                    )
+                                }
+                            }
                         }
-                        out.write(buffer, 0, read)
                     }
-                    out.toByteArray()
-                } ?: return@use FetchOutcome(failed = true)
-                if (bytes.isEmpty()) return@use FetchOutcome(failed = true)
-                FetchOutcome(
-                    releases = parseReleases(bytes.toString(Charsets.UTF_8)),
-                )
+                if (outcome.failed) {
+                    // Page 1 failure = no data; a later page
+                    // failure still serves what we already have.
+                    return@withContext if (all.isEmpty()) {
+                        outcome
+                    } else {
+                        FetchOutcome(releases = all)
+                    }
+                }
+                if (outcome.releases === releasesCache &&
+                    page == 1 && all.isEmpty()
+                ) {
+                    return@withContext outcome
+                }
+                all += outcome.releases
+                val reachedInstalled = installedVersion.isNotBlank() &&
+                    outcome.releases.any {
+                        compareVersions(
+                            it.versionName, installedVersion,
+                        ) <= 0
+                    }
+                url = if (reachedInstalled) null else linkNext
             }
+            val deduped = all.distinctBy { it.tag }
+            if (deduped.isNotEmpty()) {
+                releasesCache = deduped
+            } else {
+                // Never revalidate against an empty cache: a 304
+                // would then strand the check with no data.
+                releasesEtag = ""
+            }
+            FetchOutcome(releases = deduped)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            AppLog.w("updater") {
+                "release check failed: ${e.javaClass.simpleName}"
+            }
             FetchOutcome(failed = true)
         }
     }
+
 
     /** Byte ranges for a parallel download; pure + unit-tested. */
     fun segmentRanges(size: Long, parts: Int): List<LongRange> {
@@ -371,6 +486,52 @@ object Updater {
     }
 
     /**
+     * Audit2 #43: resume is bound to the asset digest. The
+     * sidecar records digest+size+url of the partial on disk;
+     * a re-published asset (same version, new bytes) must never
+     * splice old segments with new ones. Pure + tested.
+     */
+    fun resumeMeta(release: ReleaseInfo): String =
+        listOf(
+            release.apkDigest.lowercase(),
+            release.apkSize.toString(),
+            release.apkUrl,
+        ).joinToString("\n")
+
+    fun resumeMetaMatches(meta: String?, release: ReleaseInfo): Boolean =
+        meta != null && meta.trim() == resumeMeta(release)
+
+    /**
+     * Audit2 #43: 416 means the range start is beyond the file.
+     * Only "already complete" when we hold exactly the asset
+     * size; anything else is a corrupt/foreign partial that
+     * must restart, never loop as success. Pure + tested.
+     */
+    fun rangeNotSatisfiableComplete(
+        existing: Long,
+        apkSize: Long,
+    ): Boolean = apkSize > 0 && existing == apkSize
+
+    /**
+     * Audit2 #43: bytes of the contiguous completed prefix of
+     * parallel segments. When parallel fails, the single-stream
+     * fallback resumes from this prefix instead of re-downloading
+     * the whole APK. Pure + tested.
+     */
+    fun contiguousPrefixBytes(
+        ranges: List<LongRange>,
+        segmentLengths: List<Long>,
+    ): Long {
+        var prefix = 0L
+        for (i in ranges.indices) {
+            val len = ranges[i].last - ranges[i].first + 1
+            if ((segmentLengths.getOrNull(i) ?: 0L) != len) break
+            prefix += len
+        }
+        return prefix
+    }
+
+    /**
      * Download [release]'s APK, RESUMING an interrupted attempt
      * (audit item 9): parallel segment files and the single-
      * stream .part survive process death / cancel / network
@@ -404,6 +565,28 @@ object Updater {
                 if (!f.name.startsWith(target.name)) f.delete()
             }
             val tmp = File(dir, target.name + ".part")
+            // Audit2 #43: partials are bound to this exact asset
+            // (digest+size+url). A re-published asset or a foreign
+            // partial restarts clean instead of splicing bytes.
+            val metaFile = File(dir, target.name + ".part.meta")
+            val hasPartial = tmp.exists() ||
+                segmentFiles(tmp).any { it.exists() }
+            if (hasPartial && !resumeMetaMatches(
+                    runCatching { metaFile.readText() }.getOrNull(),
+                    release,
+                )
+            ) {
+                tmp.delete(); deleteSegments(tmp)
+            }
+            runCatching { metaFile.writeText(resumeMeta(release)) }
+            // Audit2 #43: refuse before burning the connection
+            // when the cache volume cannot hold the APK.
+            if (release.apkSize > 0 &&
+                dir.usableSpace in 1 until release.apkSize
+            ) {
+                AppLog.w("updater") { "not enough storage for update" }
+                return@withContext null
+            }
             if (tmp.exists() && release.apkSize > 0 &&
                 tmp.length() == release.apkSize
             ) {
@@ -417,7 +600,7 @@ object Updater {
                     return@withContext target
                 }
                 // Complete but corrupt: never resume bad bytes.
-                tmp.delete(); deleteSegments(tmp)
+                tmp.delete(); deleteSegments(tmp); metaFile.delete()
             }
             val received = java.util.concurrent.atomic.AtomicLong(0)
             val lastPercent = java.util.concurrent.atomic.AtomicInteger(-1)
@@ -434,6 +617,11 @@ object Updater {
             val parallelOk = release.apkSize > 1024L * 1024 &&
                 downloadParallel(release, tmp, received) { report() }
             if (!parallelOk) {
+                // Audit2 #43: assemble the contiguous completed
+                // segment prefix into .part so the fallback
+                // resumes from it instead of re-downloading the
+                // whole APK (~190% wire before).
+                assembleContiguousPrefix(release, tmp)
                 // Single-stream resumes from the .part length;
                 // received re-seeds inside from disk.
                 if (!downloadSingle(release, tmp, received) { report() }) {
@@ -442,7 +630,8 @@ object Updater {
                 }
             }
             if (!digestMatches(tmp, release)) {
-                tmp.delete(); deleteSegments(tmp)
+                AppLog.w("updater") { "downloaded APK digest mismatch" }
+                tmp.delete(); deleteSegments(tmp); metaFile.delete()
                 return@withContext null
             }
             if (target.exists()) target.delete()
@@ -450,14 +639,44 @@ object Updater {
                 tmp.copyTo(target, overwrite = true)
                 tmp.delete()
             }
-            deleteSegments(tmp)
+            deleteSegments(tmp); metaFile.delete()
             onProgress(100)
             target
         } catch (e: CancellationException) {
             // "Later" / process death: partials stay for resume.
             throw e
         } catch (e: Exception) {
+            AppLog.w("updater") {
+                "update download failed: ${e.javaClass.simpleName}"
+            }
             null
+        }
+    }
+
+    /** Copy completed leading segments into [tmp] as a prefix. */
+    private fun assembleContiguousPrefix(
+        release: ReleaseInfo,
+        tmp: File,
+    ) {
+        if (release.apkSize <= 0) return
+        val ranges = segmentRanges(release.apkSize, PARALLEL_SEGMENTS)
+        val parts = segmentFiles(tmp)
+        val prefix = contiguousPrefixBytes(
+            ranges, parts.map { it.length() },
+        )
+        if (prefix <= 0L || tmp.length() >= prefix) return
+        runCatching {
+            tmp.outputStream().buffered(256 * 1024).use { output ->
+                var copied = 0L
+                for (part in parts) {
+                    if (copied >= prefix) break
+                    part.inputStream().buffered(256 * 1024)
+                        .use { input -> input.copyTo(output, 256 * 1024) }
+                    copied += part.length()
+                }
+            }
+        }.onFailure {
+            AppLog.w("updater") { "prefix assembly failed" }
         }
     }
 
@@ -623,10 +842,24 @@ object Updater {
             }
             client.newCall(builder.build()).execute().use { response ->
                 when {
-                    response.code == HTTP_RANGE_NOT_SATISFIABLE && existing > 0 -> {
-                        // Server says we already hold it all;
-                        // digest check by caller decides.
-                        received.set(existing); report(); true
+                    response.code == HTTP_RANGE_NOT_SATISFIABLE &&
+                        existing > 0 -> {
+                        // Audit2 #43: 416 is only "complete" at
+                        // exactly the asset size (digest check by
+                        // caller decides). Otherwise the partial
+                        // is corrupt/foreign: drop it and restart
+                        // once from zero instead of looping.
+                        if (rangeNotSatisfiableComplete(
+                                existing, release.apkSize,
+                            )
+                        ) {
+                            received.set(existing); report(); true
+                        } else {
+                            tmp.delete()
+                            downloadSingle(
+                                release, tmp, received, report,
+                            )
+                        }
                     }
                     !response.isSuccessful -> false
                     else -> {
@@ -828,7 +1061,11 @@ object Updater {
             out.use { copyWithProgress(file, it, onProgress) }
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            // Audit2 #43: an unchecked update can leave the APK
+            // pending (invisible to the installer) forever.
+            check(resolver.update(uri, values, null, null) > 0) {
+                "could not publish Downloads entry"
+            }
         } catch (e: Exception) {
             runCatching { resolver.delete(uri, null, null) }
             throw e
@@ -872,8 +1109,13 @@ object Updater {
             }
             runCatching<InstallResult> {
                 verifyArchive(context, file)
+                // Audit2 #43: check the volume the APK is staged
+                // on (Downloads/external), not the cache volume.
+                val stageDir = context.getExternalFilesDir(
+                    Environment.DIRECTORY_DOWNLOADS,
+                ) ?: context.cacheDir
                 check(
-                    context.cacheDir.usableSpace > file.length() * 2,
+                    stageDir.usableSpace > file.length() * 2,
                 ) { "not enough storage to install" }
                 val name = if (targetVersion.isBlank()) {
                     "Streamora.apk"
@@ -928,6 +1170,15 @@ object Updater {
                 InstallResult.Launched(-1)
             }.getOrElse { e ->
                 if (e is CancellationException) throw e
+                // Audit2 #43: a name/version/cert mismatch must
+                // not loop forever on the cached file — delete
+                // it so the next tap re-downloads fresh.
+                val msg = e.message.orEmpty()
+                if ("does not match this app" in msg ||
+                    "could not be read" in msg
+                ) {
+                    runCatching { file.delete() }
+                }
                 val reason = e.message?.takeIf {
                     it.isNotBlank()
                 } ?: e.javaClass.simpleName
@@ -971,6 +1222,8 @@ object Updater {
                     context, installedVersion, target,
                 )
             }
+        }.onFailure {
+            AppLog.w("updater") { "installer cleanup failed" }
         }
         runCatching {
             val path = record?.apkPath.orEmpty()
@@ -1077,6 +1330,8 @@ object Updater {
                 Uri.parse("package:" + context.packageName),
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
+        }.onFailure {
+            AppLog.w("updater") { "install permission screen failed" }
         }
     }
 }

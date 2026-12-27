@@ -17,8 +17,21 @@ data class DeepLink(
     val section: String = "",
     /** Live channel id to play when the catalog resolves it. */
     val channelId: String = "",
+    /** When the intent arrived (audit1 #37). 0 = unstamped
+     *  (tests/legacy), treated as fresh. */
+    val receivedAtMs: Long = 0L,
 ) {
+    /**
+     * A link held behind the app-lock/kids PIN (or a slow
+     * catalog) must not fire unexpectedly long after the
+     * tap that created it: past [TTL_MS] it is dropped
+     * instead of navigating/playing on a later unlock.
+     */
+    fun isExpired(nowMs: Long): Boolean =
+        receivedAtMs > 0L && nowMs - receivedAtMs > TTL_MS
+
     companion object {
+        const val TTL_MS = 5L * 60_000L
         const val EXTRA_SECTION = "com.neo.novastream.extra.SECTION"
         const val EXTRA_CHANNEL_ID = "com.neo.novastream.extra.CHANNEL_ID"
 
@@ -28,7 +41,11 @@ data class DeepLink(
         )
 
         /** Pure parse from raw extra values. */
-        fun parse(section: String?, channelId: String?): DeepLink? {
+        fun parse(
+            section: String?,
+            channelId: String?,
+            nowMs: Long = 0L,
+        ): DeepLink? {
             val cleanSection = section?.trim()?.uppercase()
                 ?.takeIf { it in SECTIONS }.orEmpty()
             val cleanChannel = channelId?.trim().orEmpty()
@@ -40,12 +57,14 @@ data class DeepLink(
                     if (cleanChannel.isNotEmpty()) "LIVE" else ""
                 },
                 channelId = cleanChannel,
+                receivedAtMs = nowMs,
             )
         }
 
         fun fromIntent(intent: Intent?): DeepLink? = parse(
             intent?.getStringExtra(EXTRA_SECTION),
             intent?.getStringExtra(EXTRA_CHANNEL_ID),
+            nowMs = System.currentTimeMillis(),
         )
 
         /** Intent extras for opening [section] (shortcuts/notifications). */

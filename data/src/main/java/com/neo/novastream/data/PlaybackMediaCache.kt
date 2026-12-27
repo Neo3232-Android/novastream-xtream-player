@@ -51,11 +51,23 @@ object PlaybackMediaCache {
             ).also { cache = it }
         }
 
-    /** Opaque, credential-free cache key for one request. */
-    fun keyFor(uri: String): String {
+    /**
+     * Opaque, credential-free cache key for one request.
+     * Deferred playback-cache validator: when a content
+     * validator (ETag/Last-Modified+length) is known it joins
+     * the key, so a replaced file at the same URL can never
+     * splice old ranges with new ones. The v2 prefix also
+     * orphans pre-validator entries once (LRU reclaims them).
+     */
+    fun keyFor(uri: String, validator: String = ""): String {
         val digest = MessageDigest.getInstance("SHA-256")
-            .digest(uri.toByteArray(Charsets.UTF_8))
-        return "vod-" + digest.joinToString("") { "%02x".format(it) }
+            .digest(
+                (uri + "\n" + validator)
+                    .toByteArray(Charsets.UTF_8),
+            )
+        return "vod2-" + digest.joinToString("") {
+            "%02x".format(it)
+        }
     }
 
     private val keyFactory = CacheKeyFactory { spec: DataSpec ->

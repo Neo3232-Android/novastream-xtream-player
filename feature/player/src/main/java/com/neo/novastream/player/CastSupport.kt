@@ -51,15 +51,41 @@ class CastOptionsProvider : OptionsProvider {
  * the receiver fetching LAN playlists/segments, so a load
  * failure falls back to that consent gate, never silently.
  */
+/**
+ * Pending cast episode navigation. Deferred process-death
+ * item, safe part: flags expire after 10 minutes so a stale
+ * flag can never hijack a much later episode change (the old
+ * plain booleans lived for the whole process). Full
+ * persistence across process death needs the nav identity
+ * plumbed through the player; documented as deferred.
+ */
+private class ExpiringFlag {
+    @Volatile private var setAtMs = 0L
+    @Volatile private var value = false
+
+    fun get(): Boolean =
+        value && System.currentTimeMillis() - setAtMs < 600_000L
+
+    fun set(next: Boolean) {
+        value = next
+        setAtMs = if (next) System.currentTimeMillis() else 0L
+    }
+}
+
+private val pendingCastFlag = ExpiringFlag()
+private val pendingDlnaFlag = ExpiringFlag()
+
 /** Survives episode change so "cast next episode" can auto-load. */
-@Volatile
-var pendingCastNextEpisode: Boolean = false
+var pendingCastNextEpisode: Boolean
+    get() = pendingCastFlag.get()
+    set(value) = pendingCastFlag.set(value)
 
 /** DLNA cast episode change in flight: the next player screen
  *  re-casts the new episode to the same TV instead of letting
  *  the phone autoplay while the TV keeps the old episode. */
-@Volatile
-var pendingDlnaEpisodeNav: Boolean = false
+var pendingDlnaEpisodeNav: Boolean
+    get() = pendingDlnaFlag.get()
+    set(value) = pendingDlnaFlag.set(value)
 
 /**
  * Single cast owner (structural phase): exactly one of phone,

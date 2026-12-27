@@ -374,3 +374,34 @@ object RecordingPlanner {
         return finished.filter { it in prune }
     }
 }
+
+/**
+ * P3: recording headers must not leak cross-host. HLS segments
+ * commonly live on a CDN host different from the provider host
+ * the headers (Cookie/Authorization/Referer) were meant for.
+ * Same-host requests keep everything; cross-host keeps only
+ * User-Agent. Pure + unit-tested.
+ */
+object RecordingHeaders {
+    private val sensitive = setOf(
+        "authorization", "cookie", "referer", "x-api-key",
+        "x-auth-token", "proxy-authorization",
+    )
+
+    fun hostOf(url: String): String? = runCatching {
+        java.net.URI(url).host?.lowercase()
+    }.getOrNull()
+
+    fun forRequest(
+        url: String,
+        originUrl: String,
+        headers: Map<String, String>,
+    ): Map<String, String> {
+        val host = hostOf(url)
+        val originHost = hostOf(originUrl)
+        if (host != null && host == originHost) return headers
+        return headers.filterKeys { name ->
+            name.lowercase() !in sensitive
+        }
+    }
+}

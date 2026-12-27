@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -73,6 +75,25 @@ data class TrailerStream(
  * videos are rejected outright. Teasers rank far below real trailers.
  */
 object TrailerSearch {
+
+    // Audit2 #42: bounded session caches (search + stream).
+    private const val MAX_CACHE_ENTRIES = 256
+    private const val CACHE_TTL_MS = 30 * 60_000L
+
+    /** Sweep expired, then oldest, until under [max]. Pure-ish. */
+    fun <V> trimTimedCache(
+        cache: MutableMap<String, Pair<Long, V>>,
+        max: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        if (cache.size < max) return
+        cache.entries.removeIf { nowMs - it.value.first >= CACHE_TTL_MS }
+        while (cache.size >= max) {
+            val oldest = cache.entries.minByOrNull { it.value.first }
+                ?: break
+            cache.remove(oldest.key)
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -163,15 +184,42 @@ object TrailerSearch {
     private fun enc(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
-    private fun getText(url: String, http: OkHttpClient = client): String? {
+    private suspend fun getText(
+        url: String,
+        http: OkHttpClient = client,
+    ): String? {
         val request = Request.Builder().url(url).header("User-Agent", UA)
             .header("Accept-Language", "en-US,en;q=0.9").build()
+        val context = currentCoroutineContext()
         return runCatching {
-            http.newCall(request).execute().use { response ->
+            http.newCall(request).awaitResponse().use { response ->
                 if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, 4L * 1024 * 1024)?.takeIf { it.isNotBlank() }
+                else BoundedBody.readString(
+                    response.body, 4L * 1024 * 1024,
+                ) { context.isActive }?.takeIf { it.isNotBlank() }
             }
-        }.getOrNull()
+        }.getOrElse { failure ->
+            if (failure is kotlinx.coroutines.CancellationException) {
+                throw failure
+            }
+            null
+        }
+    }
+
+    /** Bounded timestamped cache (audit2 #34). */
+    private fun <V> pruneCache(
+        cache: java.util.concurrent.ConcurrentHashMap<
+            String, Pair<Long, V>>,
+        maxEntries: Int = 64,
+        ttlMs: Long = 30 * 60_000L,
+    ) {
+        val now = System.currentTimeMillis()
+        cache.entries.removeIf { now - it.value.first > ttlMs }
+        while (cache.size > maxEntries) {
+            val eldest = cache.entries
+                .minByOrNull { it.value.first } ?: break
+            cache.remove(eldest.key, eldest.value)
+        }
     }
 
     /**
@@ -210,8 +258,12 @@ object TrailerSearch {
         try {
             val result = deferred.await()
             if (result.isNotEmpty()) {
+                // Audit2 #42: session caches are capped; expired
+                // entries sweep first, then oldest by timestamp.
+                trimTimedCache(searchCache, MAX_CACHE_ENTRIES)
                 searchCache[cacheKey] =
                     System.currentTimeMillis() to result
+                pruneCache(searchCache)
             }
             return result
         } finally {
@@ -269,11 +321,28 @@ object TrailerSearch {
             // Server-provided id is already a playable candidate:
             // don't hold the loading screen for a full search.
             val searchCapMs = if (serverId.isNotBlank()) 1_800L else 4_000L
-            withTimeoutOrNull(searchCapMs) {
-                while (received < searches.size && found.isEmpty()) {
-                    val parsed = channel.receive()
-                    received++
-                    parsed.forEach { found.putIfAbsent(it.videoId, it) }
+            // Audit2 #34: first NON-EMPTY source used to cancel
+            // the rest, so a junk-only answer (scenes/clips the
+            // ranker rejects) beat a slower official result.
+            // Collect until a candidate actually passes ranking,
+            // then a short grace window for a better source,
+            // bounded by the same overall cap.
+            val deadline = System.currentTimeMillis() + searchCapMs
+            var graceDeadline = Long.MAX_VALUE
+            while (received < searches.size) {
+                val now = System.currentTimeMillis()
+                val waitMs = minOf(deadline, graceDeadline) - now
+                if (waitMs <= 0) break
+                val parsed = withTimeoutOrNull(waitMs) {
+                    channel.receive()
+                } ?: break
+                received++
+                parsed.forEach { found.putIfAbsent(it.videoId, it) }
+                if (graceDeadline == Long.MAX_VALUE &&
+                    rankTrailers(found.values.toList(), title, year)
+                        .isNotEmpty()
+                ) {
+                    graceDeadline = System.currentTimeMillis() + 600L
                 }
             }
             searches.forEach { it.cancel() }
@@ -423,8 +492,10 @@ object TrailerSearch {
                 }
             }
             if (!raced.isNullOrEmpty()) {
+                trimTimedCache(streamCache, MAX_CACHE_ENTRIES)
                 streamCache[videoId] =
                     System.currentTimeMillis() to raced
+                pruneCache(streamCache)
                 return@withContext raced
             }
 
@@ -476,6 +547,7 @@ object TrailerSearch {
             if (fallbackResult.isNotEmpty()) {
                 streamCache[videoId] =
                     System.currentTimeMillis() to fallbackResult
+                pruneCache(streamCache)
             }
             fallbackResult
         }
@@ -545,11 +617,11 @@ object TrailerSearch {
     @Volatile
     private var visitorData: String = ""
 
-    private fun fetchInnerTube(
+    private suspend fun fetchInnerTube(
         spec: InnerTubeClient,
         videoId: String,
     ): List<TrailerStream> {
-        fun call(withVisitor: String): String? {
+        suspend fun call(withVisitor: String): String? {
             val body = buildJsonObject {
                 putJsonObject("context") {
                     putJsonObject("client") {
@@ -589,12 +661,23 @@ object TrailerSearch {
             val request = builder
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build()
+            val context = currentCoroutineContext()
             return runCatching {
-                streamClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null
-                    else BoundedBody.readString(response.body, 4L * 1024 * 1024)
+                streamClient.newCall(request).awaitResponse()
+                    .use { response ->
+                        if (!response.isSuccessful) null
+                        else BoundedBody.readString(
+                            response.body, 4L * 1024 * 1024,
+                        ) { context.isActive }
+                    }
+            }.getOrElse { failure ->
+                if (failure is
+                    kotlinx.coroutines.CancellationException
+                ) {
+                    throw failure
                 }
-            }.getOrNull()
+                null
+            }
         }
 
         var text = call(visitorData) ?: return emptyList()
@@ -635,7 +718,17 @@ object TrailerSearch {
      * URLs (403) reaching the player. Never logs URLs.
      */
     private suspend fun probeAttempt(attempt: TrailerStream): Boolean {
-        fun probe(url: String): Boolean = runCatching {
+        suspend fun probe(url: String): Boolean {
+            // SSRF (audit2 #34): stream URLs come from
+            // third-party payloads; never probe the LAN.
+            // Full DNS check on IO before connecting.
+            if (!withContext(Dispatchers.IO) {
+                    PublicHostGuard.isPublicHttpsUrl(url)
+                }
+            ) {
+                return false
+            }
+            return runCatching {
             // Tiny bounded range + issuing client's UA: exactly
             // how the chunked player source fetches, without
             // pulling a megabyte just to say yes (v1.2.104).
@@ -645,16 +738,33 @@ object TrailerSearch {
                 .header("User-Agent", attempt.userAgent ?: UA)
                 .header("Range", "bytes=0-65535")
                 .build()
-            probeClient.newCall(request).execute().use { response ->
-                if (response.code != 200 && response.code != 206) {
-                    false
-                } else {
-                    val stream = response.body?.byteStream()
-                    val first = stream?.read() ?: -1
-                    first >= 0
+            probeClient.newCall(request).awaitResponse()
+                .use { response ->
+                    // Redirects must not land on the LAN.
+                    if (!PublicHostGuard.isPublicHttpsUrlLiteral(
+                            response.request.url.toString(),
+                        )
+                    ) {
+                        false
+                    } else if (
+                        response.code != 200 && response.code != 206
+                    ) {
+                        false
+                    } else {
+                        val stream = response.body?.byteStream()
+                        val first = stream?.read() ?: -1
+                        first >= 0
+                    }
                 }
+            }.getOrElse { failure ->
+                if (failure is
+                    kotlinx.coroutines.CancellationException
+                ) {
+                    throw failure
+                }
+                false
             }
-        }.getOrDefault(false)
+        }
         // Video and audio probed in parallel, not one after another.
         return supervisorScope {
             val video = async(Dispatchers.IO) { probe(attempt.videoUrl) }
@@ -682,9 +792,9 @@ object TrailerSearch {
         val streaming = root["streamingData"] as? JsonObject
             ?: return emptyList()
         val adaptive = (streaming["adaptiveFormats"] as? JsonArray)
-            ?.mapNotNull { it as? JsonObject }.orEmpty()
+            ?.take(100)?.mapNotNull { it as? JsonObject }.orEmpty()
         val muxedFormats = (streaming["formats"] as? JsonArray)
-            ?.mapNotNull { it as? JsonObject }.orEmpty()
+            ?.take(50)?.mapNotNull { it as? JsonObject }.orEmpty()
 
         fun height(obj: JsonObject): Int =
             longField(obj, "height").toInt().takeIf { it > 0 }
@@ -772,8 +882,8 @@ object TrailerSearch {
     }
 
     private fun validStreamUrl(url: String): Boolean =
-        url.startsWith("https://") && url.length in 12..8192 &&
-            ' ' !in url && '"' !in url
+        url.length in 12..8192 && ' ' !in url && '"' !in url &&
+            PublicHostGuard.isPublicHttpsUrlLiteral(url)
 
     private fun heightOf(label: String, resolution: String = ""): Int {
         Regex("""(\d{3,4})p""").find(label)?.groupValues?.getOrNull(1)
@@ -816,7 +926,9 @@ object TrailerSearch {
         val audio = adaptive.filter {
             strField(it, "type").startsWith("audio/mp4") &&
                 validStreamUrl(strField(it, "url"))
-        }.maxByOrNull { longField(it, "bitrate") }
+        }.minByOrNull {
+            kotlin.math.abs(longField(it, "bitrate") - 128_000L)
+        }
         val videoHeight = video?.let {
             heightOf(strField(it, "qualityLabel"), strField(it, "resolution"))
         } ?: 0
@@ -829,22 +941,35 @@ object TrailerSearch {
             )
         }
 
+        // 480..720 only (Mohammed's trailer rule, audit2
+        // #34): a lone 144p/1080p muxed format used to be
+        // added anyway because maxByOrNull still returns it.
         val muxed = (root["formatStreams"] as? JsonArray)
             ?.mapNotNull { it as? JsonObject }.orEmpty()
             .filter {
                 strField(it, "type").startsWith("video/mp4") &&
-                    validStreamUrl(strField(it, "url"))
+                    validStreamUrl(strField(it, "url")) &&
+                    heightOf(
+                        strField(it, "qualityLabel"),
+                        strField(it, "resolution"),
+                    ) in 480..720
             }
-            .maxByOrNull {
-                val height = heightOf(
-                    strField(it, "qualityLabel"), strField(it, "resolution"),
+            .minByOrNull {
+                kotlin.math.abs(
+                    heightOf(
+                        strField(it, "qualityLabel"),
+                        strField(it, "resolution"),
+                    ) - 480,
                 )
-                if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
             }
         if (muxed != null) {
             attempts += TrailerStream(
                 videoUrl = strField(muxed, "url"),
                 qualityLabel = strField(muxed, "qualityLabel"),
+                height = heightOf(
+                    strField(muxed, "qualityLabel"),
+                    strField(muxed, "resolution"),
+                ),
             )
         }
 
@@ -894,7 +1019,9 @@ object TrailerSearch {
             if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
         }
         val audio = audios.filter { isMp4(it) }
-            .maxByOrNull { longField(it, "bitrate") }
+            .minByOrNull {
+                kotlin.math.abs(longField(it, "bitrate") - 128_000L)
+            }
         val adaptiveHeight = adaptiveVideo?.let { pipedHeight(it) } ?: 0
         if (adaptiveVideo != null && audio != null &&
             adaptiveHeight in 480..720
@@ -908,15 +1035,14 @@ object TrailerSearch {
         }
 
         val muxed = videos.filter {
-            strField(it, "videoOnly") != "true" && isMp4(it)
-        }.maxByOrNull {
-            val height = pipedHeight(it)
-            if (height in 480..720) -kotlin.math.abs(height - 480) else Int.MIN_VALUE
-        }
+            strField(it, "videoOnly") != "true" && isMp4(it) &&
+                pipedHeight(it) in 480..720
+        }.minByOrNull { kotlin.math.abs(pipedHeight(it) - 480) }
         if (muxed != null) {
             attempts += TrailerStream(
                 videoUrl = strField(muxed, "url"),
                 qualityLabel = strField(muxed, "quality"),
+                height = pipedHeight(muxed),
             )
         }
 
@@ -931,7 +1057,9 @@ object TrailerSearch {
         return attempts.distinctBy { it.videoUrl }
     }
 
-    private fun oEmbed(videoId: String): Pair<String, String>? {
+    private suspend fun oEmbed(
+        videoId: String,
+    ): Pair<String, String>? {
         val body = getText(
             "https://www.youtube.com/oembed?url=" +
                 enc("https://www.youtube.com/watch?v=$videoId") + "&format=json"
@@ -954,7 +1082,7 @@ object TrailerSearch {
         val array = runCatching {
             JsonUtil.json.parseToJsonElement(body) as? JsonArray
         }.getOrNull() ?: return emptyList()
-        return array.mapNotNull { el ->
+        return array.take(100).mapNotNull { el ->
             val obj = el as? JsonObject ?: return@mapNotNull null
             val type = (obj["type"] as? JsonPrimitive)?.content.orEmpty()
             if (type.isNotBlank() && type != "video") return@mapNotNull null
@@ -1041,23 +1169,44 @@ object TrailerSearch {
                 return if (candidate.fromServer) 10.0 else null
             }
             if (rejectPhrases.any { it in text }) return null
+            // Spoof guards (audit2 #34): "unofficial" anywhere,
+            // or a fan/reaction channel, must not collect the
+            // official/studio bonuses below.
+            if ("unofficial" in text || "unofficial" in channel) {
+                return null
+            }
+            val fanChannel = listOf(
+                "fan", "reaction", "review", "explained",
+            ).any { it in channel }
             val candidateTokens = CatalogQuery.titleKey(candidate.title)
                 .split(' ').toSet()
             val mentioned = titleTokens.count { it in candidateTokens }
             if (titleTokens.isNotEmpty() && mentioned == 0) return null
             var score = 0.0
-            if ("official trailer" in text) score += 100.0
-            else {
-                if ("official" in text) score += 40.0
+            if ("official trailer" in text && !fanChannel) {
+                score += 100.0
+            } else {
+                if ("official" in text && !fanChannel) score += 40.0
                 if ("trailer" in text) score += 50.0
             }
             if ("teaser" in text) score -= 60.0
             if (titleTokens.isNotEmpty()) {
                 score += 30.0 * mentioned / titleTokens.size
             }
-            if (year != null && year.toString() in text) score += 10.0
-            if (studioChannels.any { it in channel }) score += 40.0
-            else if (trailerChannels.any { it in channel }) score += 12.0
+            // Year as a standalone token: "12024" or a
+            // runtime "2024p" must not claim the year bonus.
+            if (year != null &&
+                Regex("(?<!\\d)$year(?!\\d)").containsMatchIn(text)
+            ) {
+                score += 10.0
+            }
+            if (!fanChannel &&
+                studioChannels.any { it in channel }
+            ) {
+                score += 40.0
+            } else if (trailerChannels.any { it in channel }) {
+                score += 12.0
+            }
             when {
                 candidate.durationSecs in 45..240 -> score += 10.0
                 candidate.durationSecs in 1..44 -> score -= 15.0

@@ -153,19 +153,26 @@ fun AppViewModel.installedVersion(): String = runCatching {
  * this round (consumed once); installing/confirmation returns
  * false so the update dialog stays reachable for recovery.
  */
-private fun AppViewModel.surfaceInstallResult(): Boolean {
-    // Proven-success installer cleanup before the record
-    // is consumed (cancel/failure keeps APK for retry).
-    runCatching {
-        Updater.cleanupInstalledUpdate(
-            getApplication<Application>(), installedVersion(),
-        )
-    }
-    val message = runCatching {
-        InstallStatusStore.consumeMessage(
-            getApplication<Application>(), installedVersion(),
-        )
-    }.getOrNull() ?: return false
+private suspend fun AppViewModel.surfaceInstallResult(): Boolean {
+    // Audit2 #43: cleanup (MediaStore query/delete) and the
+    // install-record read run off Main, never on the foreground
+    // check path.
+    val message = withContext(Dispatchers.IO) {
+        // Proven-success installer cleanup before the record
+        // is consumed (cancel/failure keeps APK for retry).
+        runCatching {
+            Updater.cleanupInstalledUpdate(
+                getApplication<Application>(), installedVersion(),
+            )
+        }.onFailure {
+            AppLog.w("updater") { "installer cleanup failed" }
+        }
+        runCatching {
+            InstallStatusStore.consumeMessage(
+                getApplication<Application>(), installedVersion(),
+            )
+        }.getOrNull()
+    } ?: return false
     _updateState.update {
         it.copy(updateProgress = -1, updateStatus = message)
     }
@@ -215,6 +222,15 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
         }
         return
     }
+    // Audit2 #43: seed the in-memory de-dupe from the persisted
+    // last check (written every check, previously never read), so
+    // a process restart inside the de-dupe window does not burn
+    // another GitHub request.
+    if (!manual && lastAutoUpdateCheckMs == 0L) {
+        lastAutoUpdateCheckMs = runCatching {
+            store.updateLastCheck.first()
+        }.getOrDefault(0L)
+    }
     if (!UpdaterFlow.autoCheckDue(
             manual, now, lastAutoUpdateCheckMs,
         )
@@ -222,7 +238,9 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     if (!manual) lastAutoUpdateCheckMs = now
     _updateState.update { it.copy(updateChecking = true) }
     try {
-        val outcome = Updater.fetchReleasesOutcome()
+        val outcome = Updater.fetchReleasesOutcome(
+            installedVersion(),
+        )
         if (outcome.rateLimitedUntilMs > now) {
             updateRateLimitedUntilMs = outcome.rateLimitedUntilMs
         }

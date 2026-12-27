@@ -80,7 +80,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
     )
     val glowAlpha by transition.animateFloat(
         initialValue = 0.35f,
-        targetValue = if (lively) 0.65f else 0.4f,
+        targetValue = if (lively) 0.65f else 0.35f,
         animationSpec = infiniteRepeatable(
             tween(2_600, easing = LinearEasing), RepeatMode.Reverse,
         ),

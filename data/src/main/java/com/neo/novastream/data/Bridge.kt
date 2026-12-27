@@ -98,17 +98,20 @@ object BridgeCrypto {
 
     fun formatPairingCode(code: String): String {
         val normalized = normalizeCode(code)
-        return if (normalized.length == 12) {
-            "${normalized.substring(0, 4)}-" +
-                "${normalized.substring(4, 8)}-" +
-                normalized.substring(8, 12)
+        // 12-char codes today; 16-char accepted so a future
+        // stronger code (deferred vault derivation) joins
+        // without an app update on the receiving device.
+        return if (normalized.length == 12 ||
+            normalized.length == 16
+        ) {
+            normalized.chunked(4).joinToString("-")
         } else {
             normalized
         }
     }
 
     fun isValidPairingCode(code: String): Boolean =
-        normalizeCode(code).length == 12
+        normalizeCode(code).length in setOf(12, 16)
 
     fun sha256Hex(text: String): String =
         MessageDigest.getInstance("SHA-256")
@@ -128,9 +131,18 @@ object BridgeCrypto {
         val key: SecretKeySpec,
     )
 
+    // PBKDF2 210k iterations per sync is real CPU; cache the
+    // last derived identity keyed by the code hash (the code
+    // itself is already held in memory by the sync layer).
+    @Volatile private var cachedIdentityKey: String = ""
+    @Volatile private var cachedIdentity: Identity? = null
+
     fun deriveIdentity(code: String): Identity {
         val normalized = normalizeCode(code)
         require(normalized.length >= 12) { "pairing code too short" }
+        val cacheKey = sha256Hex("identity-cache:$normalized")
+        cachedIdentity?.takeIf { cachedIdentityKey == cacheKey }
+            ?.let { return it }
         val vaultId = sha256Hex("streamora-bridge-v1:vault:$normalized")
         val writeToken = sha256Hex("streamora-bridge-v1:write:$normalized")
         val spec = PBEKeySpec(
@@ -145,11 +157,14 @@ object BridgeCrypto {
         } finally {
             spec.clearPassword()
         }
-        return Identity(
+        val identity = Identity(
             vaultId = vaultId,
             writeToken = writeToken,
             key = SecretKeySpec(keyBytes, "AES"),
         )
+        cachedIdentityKey = cacheKey
+        cachedIdentity = identity
+        return identity
     }
 
     fun assertClean(value: JsonElement, path: String = "") {

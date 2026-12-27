@@ -195,7 +195,30 @@ fun MultiViewScreen(
     var audioFollowsFocus by remember(profileId) {
         mutableStateOf(true)
     }
-    LaunchedEffect(profileId, maxSlots) {
+    // Ordered saves (audit2 #40): rapid slot edits used
+    // to race independent DataStore writes, so an older
+    // state could land last and resurrect on next open.
+    val saveMutex = remember {
+        kotlinx.coroutines.sync.Mutex()
+    }
+    fun update(next: MultiViewState) {
+        val normalized = next.normalized()
+        multiState = normalized
+        scope.launch {
+            saveMutex.lock()
+            try {
+                store.saveMultiViewState(profileId, normalized)
+            } finally {
+                saveMutex.unlock()
+            }
+        }
+    }
+
+    // Load ONCE per profile (audit2 #40): keying this on
+    // maxSlots reloaded the saved state whenever the
+    // account limit resolved, overwriting edits made in
+    // the meantime.
+    LaunchedEffect(profileId) {
         val saved = store.multiViewStates.first()[profileId]
         audioFollowsFocus =
             store.multiViewAudioFollow.first()[profileId] ?: true
@@ -209,6 +232,18 @@ fun MultiViewScreen(
                     loaded.normalized()
                 }
             }
+    }
+    // If the limit later shrinks below the open layout,
+    // cap the layout in place — slots/focus preserved,
+    // no reload, and NOT saved: a temporary budget dip
+    // must not permanently shrink the saved layout.
+    LaunchedEffect(maxSlots, multiState?.layout) {
+        val currentState = multiState ?: return@LaunchedEffect
+        if (currentState.layout.slots > maxSlots) {
+            multiState = currentState.withLayout(
+                MultiViewLayout.forMaxSlots(maxSlots),
+            ).normalized()
+        }
     }
     val current = multiState
     // Register occupied slots in the connection budget so
@@ -226,13 +261,6 @@ fun MultiViewScreen(
             )
         }
     }
-    fun update(next: MultiViewState) {
-        multiState = next.normalized()
-        scope.launch {
-            store.saveMultiViewState(profileId, next)
-        }
-    }
-
     var pickerSlot by remember { mutableStateOf<Int?>(null) }
     val favoriteIds = remember(state.favorites, profileId) {
         vm.favoriteLiveIds()
@@ -307,10 +335,16 @@ fun MultiViewScreen(
                     selected = audioFollowsFocus,
                     onClick = {
                         audioFollowsFocus = !audioFollowsFocus
+                        val follow = audioFollowsFocus
                         scope.launch {
-                            store.saveMultiViewAudioFollow(
-                                profileId, audioFollowsFocus,
-                            )
+                            saveMutex.lock()
+                            try {
+                                store.saveMultiViewAudioFollow(
+                                    profileId, follow,
+                                )
+                            } finally {
+                                saveMutex.unlock()
+                            }
                         }
                     },
                 )
@@ -641,6 +675,29 @@ private fun MultiViewPlayer(
             }
     }
     SideEffect { player.volume = gain }
+    // Background (audit2 #40): four slot players kept
+    // streaming (and burning connections) while the app
+    // was backgrounded. ON_STOP pauses every slot;
+    // ON_START resumes — slots are always meant to play
+    // while this screen is open. PiP fires neither.
+    val lifecycleOwner =
+        androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(player, lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver {
+                _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP ->
+                    player.playWhenReady = false
+                androidx.lifecycle.Lifecycle.Event.ON_START ->
+                    player.playWhenReady = true
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     DisposableEffect(player) {
         onDispose { player.release() }
     }
@@ -670,12 +727,12 @@ private fun MultiViewPicker(
         channels
             .filter {
                 needle.isEmpty() ||
-                    it.name.lowercase().contains(needle)
+                    com.neo.novastream.data.CatalogQuery.nameSortKey(it.name).contains(needle)
             }
             .sortedWith(
                 compareByDescending<StreamItem> {
                     it.id in favoriteIds
-                }.thenBy { it.name.lowercase() },
+                }.thenBy { com.neo.novastream.data.CatalogQuery.nameSortKey(it.name) },
             )
             .take(200)
     }

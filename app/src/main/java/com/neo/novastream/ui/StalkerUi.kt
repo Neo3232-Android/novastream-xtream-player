@@ -86,13 +86,13 @@ class StalkerClient(
     private val mac: String = StalkerPortal.normalizeMac(mac)
         ?: throw StalkerException("Enter a valid MAC address.")
     private val mutex = Mutex()
-    private var endpoint: String = ""
-    private var token: String = ""
+    // P3: written under mutex, read outside it in call() —
+    // volatile so a re-handshake is never read stale/torn.
+    @Volatile private var endpoint: String = ""
+    @Volatile private var token: String = ""
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    // P3: shared client; per-profile clients leaked pools.
+    private val http = sharedHttp
 
     /** Headers playback/capture should send with a created link. */
     fun playHeaders(): Map<String, String> {
@@ -198,8 +198,17 @@ class StalkerClient(
             descriptor.headers.forEach { (name, value) ->
                 builder.header(name, value)
             }
+            val call = http.newCall(builder.build())
+            // P3: coroutine cancellation cancels the HTTP call,
+            // not just the wait for it.
+            val job = kotlinx.coroutines.currentCoroutineContext()[
+                kotlinx.coroutines.Job
+            ]
+            val registration = job?.invokeOnCompletion { cause ->
+                if (cause != null) call.cancel()
+            }
             try {
-                http.newCall(builder.build()).execute().use { reply ->
+                call.execute().use { reply ->
                     val source = reply.body?.source()
                         ?: return@use ""
                     // Bounded read: a portal reply is JSON, never
@@ -222,6 +231,8 @@ class StalkerClient(
                     "Could not reach the portal. Check the " +
                         "address and try again.",
                 )
+            } finally {
+                registration?.dispose()
             }
         }
         return StalkerPortal.parseEnvelope(body)
@@ -235,13 +246,20 @@ class StalkerClient(
         )
 
     suspend fun catalog(): Catalog {
-        val account = runCatching { profile() }.getOrNull()
+        val account = runCatching { profile() }
+            .recoverCatching {
+                if (it is CancellationException) throw it
+                null
+            }.getOrNull()
         val genres = runCatching {
             StalkerPortal.parseGenres(
                 call { ep, tok ->
                     StalkerPortal.genresRequest(ep, mac, tok)
                 },
             )
+        }.recoverCatching {
+            if (it is CancellationException) throw it
+            emptyList()
         }.getOrDefault(emptyList())
         val channels = StalkerPortal.parseChannels(
             call { ep, tok ->
@@ -264,7 +282,7 @@ class StalkerClient(
                     type = ContentType.LIVE,
                 )
             }
-            .sortedBy { it.name.lowercase() }
+            .sortedBy { com.neo.novastream.data.CatalogQuery.nameSortKey(it.name) }
         val live = channels.map { channel ->
             channel.toStreamItem().copy(
                 // cmd rides encrypted at rest via Store; the
@@ -315,6 +333,10 @@ class StalkerClient(
 
     private companion object {
         const val MAX_BODY_BYTES = 32L * 1024 * 1024
+        private val sharedHttp = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
     }
 }
 

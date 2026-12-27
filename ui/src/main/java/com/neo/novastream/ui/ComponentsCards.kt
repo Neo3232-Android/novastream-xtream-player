@@ -67,11 +67,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.StreamItem
@@ -712,6 +713,8 @@ fun SectionHeader(
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,
+            // Heading navigation for TalkBack (audit2 #45).
+            modifier = Modifier.semantics { heading() },
         )
     }
 }
@@ -721,13 +724,19 @@ fun SectionHeader(
  *  draw/graphicsLayer phase so it stays smooth and never looks frozen. */
 @Composable
 fun StartupSplash() {
+    // Reduce motion: static splash frame, no infinite
+    // ring/pulse/flow (audit2 #45).
+    val reduceMotion = AnimationPrefs.reduceMotion
     val transition = rememberInfiniteTransition(label = "splash")
-    val rotation by transition.animateFloat(0f, 360f,
+    val rotationAnim by transition.animateFloat(0f, 360f,
         infiniteRepeatable(tween(1400, easing = androidx.compose.animation.core.LinearEasing)), label = "ring")
-    val pulse by transition.animateFloat(0.94f, 1.05f,
+    val pulseAnim by transition.animateFloat(0.94f, 1.05f,
         infiniteRepeatable(tween(900), repeatMode = androidx.compose.animation.core.RepeatMode.Reverse), label = "pulse")
-    val flow by transition.animateFloat(0f, 1f,
+    val flowAnim by transition.animateFloat(0f, 1f,
         infiniteRepeatable(tween(1200, easing = androidx.compose.animation.core.LinearEasing)), label = "flow")
+    val rotation = if (reduceMotion) 0f else rotationAnim
+    val pulse = if (reduceMotion) 1f else pulseAnim
+    val flow = if (reduceMotion) 0.5f else flowAnim
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, tween(450)) }
     Box(Modifier.fillMaxSize().background(Brush.radialGradient(
@@ -766,7 +775,7 @@ fun StartupSplash() {
 @Composable
 fun LoadingState(message: String = "Loading…") {
     val transition = rememberInfiniteTransition(label = "logoPulse")
-    val pulse by transition.animateFloat(
+    val pulseAnim by transition.animateFloat(
         initialValue = 0.84f,
         targetValue = 1.14f,
         animationSpec = infiniteRepeatable(
@@ -775,6 +784,9 @@ fun LoadingState(message: String = "Loading…") {
         ),
         label = "pulse",
     )
+    // Reduce motion: still logo (the progress indicator
+    // remains as status feedback).
+    val pulse = if (AnimationPrefs.reduceMotion) 1f else pulseAnim
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             NovaLogo(

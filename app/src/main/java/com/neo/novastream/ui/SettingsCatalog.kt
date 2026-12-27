@@ -121,6 +121,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                     fontWeight = FontWeight.ExtraBold,
                     color = NovaColors.Cyan,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.width(6.dp))
                 Icon(
@@ -254,6 +255,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                     fontWeight = FontWeight.SemiBold,
                     color = NovaColors.TextSecondary,
                     maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
             }
         }

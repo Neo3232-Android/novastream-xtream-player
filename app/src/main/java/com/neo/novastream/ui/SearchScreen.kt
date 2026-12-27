@@ -706,8 +706,8 @@ fun SearchScreen(
             value = withContext(Dispatchers.Default) {
                 // Rating caches copied once per search, not once per
                 // section; hidden keys likewise computed once above.
-                val imdbCache = com.neo.novastream.data.ImdbRatings.resolved.toMap()
-                val tmdbCache = com.neo.novastream.data.TmdbRatings.resolved.toMap()
+                val imdbCache = com.neo.novastream.data.ImdbRatings.resolved.snapshotMap()
+                val tmdbCache = com.neo.novastream.data.TmdbRatings.resolved.snapshotMap()
 
                 fun pool(
                     items: List<StreamItem>,

@@ -33,6 +33,13 @@ android {
     }
 }
 
+// Audit2 #47: exported Room schemas land in data/schemas and are
+// diff-checked in CI once committed; a silent schema change can
+// no longer ship without review.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)

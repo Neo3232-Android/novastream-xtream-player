@@ -5,7 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -29,7 +31,14 @@ object ChannelLogos {
     /** normalized channel name -> logo URL ("" = known miss). */
     val resolved = ShardedSnapshotMap<String>()
 
-    @Volatile var persist: ((Map<String, String>) -> Unit)? = null
+    /** Lazy persist signal (audit1 #34): the saver
+     *  snapshots [resolved] itself when it writes, instead
+     *  of a whole-map copy on every logo resolution. */
+    @Volatile var persist: (() -> Unit)? = null
+
+    /** Session bound (audit2 #41), matching Store's cap. */
+    const val MAX_ENTRIES = 5_000
+    private const val MAX_IN_FLIGHT = 2_000
     @Volatile private var appContext: Context? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -37,7 +46,10 @@ object ChannelLogos {
     private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
 
     @Volatile private var index: Map<String, String>? = null
-    @Volatile private var indexLoading = false
+    // Audit2 #41: one loader at a time under a mutex; the
+    // old indexLoading flag + 200ms poll let two callers
+    // both pass the check and race the index write.
+    private val indexMutex = Mutex()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -50,13 +62,40 @@ object ChannelLogos {
 
     fun init(context: Context, cached: Map<String, String>) {
         appContext = context.applicationContext
-        if (resolved.isEmpty() && cached.isNotEmpty()) resolved.putAll(cached)
+        if (resolved.isEmpty() && cached.isNotEmpty()) {
+            resolved.putAll(safeEntries(cached))
+            trimToCap()
+        }
     }
 
     fun loadCached(cached: Map<String, String>) {
-        val incoming = cached.filterKeys { it !in resolved }
+        val incoming = safeEntries(cached)
+            .filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
+        trimToCap()
+    }
+
+    /** Persisted logos re-validated on load (audit1 #33):
+     *  a credentialed/private URL cached by an older build
+     *  becomes a miss instead of painting again. */
+    private fun safeEntries(
+        cached: Map<String, String>,
+    ): Map<String, String> = cached.mapValues { (_, url) ->
+        if (url.isBlank()) "" else ArtUrlSafety.safeArtUrl(url)
+    }
+
+    private fun trimToCap() {
+        if (resolved.size <= MAX_ENTRIES) return
+        // Misses (blank) evict before found logos.
+        val evict = resolved.entries
+            .sortedBy { if (it.value.isBlank()) 0 else 1 }
+            .take(resolved.size - (MAX_ENTRIES - 500))
+            .map { it.key }
+        androidx.compose.runtime.snapshots.Snapshot
+            .withMutableSnapshot {
+                evict.forEach { resolved.remove(it) }
+            }
     }
 
     /** Cached logo for a channel name, "" when unknown/miss. */
@@ -67,14 +106,18 @@ object ChannelLogos {
     fun resolve(channelName: String) {
         val key = normalizeChannelName(channelName)
         if (key.isBlank() || key in resolved) return
+        if (inFlight.size >= MAX_IN_FLIGHT) return
         if (!inFlight.add(key)) return
         scope.launch {
             try {
                 gate.withPermit {
-                    val url = runCatching { lookup(channelName, key) }
-                        .getOrDefault("")
+                    val url = ArtUrlSafety.safeArtUrl(
+                        runCatching { lookup(channelName, key) }
+                            .getOrDefault(""),
+                    )
                     resolved[key] = url
-                    persist?.invoke(resolved.toMap())
+                    trimToCap()
+                    persist?.invoke()
                 }
             } finally {
                 inFlight.remove(key)
@@ -92,17 +135,9 @@ object ChannelLogos {
 
     /** Download/cache the iptv-org dataset index (weekly refresh). */
     private suspend fun ensureIndex() {
-        if (index != null || indexLoading) {
-            // Wait briefly for a concurrent load.
-            var waited = 0
-            while (index == null && indexLoading && waited < 100) {
-                kotlinx.coroutines.delay(200)
-                waited++
-            }
-            return
-        }
-        indexLoading = true
-        try {
+        if (index != null) return
+        indexMutex.withLock {
+            if (index != null) return
             withContext(Dispatchers.IO) {
                 val ctx = appContext ?: return@withContext
                 val file = File(ctx.filesDir, "iptv_org_logo_index.json")
@@ -128,8 +163,16 @@ object ChannelLogos {
                     val built = buildLogoIndex(channels, logos)
                     if (built.isNotEmpty()) {
                         index = built
+                        // Atomic publish (audit2 #41): a
+                        // kill mid-write must not leave a
+                        // truncated index the next launch
+                        // parses as empty.
                         runCatching {
-                            file.writeText(
+                            val tmp = File(
+                                file.parentFile,
+                                file.name + ".tmp",
+                            )
+                            tmp.writeText(
                                 JsonUtil.json.encodeToString(
                                     kotlinx.serialization.builtins.MapSerializer(
                                         kotlinx.serialization.serializer<String>(),
@@ -137,6 +180,10 @@ object ChannelLogos {
                                     ), built,
                                 )
                             )
+                            if (!tmp.renameTo(file)) {
+                                tmp.copyTo(file, overwrite = true)
+                                tmp.delete()
+                            }
                         }
                     }
                 }
@@ -152,8 +199,6 @@ object ChannelLogos {
                     }.getOrNull()
                 }
             }
-        } finally {
-            indexLoading = false
         }
     }
 

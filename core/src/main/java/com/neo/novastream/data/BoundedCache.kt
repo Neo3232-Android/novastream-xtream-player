@@ -133,3 +133,54 @@ fun trimStringCacheBytes(
     dropWhile { true }
     return result
 }
+
+/**
+ * Age-ordered trim for rating caches (audit1 #34). Rating
+ * values carry their resolve day: misses as "!epochDay…",
+ * hits with a trailing "|epochDay" segment (older hits
+ * have none and count as day 0, so they evict first).
+ * Eviction is oldest-day first, misses before hits on the
+ * same day — never hash/shard order, which used to drop
+ * arbitrary (possibly just-resolved) ratings while keeping
+ * ancient misses. Count AND byte budgets both apply.
+ */
+fun ratingCacheDay(value: String): Long {
+    if (value.startsWith("!")) {
+        return value.substringBefore('|').drop(1)
+            .toLongOrNull() ?: 0L
+    }
+    val last = value.substringAfterLast('|', "")
+    // A trailing segment is a day only when it is a plain
+    // epoch-day number in a plausible range; genre labels
+    // and ratings never look like that.
+    val day = last.toLongOrNull() ?: return 0L
+    return if (day in 10_000L..100_000L) day else 0L
+}
+
+fun trimRatingCache(
+    entries: Map<String, String>,
+    maxEntries: Int,
+    maxBytes: Long,
+): Map<String, String> {
+    require(maxEntries >= 0) { "maxEntries must not be negative" }
+    require(maxBytes >= 0) { "maxBytes must not be negative" }
+    fun entryBytes(e: Map.Entry<String, String>): Long =
+        e.key.toByteArray(Charsets.UTF_8).size.toLong() +
+            e.value.toByteArray(Charsets.UTF_8).size.toLong() + 16L
+    var bytes = entries.entries.sumOf { entryBytes(it) }
+    if (entries.size <= maxEntries && bytes <= maxBytes) {
+        return entries
+    }
+    val ordered = entries.entries.sortedWith(
+        compareBy<Map.Entry<String, String>> {
+            ratingCacheDay(it.value)
+        }.thenBy { if (it.value.startsWith("!")) 0 else 1 },
+    )
+    val result = LinkedHashMap(entries)
+    for (entry in ordered) {
+        if (result.size <= maxEntries && bytes <= maxBytes) break
+        bytes -= entryBytes(entry)
+        result.remove(entry.key)
+    }
+    return result
+}

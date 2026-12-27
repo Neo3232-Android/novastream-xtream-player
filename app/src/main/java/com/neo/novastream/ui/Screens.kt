@@ -353,6 +353,7 @@ object BrowseResultCache {
     @Synchronized
     fun evictStale(catalog: Any) {
         generation = catalog
+        catalogTokens.keys.retainAll { it === catalog }
         val stale = entries.entries
             .filter { it.value.catalog !== catalog }
             .map { it.key }
@@ -365,6 +366,7 @@ object BrowseResultCache {
     @Synchronized
     fun clear() {
         generation = null
+        catalogTokens.clear()
         entries.clear()
         insertionOrder.clear()
         synchronized(latestDefaultKeyHash) { latestDefaultKeyHash.clear() }
@@ -398,22 +400,35 @@ object BrowseResultCache {
         tasteHiddenKeys: Set<String>,
         watchedKeys: Set<String>,
         downloadedKeys: Set<String>,
-    ): String = listOf(
-        type.name, profileId, viewerId, categoryId ?: "", query,
-        sort.name, hideAdult.toString(),
-        hiddenKeys.hashCode().toString(), filters.toString(),
-        tasteHiddenKeys.hashCode().toString(),
-        if (filters.watched != Discovery.WatchedFilter.ANY) {
-            watchedKeys.hashCode().toString()
-        } else {
-            ""
-        },
-        if (filters.downloadedOnly) {
-            downloadedKeys.hashCode().toString()
-        } else {
-            ""
-        },
-    ).joinToString("|")
+    ): String = com.neo.novastream.data.BrowseSnapshotLogic
+        .encodeKeyParts(
+            listOf(
+                type.name, profileId, viewerId, categoryId ?: "",
+                query, sort.name, hideAdult.toString(),
+                // Audit2 #39: SHA-256 set fingerprints, never
+                // 32-bit Set.hashCode() (collision = wrong
+                // hidden/taste filtering, possibly adult shown).
+                com.neo.novastream.data.BrowseSnapshotLogic
+                    .setFingerprint(hiddenKeys),
+                filters.toString(),
+                com.neo.novastream.data.BrowseSnapshotLogic
+                    .setFingerprint(tasteHiddenKeys),
+                if (filters.watched !=
+                    Discovery.WatchedFilter.ANY
+                ) {
+                    com.neo.novastream.data.BrowseSnapshotLogic
+                        .setFingerprint(watchedKeys)
+                } else {
+                    ""
+                },
+                if (filters.downloadedOnly) {
+                    com.neo.novastream.data.BrowseSnapshotLogic
+                        .setFingerprint(downloadedKeys)
+                } else {
+                    ""
+                },
+            ),
+        )
 
     fun entry(key: String, catalog: Any): Entry? =
         entries[key]?.takeIf { it.catalog === catalog }
@@ -480,11 +495,22 @@ object BrowseResultCache {
     ): Discovery.BrowseResult {
         entry(key, catalog)?.takeIf { it.verified }?.let { return it.result }
         return shared.computeOnce(
-            System.identityHashCode(catalog).toString() + "|" + key,
+            catalogToken(catalog).toString() + "|" + key,
             priority,
             block,
         )
     }
+
+    // Audit2 #39: identityHashCode(catalog) can collide across
+    // catalog generations and alias two computations. A
+    // monotonic token per catalog identity cannot.
+    private val catalogTokens =
+        java.util.IdentityHashMap<Any, Long>()
+    private var nextCatalogToken = 0L
+
+    @Synchronized
+    private fun catalogToken(catalog: Any): Long =
+        catalogTokens.getOrPut(catalog) { ++nextCatalogToken }
 
     private val backgroundScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.Default,
@@ -503,7 +529,17 @@ object BrowseResultCache {
             ComputeOutcome<Discovery.BrowseResult>,
     ) {
         backgroundScope.launch {
+            // Stale-generation background work drops instead of
+            // computing a list nobody will paint.
+            if (!isCurrent(catalog)) return@launch
             runCatching { computeOnce(key, catalog, -20, block) }
+                .onFailure {
+                    if (it is kotlinx.coroutines
+                            .CancellationException
+                    ) {
+                        throw it
+                    }
+                }
         }
     }
 }
@@ -780,7 +816,21 @@ fun NovaApp(vm: AppViewModel) {
     }
     LaunchedEffect(section) { savedSection = section?.name.orEmpty() }
     var savedDetailKey by rememberSaveable { mutableStateOf("") }
-    var downloadsType by remember { mutableStateOf<ContentType?>(null) }
+    // Process-death restore (audit2 #40): navigation
+    // chrome is saveable; the player request and PIN
+    // unlock deliberately are not (no auto-play / no
+    // persisted unlock after process death).
+    var savedDownloadsType by rememberSaveable { mutableStateOf("") }
+    var downloadsType by remember {
+        mutableStateOf(
+            ContentType.entries.firstOrNull {
+                it.name == savedDownloadsType
+            },
+        )
+    }
+    LaunchedEffect(downloadsType) {
+        savedDownloadsType = downloadsType?.name.orEmpty()
+    }
     var detailItem by remember { mutableStateOf<StreamItem?>(null) }
     var detailSiblings by remember { mutableStateOf<List<StreamItem>>(emptyList()) }
     var playRequest by remember { mutableStateOf<PlayRequest?>(null) }
@@ -801,9 +851,11 @@ fun NovaApp(vm: AppViewModel) {
     LaunchedEffect(playRequest == null) {
         if (playRequest == null) playerHost.release()
     }
-    var showProfiles by remember { mutableStateOf(false) }
-    var showViewers by remember { mutableStateOf(false) }
-    var overlay by remember { mutableStateOf<String?>(null) } // "mylist" | "guide" | "multiview" | "recordings" | "stalker"
+    var showProfiles by rememberSaveable { mutableStateOf(false) }
+    var showViewers by rememberSaveable { mutableStateOf(false) }
+    var overlay by rememberSaveable {
+        mutableStateOf<String?>(null)
+    } // "mylist" | "guide" | "multiview" | "recordings" | "stalker"
     var actorPerson by remember { mutableStateOf<CastMember?>(null) }
     var searchGenre by rememberSaveable { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
@@ -1007,8 +1059,20 @@ fun NovaApp(vm: AppViewModel) {
     // parental/hidden rules). App-lock/kids gates still win:
     // the link waits behind them like any other navigation.
     val deepLink by vm.deepLink.collectAsStateWithLifecycle()
-    LaunchedEffect(deepLink, state.ready, state.catalog) {
+    // Unlock state is an effect key: without it a link
+    // held behind the PIN only fired when the catalog
+    // happened to change. Expiry (audit1 #37) drops a
+    // link that waited too long behind the gate instead
+    // of navigating/playing unexpectedly on unlock.
+    LaunchedEffect(
+        deepLink, state.ready, state.catalog,
+        appUnlocked, kidsUnlocked,
+    ) {
         val link = deepLink ?: return@LaunchedEffect
+        if (link.isExpired(System.currentTimeMillis())) {
+            vm.consumeDeepLink()
+            return@LaunchedEffect
+        }
         if (!state.ready) return@LaunchedEffect
         val gated = (state.settings.appLockEnabled && !appUnlocked) ||
             (state.settings.kidsMode && !kidsUnlocked)
@@ -1567,6 +1631,7 @@ fun NovaApp(vm: AppViewModel) {
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
                                         Spacer(Modifier.height(2.dp))
                                         Text(
@@ -1574,6 +1639,7 @@ fun NovaApp(vm: AppViewModel) {
                                             color = Color.White.copy(alpha = 0.75f),
                                             style = MaterialTheme.typography.bodySmall,
                                             maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
                                     }
                                 }

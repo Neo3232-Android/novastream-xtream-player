@@ -104,8 +104,22 @@ class CachingDns(
         val now = nowMs()
         cache[hostname]?.let { if (it.expiresAt > now) return it.addresses }
         val fresh = delegate.lookup(hostname)
-        if (fresh.isNotEmpty()) cache[hostname] = Entry(fresh, now + ttlMs)
+        if (fresh.isNotEmpty()) {
+            // Audit2 #42/P3: bounded — expired entries are swept
+            // and the cache is capped, so a long session touching
+            // many hosts cannot grow it forever. Stale entries
+            // are never served past TTL (checked above).
+            if (cache.size >= MAX_ENTRIES) {
+                cache.entries.removeIf { it.value.expiresAt <= now }
+                if (cache.size >= MAX_ENTRIES) cache.clear()
+            }
+            cache[hostname] = Entry(fresh, now + ttlMs)
+        }
         return fresh
+    }
+
+    companion object {
+        const val MAX_ENTRIES = 128
     }
 }
 
@@ -142,6 +156,13 @@ object PlaybackNet {
         val now = System.currentTimeMillis()
         val last = lastPreconnect[origin] ?: 0L
         if (now - last < 60_000L) return
+        // Bounded throttle map (audit2 #42): sweep stale origins.
+        if (lastPreconnect.size >= 64) {
+            lastPreconnect.entries.removeIf {
+                now - it.value >= 60_000L
+            }
+            if (lastPreconnect.size >= 64) lastPreconnect.clear()
+        }
         lastPreconnect[origin] = now
         val request = Request.Builder().url(origin).head().build()
         client.newCall(request).enqueue(object : okhttp3.Callback {

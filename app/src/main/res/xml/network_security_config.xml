@@ -1,8 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Many user-provided Xtream Codes servers are plain HTTP, so cleartext is
-     permitted. NovaStream ships no servers of its own; this only affects the
-     server the user enters. Prefer an HTTPS server when your provider offers one. -->
+<!-- Audit1 #32: cleartext stays permitted ONLY because
+     user-entered Xtream/M3U servers are often plain HTTP
+     (Streamora ships no servers of its own). Every host
+     Streamora itself talks to is HTTPS and is pinned
+     cleartext-off below, so a network attacker cannot
+     downgrade metadata/art/update traffic for known hosts
+     even though the provider base config allows HTTP. -->
 <network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">image.tmdb.org</domain>
+        <domain includeSubdomains="true">tmdb.elfhosted.com</domain>
+        <domain includeSubdomains="true">v3-cinemeta.strem.io</domain>
+        <domain includeSubdomains="true">api.tvmaze.com</domain>
+        <domain includeSubdomains="true">wikidata.org</domain>
+        <domain includeSubdomains="true">wikipedia.org</domain>
+        <domain includeSubdomains="true">wikimedia.org</domain>
+        <domain includeSubdomains="true">iptv-org.github.io</domain>
+        <domain includeSubdomains="true">api.github.com</domain>
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">api.openverse.org</domain>
+        <domain includeSubdomains="true">api.thesubtitledb.org</domain>
+        <domain includeSubdomains="true">api.theintrodb.org</domain>
+        <domain includeSubdomains="true">api.introdb.app</domain>
+        <domain includeSubdomains="true">youtube.com</domain>
+        <domain includeSubdomains="true">youtube-nocookie.com</domain>
+        <domain includeSubdomains="true">streamora-bridge.dealhunt-gdh.workers.dev</domain>
+    </domain-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

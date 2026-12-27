@@ -32,6 +32,18 @@ class ShardedSnapshotMap<V>(
     override fun clear() = shards.forEach { it.clear() }
     override val size: Int get() = shards.sumOf { it.size }
     override fun isEmpty(): Boolean = shards.all { it.isEmpty() }
+    /**
+     * Persist snapshot without the entries-set allocation
+     * (audit1 #34): one presized HashMap filled shard by
+     * shard, instead of a LinkedHashSet of SimpleEntry
+     * wrappers copied again by toMap().
+     */
+    fun snapshotMap(): Map<String, V> {
+        val out = HashMap<String, V>(size * 2)
+        for (shard in shards) out.putAll(shard)
+        return out
+    }
+
     override val entries: MutableSet<MutableMap.MutableEntry<String, V>>
         get() {
             val out = LinkedHashSet<MutableMap.MutableEntry<String, V>>()

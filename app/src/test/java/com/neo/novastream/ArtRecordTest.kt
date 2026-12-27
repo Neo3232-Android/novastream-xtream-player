@@ -174,7 +174,10 @@ class ArtRecordTest {
     }
 
     @Test
-    fun `found record is final until version bump`() {
+    fun `found record is final within TTL until version bump`() {
+        // Audit1 #30: no longer final forever — canonical
+        // records re-resolve after FOUND_TTL_MS (old art
+        // keeps painting meanwhile).
         val record = ArtRecords.Record(
             identityKey = "cid|VOD|imdb:tt1591095",
             posterPath = "/p.jpg",
@@ -183,7 +186,14 @@ class ArtRecordTest {
             resolvedAt = 0L,
         )
         assertFalse(
-            ArtRecords.needsResolve(record, Long.MAX_VALUE / 2),
+            ArtRecords.needsResolve(
+                record, ArtRecords.FOUND_TTL_MS - 1,
+            ),
+        )
+        assertTrue(
+            ArtRecords.needsResolve(
+                record, ArtRecords.FOUND_TTL_MS,
+            ),
         )
         assertTrue(
             ArtRecords.needsResolve(

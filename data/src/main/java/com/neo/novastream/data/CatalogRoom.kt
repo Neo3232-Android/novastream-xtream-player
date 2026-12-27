@@ -155,7 +155,7 @@ interface CatalogDao {
 @Database(
     entities = [CatalogItemEntity::class, CatalogMetaEntity::class],
     version = 3,
-    exportSchema = false,
+    exportSchema = true,
 )
 abstract class CatalogDatabase : RoomDatabase() {
     abstract fun catalogDao(): CatalogDao

@@ -1539,6 +1539,7 @@ internal fun AppearanceLivePreview(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Box(
                 modifier = Modifier

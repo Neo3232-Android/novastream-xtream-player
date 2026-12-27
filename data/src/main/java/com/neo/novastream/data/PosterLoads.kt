@@ -27,6 +27,13 @@ object PosterLoads {
     val pending = AtomicInteger(0)
 
     private val lastActivityMs = AtomicLong(0L)
+    private val lastStartMs = AtomicLong(0L)
+
+    /** A pending count with no start/finish activity for
+     *  this long is a stuck flag, not a real load (Coil
+     *  read timeout is 10s): it must not wedge background
+     *  work forever (audit2 #38). */
+    const val STALE_PENDING_MS = 120_000L
 
     /** Quiet window after the last poster finishes before
      *  background rating work may resume. */
@@ -36,6 +43,7 @@ object PosterLoads {
         // No gate wake on start (v1.2.219): waiters are already
         // suspended while pending > 0; waking dozens of them
         // per poster start was a coroutine herd mid-fling.
+        lastStartMs.set(System.currentTimeMillis())
         pending.incrementAndGet()
     }
 
@@ -70,6 +78,18 @@ object PosterLoads {
         shouldYield(System.currentTimeMillis())
 
     fun lastActivityMs(): Long = lastActivityMs.get()
+
+    /** Pending count, or 0 when it is provably stale. */
+    fun effectivePending(nowMs: Long): Int {
+        val count = pending.get()
+        if (count <= 0) return 0
+        val last = maxOf(lastStartMs.get(), lastActivityMs.get())
+        return if (last > 0L && nowMs - last >= STALE_PENDING_MS) {
+            0
+        } else {
+            count
+        }
+    }
 }
 
 /**
@@ -141,42 +161,77 @@ object BackgroundWorkGate {
             nowMs - lastPosterActivityMs >= settleMs
     }
 
-    fun canRunNow(urgent: Boolean = false): Boolean =
-        !playbackActive.get() && canRun(
-        nowMs = System.currentTimeMillis(),
-        scrollingNow = scrolling.get(),
-        lastScrollActivityMs = lastScrollActivityMs.get(),
-        posterPending = PosterLoads.pending.get(),
-        lastPosterActivityMs = PosterLoads.lastActivityMs(),
-        urgent = urgent,
-    )
+    fun canRunNow(urgent: Boolean = false): Boolean {
+        val now = System.currentTimeMillis()
+        return !playbackActive.get() && canRun(
+            nowMs = now,
+            scrollingNow = scrolling.get(),
+            lastScrollActivityMs = lastScrollActivityMs.get(),
+            posterPending = PosterLoads.effectivePending(now),
+            lastPosterActivityMs = PosterLoads.lastActivityMs(),
+            urgent = urgent,
+        )
+    }
 
-    /** Suspend until idle+settled; signal-driven, no polling. */
-    suspend fun awaitIdle(urgent: Boolean = false) {
+    /** Hard bound on any gate wait (audit1 #36, audit2
+     *  #38): a stuck scrolling/playback/poster flag wedged
+     *  background work (and the catalog-sized plan it
+     *  retained) forever. After this long the waiter
+     *  proceeds — one bounded chunk competing with a
+     *  genuine 90s fling is cheaper than a wedged queue. */
+    const val MAX_WAIT_MS = 90_000L
+
+    /** Suspend until idle+settled; signal-driven, no
+     *  polling, bounded by [maxWaitMs]. */
+    suspend fun awaitIdle(
+        urgent: Boolean = false,
+        maxWaitMs: Long = MAX_WAIT_MS,
+    ) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
         while (!canRunNow(urgent)) {
-            val seen = activityVersion.value
             val now = System.currentTimeMillis()
+            if (now >= deadline) return
+            val seen = activityVersion.value
             val remaining = maxOf(
                 SETTLE_MS - (now - lastScrollActivityMs.get()),
                 SETTLE_MS - (now - PosterLoads.lastActivityMs()),
             )
-            if (scrolling.get() || playbackActive.get() ||
-                PosterLoads.pending.get() > 0) {
+            // Wake at the deadline even if no signal ever
+            // arrives (stuck flag), and periodically enough
+            // for stale-pending expiry to take effect.
+            val waitMs = minOf(
+                deadline - now,
+                if (scrolling.get() || playbackActive.get() ||
+                    PosterLoads.pending.get() > 0
+                ) {
+                    5_000L
+                } else {
+                    remaining.coerceAtLeast(1L)
+                },
+            ).coerceAtLeast(1L)
+            withTimeoutOrNull(waitMs) {
                 activityVersion.first { it != seen }
-            } else {
-                withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
-                    activityVersion.first { it != seen }
-                }
             }
         }
     }
 
     /** Wait only for scrolling to stop (visible-art fetches
-     *  that must not wait out the full poster settle). */
-    suspend fun awaitNotScrolling() {
+     *  that must not wait out the full poster settle).
+     *  Bounded like [awaitIdle]: a stuck scrolling flag
+     *  must not strand a visible resolve forever. */
+    suspend fun awaitNotScrolling(
+        maxWaitMs: Long = MAX_WAIT_MS,
+    ) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
         while (scrolling.get()) {
+            val now = System.currentTimeMillis()
+            if (now >= deadline) return
             val seen = activityVersion.value
-            activityVersion.first { it != seen }
+            withTimeoutOrNull(
+                minOf(5_000L, deadline - now).coerceAtLeast(1L),
+            ) {
+                activityVersion.first { it != seen }
+            }
         }
     }
 }

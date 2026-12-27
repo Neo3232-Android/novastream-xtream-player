@@ -37,9 +37,17 @@ object Visibility {
         .map { hiddenKey(it.type, it.categoryId) }
         .toSet()
 
-    /** Stable cache key for a hidden set (order-independent). */
+    /**
+     * Stable cache key for a hidden set (order-independent).
+     * Audit2 #39: SHA-256 fingerprint, never 32-bit hashCode —
+     * a collision serves another viewer's hidden filtering.
+     */
     fun hiddenKey(keys: Set<String>): String =
-        if (keys.isEmpty()) "" else keys.sorted().joinToString(",").hashCode().toString()
+        if (keys.isEmpty()) {
+            ""
+        } else {
+            BrowseSnapshotLogic.setFingerprint(keys)
+        }
 
     fun isVisible(
         item: StreamItem,

@@ -34,9 +34,13 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 310
-        versionName = "1.2.306"
+        versionCode = 311
+        versionName = "1.2.307"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Audit2 #48: the app ships English + Arabic only
+        // (locales_config.xml); without this, ~80 library locales
+        // are packaged. Keep in sync with locales_config.xml.
+        resourceConfigurations += listOf("en", "ar")
         // FFmpeg ships native audio decoders. Keep the ABIs real
         // phones/TV boxes and the x86_64 CI emulator use; dropping
         // dead 32-bit x86 saves ~1.9 MB of universal APK.

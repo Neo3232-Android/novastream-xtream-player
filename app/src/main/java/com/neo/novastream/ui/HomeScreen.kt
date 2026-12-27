@@ -5,15 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -145,6 +137,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onLongClick
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.ConnectionBudget
@@ -940,13 +934,17 @@ fun HomeScreen(
         }.orEmpty()
         if (catalog != null || heroItems.isNotEmpty()) {
             item(key = "home_hero", contentType = "home-hero") {
-                AnimatedContent(
-                    targetState = heroItems,
-                    transitionSpec = {
-                        (fadeIn(tween(380)) + scaleIn(AnimationPrefs.popSpec(), initialScale = 0.9f) + slideInHorizontally(AnimationPrefs.springSpec()) { it / 5 }) togetherWith (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.94f) + slideOutHorizontally(tween(220)) { -it / 6 })
-                    },
-                    label = "heroFeatured",
-                ) { items ->
+                // Direct swap (audit1 #11): AnimatedContent
+                // double-composed the whole carousel (art,
+                // glow shaders, gradient text) for 380ms on
+                // every hero list change. Same final look —
+                // skeleton slot, then Featured — without the
+                // crossfade/scale/slide. Preview-needed:
+                // Mohammed to confirm losing the entrance
+                // fade is fine; Animation v2 card bounce
+                // inside the carousel is untouched.
+                run {
+                    val items = heroItems
                     if (items.isNotEmpty()) {
                         HeroCarousel(
                             items = items,
@@ -1071,6 +1069,23 @@ fun HomeScreen(
                             onClick = null,
                             modifier = Modifier
                                 .width(148.dp)
+                                // TalkBack (audit1 #43): role,
+                                // resume label and a named
+                                // long-press action, copying
+                                // the ItemGridCard pattern.
+                                .semantics {
+                                    contentDescription =
+                                        L10n.t("Resume ${item.title}")
+                                    role = Role.Button
+                                    onLongClick(
+                                        label = L10n.t(
+                                            "Remove from Continue Watching",
+                                        ),
+                                    ) {
+                                        showMenu = true
+                                        true
+                                    }
+                                }
                                 .combinedClickable(
                                     onClick = {
                                         vm.playContinue(item, onPlay)
@@ -1191,7 +1206,8 @@ fun HomeScreen(
                                             .size(40.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                NovaColors.accentGradient,
+                                                NovaColors
+                                                    .accentGradientContrastSafe,
                                             )
                                             .border(
                                                 1.dp,
@@ -1204,8 +1220,10 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             Icons.Filled.PlayArrow,
-                                            contentDescription =
-                                                L10n.t("Resume $mainTitle"),
+                                            // Decorative: the card
+                                            // node already says
+                                            // "Resume …".
+                                            contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(22.dp),
                                         )

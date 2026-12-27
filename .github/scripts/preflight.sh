@@ -115,7 +115,19 @@ PYEOF
 [ $? -ne 0 ] && err "packaging block outside android block"
 
 echo "== workflow yaml =="
-python3 -c 'import yaml,sys; yaml.safe_load(open(".github/workflows/android.yml")); print("yaml ok")' || err "workflow yaml invalid"
+python3 - <<'PY' || err "workflow yaml invalid"
+import glob, sys
+try:
+    import yaml
+except ImportError:
+    # CI runners may lack PyYAML; the workflow parser itself is
+    # the backstop there. Locally this check still runs.
+    print("WARN: PyYAML unavailable, workflow yaml not parsed")
+    sys.exit(0)
+for name in sorted(glob.glob(".github/workflows/*.yml")):
+    yaml.safe_load(open(name))
+    print("yaml ok:", name)
+PY
 
 echo "== prevention checks (syntax/regex/guards/imports/API/version) =="
 python3 .github/scripts/preflight_checks.py || err "prevention checks failed"

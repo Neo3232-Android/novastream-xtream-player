@@ -12,6 +12,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -111,19 +112,31 @@ object IdentityMetadata {
     private val totalBudget = Semaphore(TOTAL_BUDGET)
     private val backgroundBudget = Semaphore(BACKGROUND_BUDGET)
 
+    /** Permit-wait bound (audit1 #36): a wedged holder
+     *  must not queue every later identity behind it
+     *  forever. On timeout the caller degrades to a
+     *  transient empty bundle and a later entry retries. */
+    const val BUDGET_WAIT_MS = 90_000L
+
     private suspend fun <T> withBudget(
         priority: Boolean,
         block: suspend () -> T,
-    ): T = if (priority) {
-        totalBudget.withPermit { block() }
-    } else {
-        // Gate BEFORE permits: holding 1 of 3 total slots
-        // while waiting out a fling squeezed visible/detail.
-        BackgroundWorkGate.awaitIdle()
-        backgroundBudget.withPermit {
-            totalBudget.withPermit {
-                BackgroundWorkGate.awaitIdle()
-                block()
+    ): T? = withTimeoutOrNull(BUDGET_WAIT_MS) {
+        if (priority) {
+            totalBudget.withPermit { block() }
+        } else {
+            // Gate BEFORE permits: holding 1 of 3 total
+            // slots while waiting out a fling squeezed
+            // visible/detail. The inner recheck is short:
+            // permits are held while it waits.
+            BackgroundWorkGate.awaitIdle()
+            backgroundBudget.withPermit {
+                totalBudget.withPermit {
+                    BackgroundWorkGate.awaitIdle(
+                        maxWaitMs = 15_000L,
+                    )
+                    block()
+                }
             }
         }
     }
@@ -218,21 +231,22 @@ object IdentityMetadata {
                         withBudget(priority = true) {
                             upgradeSeries(item, base)
                         }
-                    }
-                        .getOrElse {
-                            base.copy(detailComplete = true)
-                        }
+                    }.getOrNull()
+                        ?: base.copy(detailComplete = true)
                 }
             }
         }
-        return try {
-            upgraded.await().also { bundle ->
-                if (bundle.hasRealMeta) {
-                    sessionCache[key] = bundle
-                }
-            }
-        } finally {
+        // Audit1 #36: a cancelled waiter must not evict a
+        // still-running shared fetch — the next caller
+        // would start a duplicate. Removal happens on
+        // completion, whoever observes it first.
+        upgraded.invokeOnCompletion {
             upgradeInFlight.remove(key, upgraded)
+        }
+        return upgraded.await().also { bundle ->
+            if (bundle.hasRealMeta) {
+                sessionCache[key] = bundle
+            }
         }
     }
 
@@ -245,19 +259,19 @@ object IdentityMetadata {
         val deferred = synchronized(inFlight) {
             inFlight.getOrPut(key) {
                 scope.async {
-                    runCatching { withBudget(priority) { block() } }
-                        .getOrElse { Bundle() }
+                    runCatching {
+                        withBudget(priority) { block() }
+                    }.getOrNull() ?: Bundle()
                 }
             }
         }
-        return try {
-            deferred.await().also { bundle ->
-                if (bundle.hasRealMeta) {
-                    sessionCache[key] = bundle
-                }
-            }
-        } finally {
+        deferred.invokeOnCompletion {
             inFlight.remove(key, deferred)
+        }
+        return deferred.await().also { bundle ->
+            if (bundle.hasRealMeta) {
+                sessionCache[key] = bundle
+            }
         }
     }
 
@@ -273,12 +287,19 @@ object IdentityMetadata {
         if (sessionCache.containsKey(key)) return
         if (!visibleKeys.add(key)) return
         visiblePending.incrementAndGet()
+        // Profile captured now (audit2 #37): if the user
+        // switches mid-fetch, adoptFetched drops the art
+        // outcome instead of recording it under the new
+        // profile's catalog.
+        val profileId = ArtRecordSnapshot.profileId
         scope.launch {
             try {
                 val bundle = fetch(item, detail = false, priority = true)
                 // Batch 6/6: visible fetch lands the art
                 // record too, not just the rating caches.
-                ArtRecordResolver.adoptFetched(item, bundle.art)
+                ArtRecordResolver.adoptFetched(
+                    item, bundle.art, profileId,
+                )
             } finally {
                 visiblePending.decrementAndGet()
                 visibleKeys.remove(key)

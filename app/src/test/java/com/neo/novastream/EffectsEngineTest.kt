@@ -223,6 +223,10 @@ class EffectsEngineTest {
         // Home-stutter fix v1.2.300: unique-colour search
         // off Main + coalesced, animated colour read only
         // in draw phase (never recomposes the page).
+        // Audit1 #11: hero swaps directly, never double-
+        // composes two carousels through AnimatedContent.
+        val home = File(dir, "HomeScreen.kt").readText()
+        assertFalse(home.contains("AnimatedContent("))
         assertTrue(hero.contains("collectLatest"))
         assertTrue(hero.contains("Dispatchers.Default"))
         assertTrue(hero.contains("infoColorState.value"))

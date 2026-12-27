@@ -29,23 +29,35 @@ tracked="$(git ls-files -- 'gradle.lockfile' '*/gradle.lockfile' \
 }
 
 if [ -z "$tracked" ]; then
-  echo "::warning::No Gradle lockfiles committed yet (bootstrap). Generated lock state is uploaded as the gradle-lockfiles artifact; commit it to turn on strict drift enforcement."
+  echo "::error::No Gradle lockfiles committed; lock enforcement cannot bootstrap silently (audit1 #46)."
   find . -name 'gradle.lockfile' -o -name 'buildscript-gradle.lockfile' | sort
-  exit 0
+  exit 1
 fi
 
-if ! git diff --exit-code -- 'gradle.lockfile' '*/gradle.lockfile' \
-    'buildscript-gradle.lockfile' '*/buildscript-gradle.lockfile'; then
+# Audit1 #46: committed gradle.lockfile drift BLOCKS. Buildscript
+# lockfiles are not committed yet: they bootstrap-upload (warning)
+# until a human commits them, after which the same drift check
+# enforces them automatically (they join $tracked).
+if ! git diff --exit-code -- 'gradle.lockfile' '*/gradle.lockfile'; then
   echo "ERROR: Gradle lockfiles drifted from the committed state."
   echo "Run ./gradlew dependencies :app:dependencies :core:dependencies :data:dependencies :ui:dependencies :feature:catalog:dependencies :feature:detail:dependencies :feature:player:dependencies :feature:sync:dependencies :baselineprofile:dependencies :macrobenchmark:dependencies --write-locks, review the diff, and commit it."
   exit 1
 fi
+if echo "$tracked" | grep -q 'buildscript-gradle.lockfile'; then
+  if ! git diff --exit-code -- \
+      'buildscript-gradle.lockfile' '*/buildscript-gradle.lockfile'; then
+    echo "ERROR: buildscript lockfiles drifted from the committed state."
+    exit 1
+  fi
+else
+  echo "::warning::buildscript-gradle.lockfile not committed yet (bootstrap); generated files uploaded as gradle-lockfiles artifact for review/commit."
+fi
 
-# A newly added project/configuration can produce a brand-new lockfile
-# that git diff above would not see.
+# A newly added project can produce a brand-new gradle.lockfile
+# that git diff above would not see: that blocks. Untracked
+# buildscript lockfiles only warn until first committed (above).
 untracked="$(git ls-files --others --exclude-standard -- \
-  'gradle.lockfile' '*/gradle.lockfile' \
-  'buildscript-gradle.lockfile' '*/buildscript-gradle.lockfile' || true)"
+  'gradle.lockfile' '*/gradle.lockfile' || true)"
 if [ -n "$untracked" ]; then
   echo "ERROR: new uncommitted Gradle lockfiles generated:"
   echo "$untracked"

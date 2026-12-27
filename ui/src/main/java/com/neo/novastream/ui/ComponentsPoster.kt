@@ -87,7 +87,9 @@ object ShimmerClock {
  *  as soon as a second placeholder mounted, freezing all shimmer. */
 @Composable
 fun ShimmerClockHost() {
-    val active = ShimmerClock.refs > 0
+    // Reduce motion: placeholders stay static (audit2 #45).
+    val active = ShimmerClock.refs > 0 &&
+        !AnimationPrefs.reduceMotion
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         val anim = Animatable(-400f)

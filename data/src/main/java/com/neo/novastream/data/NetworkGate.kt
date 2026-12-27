@@ -38,6 +38,9 @@ data class NetSnapshot(
     val wifi: Boolean = false,
     val metered: Boolean = false,
     val vpn: Boolean = false,
+    /** P3: Android detected a captive portal (sign-in page);
+     *  "connected" here cannot actually reach the internet. */
+    val captivePortal: Boolean = false,
 ) {
     /** Bytes ride Wi-Fi (directly, or a VPN whose underlying
      *  network is unmetered). */
@@ -72,6 +75,23 @@ object NetworkGate {
     ): String? {
         if (action == GateAction.DOWNLOAD && pausedByUser) {
             return "Paused — tap Resume to continue."
+        }
+        if (net.captivePortal) {
+            return when (action) {
+                GateAction.DOWNLOAD ->
+                    "Waiting for network sign-in " +
+                        "(captive portal)."
+                GateAction.UPDATE_DOWNLOAD ->
+                    "Update download is waiting for network " +
+                        "sign-in (captive portal)."
+                GateAction.AUTO_REFRESH ->
+                    "Auto-refresh is waiting for network " +
+                        "sign-in (captive portal)."
+                GateAction.PREFETCH ->
+                    "Prefetch is paused (captive portal)."
+                GateAction.UPDATE_CHECK_AUTO ->
+                    "Update check skipped (captive portal)."
+            }
         }
         if (settings.dataSaver && net.connected && net.metered) {
             return when (action) {
@@ -200,11 +220,13 @@ object NetworkMonitor {
         wifi: Boolean,
         vpn: Boolean,
         notMetered: Boolean,
+        captivePortal: Boolean = false,
     ): NetSnapshot = NetSnapshot(
         connected = hasInternet,
         wifi = wifi,
         metered = hasInternet && !notMetered,
         vpn = vpn,
+        captivePortal = captivePortal,
     )
 
     private fun read(cm: ConnectivityManager): NetSnapshot {
@@ -219,6 +241,9 @@ object NetworkMonitor {
             vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
             notMetered = caps.hasCapability(
                 NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ),
+            captivePortal = caps.hasCapability(
+                NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL,
             ),
         )
     }
@@ -293,43 +318,34 @@ class RateLimiter(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val sleep: suspend (Long) -> Unit = { delay(it) },
 ) {
-    private var windowStartMs = 0L
-    private var windowBytes = 0L
+    // P3: smooth token bucket (GCRA). The old fixed 1s window
+    // allowed a 2x burst across the window boundary plus a full
+    // chunk of overshoot. Here each chunk reserves its exact
+    // transmission time; concurrent segments queue behind the
+    // same virtual finish time, so the aggregate rate is the
+    // cap at every instant, not just per window.
+    private var virtualFinishMs = 0.0
 
     /** Current cap in bytes/sec (0 = unlimited). */
     fun currentLimit(): Long = limitBytesPerSec()
 
     /**
-     * Account [bytes] just written; suspends only when the
-     * current one-second window is already over budget. Called
-     * per written chunk (256 KB), never per byte.
+     * Account [bytes] just written; suspends until this chunk's
+     * reserved slot. Called per written chunk (256 KB).
      */
     suspend fun throttle(bytes: Int) {
         val limit = limitBytesPerSec()
         if (limit <= 0L || bytes <= 0) return
-        // Segments call this concurrently: account under a lock,
-        // sleep outside it so one waiting segment never blocks
-        // the others' accounting.
         val waitMs = synchronized(this) {
-            val now = nowMs()
-            if (windowStartMs == 0L || now - windowStartMs >= 1_000L) {
-                windowStartMs = now
-                windowBytes = 0L
-            }
-            windowBytes += bytes
-            if (windowBytes <= limit) {
-                0L
-            } else {
-                // Over budget: wait out the rest of this window.
-                // Reset now so concurrent segments start the
-                // fresh window instead of piling sleeps.
-                val wait = (1_000L - (now - windowStartMs))
-                    .coerceIn(1L, 1_000L)
-                windowStartMs = now + wait
-                windowBytes = 0L
-                wait
-            }
+            val now = nowMs().toDouble()
+            // Idle time does not bank burst credit beyond one
+            // chunk: the virtual clock never lags behind now.
+            val start = maxOf(virtualFinishMs, now)
+            virtualFinishMs = start + bytes * 1000.0 / limit
+            // Wait until this chunk's slot begins.
+            (start - now).toLong().coerceAtLeast(0L)
         }
         if (waitMs > 0L) sleep(waitMs)
     }
+
 }

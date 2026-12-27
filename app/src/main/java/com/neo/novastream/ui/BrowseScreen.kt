@@ -407,7 +407,8 @@ fun BrowseScreen(
         // produceState reset to emptyMap, flashing 0 counts.
         var categoryCounts by uiState::categoryCounts
         val countsKey = "${catalog.fetchedAt}|$type|$hideAdult|" +
-            browseHiddenKeys.hashCode()
+            com.neo.novastream.data.BrowseSnapshotLogic
+                .setFingerprint(browseHiddenKeys)
         LaunchedEffect(countsKey) {
             if (uiState.categoryCountsKey == countsKey &&
                 categoryCounts.isNotEmpty()
@@ -734,7 +735,13 @@ fun BrowseScreen(
         // switching filter restores that filter's place, and returning
         // from a title restores this one exactly (no reset to top).
         val scroll = uiState.scrollFor(
-            "$selectedCategory|$query|$sort|${filters.hashCode()}",
+            com.neo.novastream.data.BrowseSnapshotLogic
+                .encodeKeyParts(
+                    listOf(
+                        selectedCategory.orEmpty(), query,
+                        sort.name, filters.toString(),
+                    ),
+                ),
         )
         // Stable card callbacks (v1.2.57): fresh lambdas per item made
         // every visible card non-skippable, so window expansion /
@@ -911,6 +918,7 @@ fun BrowseScreen(
                         ),
                     ),
                     front = true,
+                    profileId = slice.activeProfileId,
                 )
                 // Ahead of the settled viewport (not the
                 // composed window end, which sits up to a

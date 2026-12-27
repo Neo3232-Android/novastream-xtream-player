@@ -26,12 +26,29 @@ object BoundedBody {
         shouldContinue: () -> Boolean = { true },
     ): String? {
         if (body == null) return null
+        val charset = body.contentType()?.charset(Charsets.UTF_8)
+            ?: Charsets.UTF_8
+        return String(
+            readBytes(body, maxBytes, shouldContinue), charset,
+        )
+    }
+
+    /**
+     * Bounded byte read (audit2 #33): subtitle download used
+     * ResponseBody.bytes() and checked the 5MB cap AFTER the
+     * whole body was in memory. Same streaming cap as
+     * [readString]; over-cap throws, never truncates.
+     */
+    fun readBytes(
+        body: ResponseBody?,
+        maxBytes: Long = METADATA_BYTES,
+        shouldContinue: () -> Boolean = { true },
+    ): ByteArray {
+        if (body == null) throw IOException("empty response body")
         val declared = body.contentLength()
         if (declared > maxBytes) {
             throw IOException("response body too large")
         }
-        val charset = body.contentType()?.charset(Charsets.UTF_8)
-            ?: Charsets.UTF_8
         val source = body.byteStream()
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(32 * 1024)
@@ -48,6 +65,6 @@ object BoundedBody {
             }
             out.write(buffer, 0, read)
         }
-        return String(out.toByteArray(), charset)
+        return out.toByteArray()
     }
 }
