@@ -1749,6 +1749,10 @@ fun NovaApp(vm: AppViewModel) {
                                 onStalker = {
                                     overlay = "stalker"
                                 },
+                                featuredActive = detailItem == null &&
+                                    actorPerson == null &&
+                                    overlay == null &&
+                                    playRequest == null,
                             )
                             Section.LIVE -> BrowseHost(
                                 vm, ContentType.LIVE,
@@ -2036,6 +2040,7 @@ private fun HomeHost(
     onMultiView: () -> Unit = {},
     onRecordings: () -> Unit = {},
     onStalker: () -> Unit = {},
+    featuredActive: Boolean = true,
 ) {
     // v1.2.221: Home finally collects its slice (exposed
     // since v1.2.212 but never collected); unrelated UiState
@@ -2045,6 +2050,7 @@ private fun HomeHost(
         vm, slice, listState, onOpenItem, onPlay,
         onSection, onProfiles, onMyList, onGuide,
         onMultiView, onRecordings, onStalker,
+        featuredActive = featuredActive,
     )
 }
 

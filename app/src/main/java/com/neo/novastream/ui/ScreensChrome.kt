@@ -495,6 +495,10 @@ fun HeroCarousel(
     onPlay: (StreamItem) -> Unit,
     isInMyList: (StreamItem) -> Boolean = { false },
     onToggleMyList: (StreamItem) -> Unit = {},
+    // False while detail/player/overlay covers Home:
+    // auto-advance pauses, so returning lands on the
+    // exact same Featured title (Mohammed 2026-12-27).
+    active: Boolean = true,
 ) {
     // Infinite Featured loop (Mohammed 2026-12-27): start in
     // the middle of a large virtual pager so ghost neighbours
@@ -512,10 +516,28 @@ fun HeroCarousel(
     }
     fun realIndex(page: Int): Int =
         if (items.isEmpty()) 0 else Math.floorMod(page, items.size)
+    // Exact-page preservation: the VIRTUAL page is
+    // saveable keyed by the Featured identity list, so
+    // entering a title and going back (Home recomposed,
+    // AnimatedContent re-entered) restores the same
+    // virtual page — same title, same ghosts, no reset
+    // to startPage and no jump.
+    val itemsKey = items.joinToString("|") { "${it.type}_${it.id}" }
+    var savedPage by rememberSaveable(itemsKey, key = "featured-page") {
+        mutableIntStateOf(startPage)
+    }
     val pagerState = rememberPagerState(
-        initialPage = startPage,
+        initialPage = if (virtualCount > 0) {
+            savedPage.coerceIn(0, virtualCount - 1)
+        } else {
+            0
+        },
         pageCount = { virtualCount },
     )
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .collect { savedPage = it }
+    }
     // Home-perf batch 2: Featured swipes/auto-advance also
     // count as scrolling, so background queues yield during
     // the swipe instead of competing with it. The glow light
@@ -554,8 +576,12 @@ fun HeroCarousel(
     // Auto-switch every 8s; manual swipe changes currentPage and
     // restarts this effect, resetting the timer. Leaving Home (detail
     // open / section switch) cancels it, so it pauses when not visible.
-    LaunchedEffect(items.size, pagerState.currentPage, pagerState.isScrollInProgress) {
-        if (items.size > 1 && !pagerState.isScrollInProgress &&
+    LaunchedEffect(
+        items.size, pagerState.currentPage,
+        pagerState.isScrollInProgress, active,
+    ) {
+        if (active && items.size > 1 &&
+            !pagerState.isScrollInProgress &&
             !DataSaverPrefs.enabled && AnimationPrefs.bouncy
         ) {
             kotlinx.coroutines.delay(8_000)
@@ -617,13 +643,25 @@ fun HeroCarousel(
                         // untilts and lands flat exactly at
                         // centre. All draw-phase, 120Hz-safe.
                         val signed = pageOffset.coerceIn(-1f, 1f)
-                        scaleX = 1f - distance * 0.13f
-                        scaleY = 1f - distance * 0.13f
-                        rotationY = signed * -27f
-                        rotationZ = signed * 2.6f
-                        translationY = distance * distance * 44f
-                        translationX = signed * -14f
-                        cameraDistance = 15f * density
+                        // Impressive orbit swipe (Mohammed:
+                        // still meh): neighbours swing deep
+                        // back on an arc — stronger turn,
+                        // tilt, drop and pull toward centre
+                        // — while the incoming card rises,
+                        // untilts and lands flat exactly at
+                        // centre. Eased by distance^1.5 so
+                        // motion is gentle near centre and
+                        // dramatic at the edges. Draw-phase
+                        // only, 120Hz-safe.
+                        val eased = distance *
+                            kotlin.math.sqrt(distance)
+                        scaleX = 1f - eased * 0.17f
+                        scaleY = 1f - eased * 0.17f
+                        rotationY = signed * -36f
+                        rotationZ = signed * 3.6f
+                        translationY = eased * 62f
+                        translationX = signed * -22f
+                        cameraDistance = 11f * density
                     }
                     .pressBounce(interaction, 0.98f)
                     // Ambient rays on the effects engine
@@ -657,7 +695,7 @@ fun HeroCarousel(
                         ).coerceIn(0f, 1f)
                         if (distance > 0.01f) {
                             drawRect(
-                                Color.Black.copy(alpha = distance * 0.34f),
+                                Color.Black.copy(alpha = distance * 0.42f),
                             )
                         }
                     }
@@ -669,42 +707,59 @@ fun HeroCarousel(
                 // preview 2026-12-27): narrower centre card,
                 // dim ghost neighbours, orbit light behind,
                 // side rail + distinguishable info hierarchy.
+                // Bigger art, full-bleed, NO bars (Mohammed
+                // screenshot 2026-12-27): the 2.35:1 box +
+                // Fit left black bars left/right whenever
+                // art was a portrait poster fallback or a
+                // 16:9 backdrop. Art is back to a bigger
+                // 16:9 box and Crop fills it edge-to-edge;
+                // the card stays shorter via the smaller
+                // title/tighter info below. Parallax moves
+                // a 1.18x-scaled art INSIDE the clipped box,
+                // so no edge gap ever opens mid-swipe.
                 Box(
-                    modifier = Modifier.graphicsLayer {
-                        val pageOffset = runCatching {
-                            pagerState.getOffsetDistanceInPages(page)
-                        }.getOrDefault(0f)
-                        translationX = pageOffset.coerceIn(-1f, 1f) * -74f
-                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f),
                 ) {
-                    if (item.type == ContentType.LIVE) {
-                        PosterImage(
-                            url = item.icon,
-                            type = item.type,
-                            title = item.name,
-                            fitLogo = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(2.35f),
-                        )
-                    } else {
-                        // Shorter card (Mohammed: still too
-                        // tall): cinematic 2.35:1 art box,
-                        // exact-size so no reserved 16:9.
-                        ArtImage(
-                            item = item,
-                            slot = ArtSlot.BACKDROP_FEATURED,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(2.35f),
-                            reserveAspect = false,
-                        )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val pageOffset = runCatching {
+                                    pagerState
+                                        .getOffsetDistanceInPages(page)
+                                }.getOrDefault(0f)
+                                val signed =
+                                    pageOffset.coerceIn(-1f, 1f)
+                                scaleX = 1.18f
+                                scaleY = 1.18f
+                                translationX = signed * -52f
+                            },
+                    ) {
+                        if (item.type == ContentType.LIVE) {
+                            PosterImage(
+                                url = item.icon,
+                                type = item.type,
+                                title = item.name,
+                                fitLogo = true,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            ArtImage(
+                                item = item,
+                                slot = ArtSlot.BACKDROP_FEATURED,
+                                modifier = Modifier.fillMaxSize(),
+                                reserveAspect = false,
+                                cropArt = true,
+                            )
+                        }
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(34.dp)
+                            .height(52.dp)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -714,37 +769,15 @@ fun HeroCarousel(
                                 ),
                             ),
                     )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(14.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color.Black.copy(alpha = 0.55f))
-                            .border(
-                                1.dp,
-                                NovaColors.Magenta,
-                                RoundedCornerShape(50),
-                            )
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
+                    // No FEATURED label on the art
+                    // (Mohammed 2026-12-27): clean artwork.
+                    // Live keeps its badge only.
+                    if (item.type == ContentType.LIVE) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(NovaColors.Magenta),
-                        )
-                        Text(
-                            L10n.t("Featured").uppercase(),
-                            color = Color.White,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = if (L10n.arabic) 0.sp else 1.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        if (item.type == ContentType.LIVE) LiveBadge()
+                                .align(Alignment.TopStart)
+                                .padding(14.dp),
+                        ) { LiveBadge() }
                     }
                 }
                 // No IntrinsicSize.Min here (v1.2.286 crash fix,
@@ -758,7 +791,7 @@ fun HeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -782,7 +815,7 @@ fun HeroCarousel(
                                 },
                             ).uppercase(),
                             color = NovaColors.Magenta,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
                             maxLines = 1,
@@ -792,19 +825,21 @@ fun HeroCarousel(
                         Text(
                             item.name,
                             color = Color.White,
-                            // Balanced title (Mohammed: not
-                            // so big, fitting just right).
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                lineHeight = MaterialTheme.typography.headlineMedium.fontSize * 1.08f,
+                            // Smaller title (Mohammed: taking
+                            // too much space): headlineSmall,
+                            // pinned two-line reserve so pages
+                            // never jump, info stays distinct.
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                lineHeight = MaterialTheme.typography.headlineSmall.fontSize,
                             ),
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.heightIn(min = 48.dp),
+                            modifier = Modifier.heightIn(min = 46.dp),
                         )
-                        Spacer(Modifier.height(5.dp))
+                        Spacer(Modifier.height(4.dp))
                         Row(
-                            modifier = Modifier.heightIn(min = 24.dp),
+                            modifier = Modifier.heightIn(min = 22.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
@@ -871,9 +906,12 @@ fun HeroCarousel(
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
+                        // Equal spacing + equal heights:
+                        // Play/Details share weight, heart is
+                        // the same 48dp height, 10dp gaps.
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             GradientButton(
@@ -884,22 +922,23 @@ fun HeroCarousel(
                                 },
                                 onClick = { onPlay(item) },
                                 icon = Icons.Filled.PlayArrow,
-                                modifier = Modifier.weight(1.18f),
+                                modifier = Modifier.weight(1f),
                                 compact = true,
                                 fitText = true,
                                 glowingIcon = true,
                                 glowingIconScale = 0.56f,
-                                minHeight = 46.dp,
+                                minHeight = 48.dp,
                             )
                             GlassButton(
                                 text = L10n.t("Details"),
                                 onClick = { onOpen(item) },
                                 modifier = Modifier.weight(1f),
                                 compact = true,
+                                minHeight = 48.dp,
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .background(NovaColors.InkCardSoft)
                                     .border(

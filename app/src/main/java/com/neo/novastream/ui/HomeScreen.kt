@@ -227,6 +227,7 @@ fun HomeScreen(
     onMultiView: () -> Unit = {},
     onRecordings: () -> Unit = {},
     onStalker: () -> Unit = {},
+    featuredActive: Boolean = true,
 ) {
     val profile = state.activeProfile
     // Hot progress slice collected at Home/LiveNow leaves only.
@@ -932,6 +933,7 @@ fun HomeScreen(
                             onToggleMyList = { item ->
                                 vm.toggleWatchlist(item)
                             },
+                            active = featuredActive,
                         )
                     } else {
                         // Reserved Featured slot: exact carousel

@@ -212,11 +212,13 @@ class EffectsEngineTest {
         assertTrue(hero.contains("horizontal = 54.dp"))
         assertTrue(hero.contains("Orbit Editorial Rail"))
         assertTrue(hero.contains("accentGradientVertical"))
-        assertTrue(hero.contains("distance * 0.34f"))
+        assertTrue(hero.contains("distance * 0.42f"))
         // Infinite loop + shorter card + fitted Play.
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
-        assertTrue(hero.contains("aspectRatio(2.35f)"))
+        assertTrue(hero.contains("aspectRatio(16f / 9f)"))
+        assertTrue(hero.contains("cropArt = true"))
+        assertTrue(hero.contains("headlineSmall"))
         assertTrue(hero.contains("glowingIconScale = 0.56f"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's

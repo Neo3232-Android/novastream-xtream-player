@@ -522,6 +522,12 @@ fun ArtImage(
     compact: Boolean = false,
     providerArtTrusted: Boolean = true,
     freezeKey: String? = null,
+    // Featured hero: art must fill its box edge-to-edge
+    // (Crop), never Fit — Fit left black bars left/right
+    // whenever the decided art (portrait poster fallback,
+    // or 16:9 backdrop in a wider box) did not match the
+    // box aspect (Mohammed screenshot 2026-12-27).
+    cropArt: Boolean = false,
     onWideArtChanged: ((Boolean) -> Unit)? = null,
 ) {
     if (item.type == ContentType.LIVE) {
@@ -554,6 +560,7 @@ fun ArtImage(
         freezeKey = freezeKey
             ?: "${item.type}|${item.id}",
         cropWideArt = false,
+        cropAllArt = cropArt,
         onWideArtChanged = onWideArtChanged,
     )
 }
@@ -588,6 +595,7 @@ fun EpisodeStillImage(
         freezeKey = "episode|${seriesItem.type}|" +
             "${seriesItem.id}|s${season}e$episodeNum",
         cropWideArt = true,
+        cropAllArt = false,
         onWideArtChanged = null,
     )
 }
@@ -602,6 +610,7 @@ private fun ArtDecisionImage(
     compact: Boolean,
     freezeKey: String,
     cropWideArt: Boolean,
+    cropAllArt: Boolean,
     onWideArtChanged: ((Boolean) -> Unit)?,
 ) {
     val slot = live.slot
@@ -662,7 +671,7 @@ private fun ArtDecisionImage(
     // text layout + gradient from frame one (pixels
     // identical, opaque art covered them) and avoids the
     // onSuccess state-flip recomposition per entering card.
-    val predictedCover = cropWideArt ||
+    val predictedCover = cropAllArt || cropWideArt ||
         slot == ArtSlot.POSTER_DETAIL ||
         slot.wide == decision.wideArt
     val memoryWarmCover = remember(request) {
@@ -702,7 +711,8 @@ private fun ArtDecisionImage(
                 // Full art, never cropped, except landscape
                 // still art filling its exact thumb box.
                 contentScale = if (
-                    cropWideArt && decision.wideArt
+                    cropAllArt ||
+                    (cropWideArt && decision.wideArt)
                 ) {
                     ContentScale.Crop
                 } else {
@@ -712,7 +722,7 @@ private fun ArtDecisionImage(
                 error = TransparentPainter,
                 onSuccess = { state ->
                     val intrinsic = state.painter.intrinsicSize
-                    loadedCover = cropWideArt ||
+                    loadedCover = cropAllArt || cropWideArt ||
                         (intrinsic.width > 0f &&
                             intrinsic.height > 0f &&
                             kotlin.math.abs(
