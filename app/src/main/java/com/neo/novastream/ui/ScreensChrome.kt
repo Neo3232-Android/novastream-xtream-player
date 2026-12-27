@@ -508,6 +508,7 @@ fun GlassRail(
  */
 private fun featuredAuroraColors(
     sampled: Color,
+    secondary: Color? = null,
 ): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
     val r = sampled.red
     val g = sampled.green
@@ -526,34 +527,70 @@ private fun featuredAuroraColors(
     // only. Brown is dark orange (hue 12-38 at low
     // lightness in art) and olive is 62-95: neither can
     // survive — they land crimson/magenta/teal instead.
-    val hue = when {
-        saturation < 0.18f -> 285f
-        rawHue < 12f || rawHue >= 345f -> 350f
-        rawHue in 12f..38f -> 332f
-        rawHue in 38f..62f -> 272f
-        rawHue in 62f..95f -> 172f
-        rawHue in 95f..145f -> 158f
-        else -> rawHue
+    fun remap(h: Float, sat: Float): Float = when {
+        sat < 0.18f -> 285f
+        h < 12f || h >= 345f -> 350f
+        h in 12f..38f -> 332f
+        h in 38f..62f -> 272f
+        h in 62f..95f -> 172f
+        h in 95f..145f -> 158f
+        else -> h
+    }
+    val hue = remap(rawHue, saturation)
+    // Harmonious secondary from the smart picker: if its
+    // remapped family is genuinely distinct (40..170
+    // degrees away), the gradient travels to it; else it
+    // walks inside the primary family.
+    val secondaryHue = secondary?.let { sec ->
+        val sr = sec.red; val sg = sec.green; val sb = sec.blue
+        val smax = maxOf(sr, sg, sb); val smin = minOf(sr, sg, sb)
+        val sdelta = smax - smin
+        if (sdelta <= 0.001f) null else {
+            val sh = when (smax) {
+                sr -> ((sg - sb) / sdelta + 6f) % 6f * 60f
+                sg -> ((sb - sr) / sdelta + 2f) * 60f
+                else -> ((sr - sg) / sdelta + 4f) * 60f
+            }
+            val ssat = if (smax <= 0.001f) 0f else sdelta / smax
+            remap(sh, ssat)
+        }
+    }?.takeIf { sh ->
+        val d = kotlin.math.abs(sh - hue)
+        minOf(d, 360f - d) in 40f..170f
     }
     val vividSat = saturation.coerceIn(0.66f, 0.85f)
     fun stop(shift: Float, lightness: Float, sat: Float = vividSat) =
         Color.hsl((hue + shift + 360f) % 360f, sat, lightness)
+    fun hueStop(h: Float, lightness: Float, sat: Float) =
+        Color.hsl((h + 360f) % 360f, sat, lightness)
     val infoStops = listOf(
         stop(-18f, 0.21f),
         stop(8f, 0.18f),
-        stop(34f, 0.16f),
+        if (secondaryHue != null) {
+            hueStop(secondaryHue, 0.16f, vividSat)
+        } else {
+            stop(34f, 0.16f)
+        },
     )
     // Gradient-text accents: vivid, luminance-capped,
     // readable on the deep panel.
     val textAccents = stop(-8f, 0.80f, 0.74f) to
-        stop(34f, 0.74f, 0.74f)
+        if (secondaryHue != null) {
+            hueStop(secondaryHue, 0.74f, 0.74f)
+        } else {
+            stop(34f, 0.74f, 0.74f)
+        }
     // Gradient outline: deep vivid stops of the same
     // family behind the fill, so text reads on any
     // panel without a black outline.
     val outlineStops = listOf(
         stop(-24f, 0.30f, 0.88f),
         stop(6f, 0.26f, 0.88f),
-        stop(38f, 0.32f, 0.88f),
+        if (secondaryHue != null) {
+            hueStop(secondaryHue, 0.32f, 0.88f)
+        } else {
+            stop(38f, 0.32f, 0.88f)
+        },
     )
     return Triple(infoStops, textAccents, outlineStops)
 }
@@ -733,8 +770,8 @@ fun HeroCarousel(
             // 2026-12-27): sampled from this title's artwork,
             // crossfaded in; deterministic title-hue fallback
             // until the sample lands (and for Live logos).
-            var artColor by remember(item.type, item.id) {
-                mutableStateOf<Color?>(null)
+            var artPalette by remember(item.type, item.id) {
+                mutableStateOf<FeaturedPalette?>(null)
             }
             val fallbackColor = remember(item.type, item.id) {
                 Color.hsl(
@@ -744,7 +781,7 @@ fun HeroCarousel(
                 )
             }
             val infoColor by animateColorAsState(
-                targetValue = artColor ?: fallbackColor,
+                targetValue = artPalette?.primary ?: fallbackColor,
                 animationSpec = tween(450),
                 label = "featuredInfoColor",
             )
@@ -756,7 +793,7 @@ fun HeroCarousel(
             // infoColor crossfades on swipe, so stops
             // and text accents blend title-to-title.
             val (auroraStops, auroraText, auroraOutline) =
-                featuredAuroraColors(infoColor)
+                featuredAuroraColors(infoColor, artPalette?.secondary)
             val richStart = auroraStops[0]
             val richMid = auroraStops[1]
             val richEnd = auroraStops[2]
@@ -925,7 +962,7 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
-                                onArtColor = { artColor = it },
+                                onArtColor = { artPalette = it },
                             )
                         }
                     }

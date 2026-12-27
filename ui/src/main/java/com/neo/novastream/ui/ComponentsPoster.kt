@@ -533,7 +533,7 @@ fun ArtImage(
     // box aspect (Mohammed screenshot 2026-12-27).
     cropArt: Boolean = false,
     onWideArtChanged: ((Boolean) -> Unit)? = null,
-    onArtColor: ((Color) -> Unit)? = null,
+    onArtColor: ((FeaturedPalette) -> Unit)? = null,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -619,7 +619,7 @@ private fun ArtDecisionImage(
     cropWideArt: Boolean,
     cropAllArt: Boolean,
     onWideArtChanged: ((Boolean) -> Unit)?,
-    onArtColor: ((Color) -> Unit)?,
+    onArtColor: ((FeaturedPalette) -> Unit)?,
 ) {
     val slot = live.slot
     // Frozen per entry + slot; quality/Arabic copies of one
@@ -769,29 +769,46 @@ private fun ArtDecisionImage(
 }
 
 
-/** Bounded cache of Featured info colours sampled from art. */
+/** Smart Featured palette: primary + harmonious secondary. */
+data class FeaturedPalette(
+    val primary: Color,
+    val secondary: Color?,
+)
+
+/** Bounded per-title cache of sampled Featured palettes. */
 private val featuredArtColors =
     java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, Color>(64, 0.75f, true) {
+        object : LinkedHashMap<String, FeaturedPalette>(64, 0.75f, true) {
             override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<String, Color>,
+                e: MutableMap.MutableEntry<String, FeaturedPalette>,
             ) = size > 96
         }
     )
 
 /**
- * Dominant saturated colour of the artwork, darkened for
- * white-text contrast (Mohammed: Featured info background
- * changes colour dynamically per title). Runs off-main on
- * a 32x18 sample; hardware bitmaps are copied once, and
- * any failure returns null so the caller keeps its
- * deterministic fallback colour. Result is cached by the
- * art cache key, so swiping back never re-samples.
+ * Smart poster colour picker (Mohammed 2026-12-27).
+ * Off-main on a 48x27 sample, pixels are clustered into
+ * 36 hue bands x 2 lightness bands and scored by
+ * coverage x saturation x usable brightness, with hard
+ * penalties so the picker ignores what he dislikes:
+ * skin tones (faces), near-black, near-white, brown,
+ * olive/yellow-green and muted/desaturated areas are
+ * down-weighted to near zero, while a small neon logo
+ * cannot beat a real vivid field (coverage counts).
+ * The best cluster is the primary; the best cluster at
+ * least 45 degrees of hue away (and at least 18% of the
+ * primary score) is the harmonious secondary, so the
+ * info gradient can travel primary -> secondary like
+ * the artwork itself. Grey-only art returns a grey
+ * primary (caller steers it to plum); all black/white
+ * art returns null and the caller keeps its
+ * deterministic title-hue fallback. Cached by art cache
+ * key (per title), so swiping back never re-samples.
  */
 internal fun featuredArtColor(
     key: String,
     bitmap: android.graphics.Bitmap,
-): Color? {
+): FeaturedPalette? {
     featuredArtColors[key]?.let { return it }
     val sampled = runCatching {
         val software = if (
@@ -806,63 +823,108 @@ internal fun featuredArtColor(
             bitmap
         } ?: return@runCatching null
         val small = android.graphics.Bitmap.createScaledBitmap(
-            software, 32, 18, true,
+            software, 48, 27, true,
         )
-        val pixels = IntArray(32 * 18)
-        small.getPixels(pixels, 0, 32, 0, 0, 32, 18)
+        val pixels = IntArray(48 * 27)
+        small.getPixels(pixels, 0, 48, 0, 0, 48, 27)
         if (small !== software) small.recycle()
         if (software !== bitmap) software.recycle()
-        // Hue buckets weighted by saturation x brightness:
-        // vivid art colour wins over black/white/grey areas.
-        val buckets = Array(24) { DoubleArray(4) }
+        // 36 hue bands x 2 lightness bands: r,g,b,weight.
+        val clusters = Array(72) { DoubleArray(4) }
         var greyR = 0.0; var greyG = 0.0; var greyB = 0.0
         var greyN = 0
         for (px in pixels) {
+            if (android.graphics.Color.alpha(px) < 200) continue
             val r = android.graphics.Color.red(px) / 255.0
             val g = android.graphics.Color.green(px) / 255.0
             val b = android.graphics.Color.blue(px) / 255.0
             val max = maxOf(r, g, b)
             val min = minOf(r, g, b)
-            val sat = if (max <= 0.0) 0.0 else (max - min) / max
-            if (sat < 0.22 || max < 0.08) {
+            val delta = max - min
+            val sat = if (max <= 0.0) 0.0 else delta / max
+            // Ignore near-black and near-white outright.
+            if (max < 0.07 || min > 0.90) continue
+            if (sat < 0.18 || delta <= 0.001) {
                 greyR += r; greyG += g; greyB += b; greyN++
                 continue
             }
             val hue = when (max) {
-                r -> ((g - b) / (max - min) + 6.0) % 6.0
-                g -> (b - r) / (max - min) + 2.0
-                else -> (r - g) / (max - min) + 4.0
+                r -> ((g - b) / delta + 6.0) % 6.0
+                g -> (b - r) / delta + 2.0
+                else -> (r - g) / delta + 4.0
             } * 60.0
-            val bucket = buckets[(hue / 15.0).toInt() % 24]
-            val weight = sat * (0.35 + max)
-            bucket[0] += r * weight
-            bucket[1] += g * weight
-            bucket[2] += b * weight
-            bucket[3] += weight
+            var factor = 1.0
+            // Skin tones: faces must not pick the colour.
+            val skin = hue in 5.0..48.0 && r > g && g > b &&
+                sat in 0.12..0.68 && max in 0.25..0.98 &&
+                (r - b) in 0.08..0.45
+            if (skin) factor *= 0.06
+            // Brown: dark orange. Olive/yellow-green.
+            if (hue in 12.0..38.0 && max < 0.42) factor *= 0.08
+            if (hue in 62.0..95.0) factor *= 0.08
+            // Muted/desaturated areas barely count.
+            if (sat < 0.30) factor *= 0.15
+            else if (sat < 0.42) factor *= 0.45
+            // Usable brightness: very dark vivid pixels
+            // count less than mid-bright vivid fields.
+            val bright = 0.30 + 0.70 *
+                kotlin.math.sin(
+                    kotlin.math.PI *
+                        max.coerceIn(0.0, 1.0),
+                ).coerceAtLeast(0.0)
+            val weight = sat * sat * bright * factor
+            val band = if (max < 0.5) 0 else 36
+            val cluster = clusters[band + (hue / 10.0).toInt() % 36]
+            cluster[0] += r * weight
+            cluster[1] += g * weight
+            cluster[2] += b * weight
+            cluster[3] += weight
         }
-        val best = buckets.maxByOrNull { it[3] }
-        var r: Double; var g: Double; var b: Double
-        if (best != null && best[3] > 0.0) {
-            r = best[0] / best[3]
-            g = best[1] / best[3]
-            b = best[2] / best[3]
-        } else if (greyN > 0) {
-            r = greyR / greyN; g = greyG / greyN; b = greyB / greyN
-        } else {
-            return@runCatching null
+        fun clusterColor(c: DoubleArray): Color {
+            var r = c[0] / c[3]
+            var g = c[1] / c[3]
+            var b = c[2] / c[3]
+            val avg = (r + g + b) / 3.0
+            r = (avg + (r - avg) * 1.2).coerceIn(0.0, 1.0)
+            g = (avg + (g - avg) * 1.2).coerceIn(0.0, 1.0)
+            b = (avg + (b - avg) * 1.2).coerceIn(0.0, 1.0)
+            return Color(r.toFloat(), g.toFloat(), b.toFloat())
         }
-        // Boost saturation a little, then darken to a deep
-        // info-panel tone (white text stays readable).
-        val avg = (r + g + b) / 3.0
-        r = (avg + (r - avg) * 1.25).coerceIn(0.0, 1.0)
-        g = (avg + (g - avg) * 1.25).coerceIn(0.0, 1.0)
-        b = (avg + (b - avg) * 1.25).coerceIn(0.0, 1.0)
-        val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        val scale = if (lum > 0.16) 0.16 / lum else 1.0
-        Color(
-            (r * scale).toFloat(),
-            (g * scale).toFloat(),
-            (b * scale).toFloat(),
+        fun clusterHue(c: DoubleArray): Double {
+            val r = c[0] / c[3]; val g = c[1] / c[3]
+            val b = c[2] / c[3]
+            val max = maxOf(r, g, b); val min = minOf(r, g, b)
+            val delta = max - min
+            if (delta <= 0.001) return 285.0
+            return when (max) {
+                r -> ((g - b) / delta + 6.0) % 6.0
+                g -> (b - r) / delta + 2.0
+                else -> (r - g) / delta + 4.0
+            } * 60.0
+        }
+        val ranked = clusters.filter { it[3] > 0.0 }
+            .sortedByDescending { it[3] }
+        val best = ranked.firstOrNull()
+        if (best == null) {
+            if (greyN == 0) return@runCatching null
+            return@runCatching FeaturedPalette(
+                Color(
+                    (greyR / greyN).toFloat(),
+                    (greyG / greyN).toFloat(),
+                    (greyB / greyN).toFloat(),
+                ),
+                null,
+            )
+        }
+        val primaryHue = clusterHue(best)
+        val secondary = ranked.drop(1).firstOrNull { c ->
+            val d = kotlin.math.abs(clusterHue(c) - primaryHue)
+            val dist = minOf(d, 360.0 - d)
+            dist >= 45.0 && c[3] >= best[3] * 0.18
+        }
+        FeaturedPalette(
+            clusterColor(best),
+            secondary?.let { clusterColor(it) },
         )
     }.getOrNull()
     if (sampled != null) featuredArtColors[key] = sampled

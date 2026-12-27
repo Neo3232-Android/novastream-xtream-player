@@ -232,6 +232,17 @@ class EffectsEngineTest {
         assertTrue(chrome.contains("rawHue in 62f..95f"))
         assertTrue(chrome.contains("FeaturedGradientText"))
         assertTrue(hero.contains("outlineBrush"))
+        // Smart palette picker: clusters, skin/banned
+        // penalties, harmonious secondary, per-title cache.
+        val poster = listOf(
+            File("ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"),
+            File("../ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"),
+            File("../../ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"),
+        ).first { it.exists() }.readText()
+        assertTrue(poster.contains("FeaturedPalette"))
+        assertTrue(poster.contains("val skin ="))
+        assertTrue(poster.contains("dist >= 45.0"))
+        assertTrue(chrome.contains("secondaryHue"))
         // v1.2.286 crash-on-open regression: intrinsic
         // measurement reaches GradientButton's
         // BoxWithConstraints and crashes composition
