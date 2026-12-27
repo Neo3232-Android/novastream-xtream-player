@@ -855,6 +855,40 @@ private fun FeaturedGradientText(
     }
 }
 
+/**
+ * Process-level Featured colour cache (Mohammed video
+ * 2026-12-27): Home is a lazy list, so scrolling down
+ * disposes HeroCarousel and its remember()ed sampled /
+ * assigned palettes; scrolling back repainted the cheap
+ * fallback colours, then snapped/crossfaded to the real
+ * assignment once art re-sampled. Keeping sampled
+ * palettes + the unique assignment here, keyed by the
+ * Featured identity list, makes return paint the exact
+ * same colours on the first frame — no fallback repaint,
+ * no snap. Bounded to a few lists; main-thread access
+ * only (assignment search itself stays on Default).
+ */
+private object FeaturedColorCache {
+    class Entry(
+        val sampled: MutableMap<String, FeaturedPalette> =
+            mutableMapOf(),
+        var assigned: List<FeaturedPalette>? = null,
+        // Sampled set the assignment was computed from;
+        // return skips recompute only when it still matches.
+        var assignedSampled: Map<String, FeaturedPalette>? = null,
+    )
+
+    private val entries =
+        object : LinkedHashMap<String, Entry>(4, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, Entry>?,
+            ): Boolean = size > 4
+        }
+
+    fun entry(itemsKey: String): Entry =
+        entries.getOrPut(itemsKey) { Entry() }
+}
+
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
 @Composable
 fun HeroCarousel(
@@ -976,8 +1010,15 @@ fun HeroCarousel(
     // neighbours and stop three visible cards repeating
     // the same family. Assignment is deterministic for
     // the list; a newly sampled palette crossfades in.
+    // Restored from the process cache on return, so the
+    // first frame back already has the real palettes.
+    val colorCache = remember(itemsKey) {
+        FeaturedColorCache.entry(itemsKey)
+    }
     val sampledPalettes = remember(itemsKey) {
-        mutableStateMapOf<String, FeaturedPalette>()
+        mutableStateMapOf<String, FeaturedPalette>().apply {
+            putAll(colorCache.sampled)
+        }
     }
     // Home-stutter fix (Mohammed 2026-12-27, v1.2.299):
     // assignment used to run in composition on Main —
@@ -993,26 +1034,44 @@ fun HeroCarousel(
     // once. Same colours, same design, no Main-thread work.
     var assignedPalettes by remember(itemsKey) {
         mutableStateOf(
-            items.indices.map { i ->
-                FeaturedPalette(
-                    primary = Color.hsl(
-                        listOf(285f, 350f, 190f, 160f, 220f, 320f)[i % 6],
-                        0.55f, 0.13f,
-                    ),
-                    secondary = null,
-                )
-            },
+            // Exact previous assignment on return — never
+            // a fallback repaint. Fallbacks only for a
+            // genuinely first entry with nothing sampled.
+            colorCache.assigned?.takeIf { it.size == items.size }
+                ?: items.indices.map { i ->
+                    FeaturedPalette(
+                        primary = Color.hsl(
+                            listOf(285f, 350f, 190f, 160f, 220f, 320f)[i % 6],
+                            0.55f, 0.13f,
+                        ),
+                        secondary = null,
+                    )
+                },
         )
     }
     LaunchedEffect(itemsKey) {
         snapshotFlow { sampledPalettes.toMap() }
             .collectLatest { sampled ->
                 if (sampled.isEmpty()) return@collectLatest
+                // Restored state: sampled set already matches
+                // the cached assignment, so recomputing would
+                // only restart crossfades for identical
+                // colours. Crossfade only on a real change.
+                if (sampled == colorCache.assignedSampled &&
+                    colorCache.assigned != null
+                ) {
+                    return@collectLatest
+                }
                 kotlinx.coroutines.delay(90)
-                assignedPalettes = kotlinx.coroutines.withContext(
+                val next = kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.Default,
                 ) {
                     featuredSequencePalettes(items, sampled)
+                }
+                colorCache.assignedSampled = sampled
+                colorCache.assigned = next
+                if (next != assignedPalettes) {
+                    assignedPalettes = next
                 }
             }
     }
@@ -1241,6 +1300,10 @@ fun HeroCarousel(
                                     val key = "${item.type}_${item.id}"
                                     if (sampledPalettes[key] != palette) {
                                         sampledPalettes[key] = palette
+                                        // Write through so disposal
+                                        // before assignment lands
+                                        // still keeps the sample.
+                                        colorCache.sampled[key] = palette
                                     }
                                 },
                             )

@@ -226,6 +226,14 @@ class EffectsEngineTest {
         assertTrue(hero.contains("collectLatest"))
         assertTrue(hero.contains("Dispatchers.Default"))
         assertTrue(hero.contains("infoColorState.value"))
+        // Colour-snap fix: sampled + assigned palettes
+        // persist in a process cache across Home disposal,
+        // so scroll-down/back paints exact colours first
+        // frame, no fallback repaint or snap.
+        assertTrue(chrome.contains("FeaturedColorCache"))
+        assertTrue(hero.contains("colorCache.assigned"))
+        assertTrue(hero.contains("colorCache.sampled[key] = palette"))
+        assertTrue(hero.contains("assignedSampled"))
         assertTrue(!hero.contains("val sampledSnapshot"))
         assertTrue(!hero.contains("val infoColor by"))
         assertTrue(hero.contains("cropArt = true"))
