@@ -312,6 +312,8 @@ fun FloatingGlassNav(
             Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
                 key(s) {
                 val selected = current == s
+            val tabLabel = stringResource(s.labelRes)
+                val tabLabel = stringResource(s.labelRes)
                 val interaction = remember { MutableInteractionSource() }
                 // Layout/draw-phase pill morph (v1.2.180): label is
                 // always composed; progress is read only in layout
@@ -383,7 +385,7 @@ fun FloatingGlassNav(
                             role = Role.Tab
                             this.selected = selected
                             contentDescription =
-                                stringResource(s.labelRes)
+                                tabLabel
                         }
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
@@ -490,7 +492,7 @@ fun GlassRail(
                         role = Role.Tab
                         this.selected = selected
                         contentDescription =
-                            stringResource(s.labelRes)
+                            tabLabel
                     }
                     .clip(RoundedCornerShape(18.dp))
                     .background(
