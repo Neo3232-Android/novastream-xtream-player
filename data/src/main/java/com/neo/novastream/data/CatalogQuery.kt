@@ -1201,11 +1201,70 @@ object CatalogQuery {
 
     private val yearRegex = Regex("""(19|20)\d{2}""")
 
-    /** Year from release date, else a year embedded in the title ("Movie 2024"). */
+    /** A release year must be plausible: not a title number
+     *  from the future ("Blade Runner 2049"). Announced
+     *  titles up to two years out still count. */
+    private fun plausibleYear(year: Int?): Int? =
+        year?.takeIf {
+            it in 1900..(java.time.Year.now().value + 2)
+        }
+
+    /**
+     * Year from release date, else a year embedded in the
+     * title ("Movie 2024", "Movie (2024) 4K").
+     *
+     * Audit #27: a year-shaped TITLE number is not a release
+     * year — "1917" and "2001: A Space Odyssey" (leading),
+     * "Blade Runner 2049" (implausible future) previously
+     * poisoned every identity key/match with a bogus year.
+     * A name year counts only bracketed, or trailing after
+     * the title words with nothing but quality/language tags
+     * behind it, and only when plausible.
+     */
     fun yearOf(item: StreamItem): Int? {
-        yearRegex.find(item.releaseDate)?.value?.toIntOrNull()?.let { return it }
-        return yearRegex.findAll(item.name).lastOrNull()?.value?.toIntOrNull()
+        plausibleYear(
+            yearRegex.find(item.releaseDate)?.value
+                ?.toIntOrNull(),
+        )?.let { return it }
+        return yearOfName(item.name)
     }
+
+    /** Release year carried by a catalog name alone, or null
+     *  (see [yearOf] for the title-number rules). */
+    fun yearOfName(name: String): Int? {
+        // Bracketed year anywhere: "1917 (2019)".
+        bracketRegex.findAll(name).mapNotNull { bracket ->
+            plausibleYear(
+                yearRegex.find(bracket.value)?.value
+                    ?.toIntOrNull(),
+            )
+        }.lastOrNull()?.let { return it }
+        val tokens = titleTokenRegex.findAll(name.lowercase())
+            .map { it.value }.toList()
+        for (index in tokens.indices.reversed()) {
+            if (index == 0) break
+            if (!isYearToken(tokens[index])) continue
+            val year = plausibleYear(tokens[index].toIntOrNull())
+                ?: continue
+            val trailing = tokens.drop(index + 1)
+            if (trailing.all { token ->
+                    token in qualityTokens ||
+                        token in langPrefixTokens ||
+                        token in arabicTagTokens ||
+                        seasonTokenRegex.matches(token)
+                }
+            ) {
+                return year
+            }
+            // A year with title words behind it is part of
+            // the title ("Movie 2024 Returns").
+            return null
+        }
+        return null
+    }
+
+    private val arabicTagTokens = setOf("مدبلج", "مترجم", "عربي")
+    private val seasonTokenRegex = Regex("""s\d{1,2}|season""")
 
     // Genre aliases (English + Arabic) folded to canonical keys.
     // Combined TMDB TV genres ("Sci-Fi & Fantasy") expand to both.

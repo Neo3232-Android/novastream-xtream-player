@@ -150,29 +150,28 @@ object TmdbCast {
      */
     fun matchSearch(root: JsonObject, title: String, year: Int?): String? {
         val metas = root["metas"] as? JsonArray ?: return null
-        var exactAnyYear: String? = null
+        val exact =
+            ArrayList<BackdropArt.ExactCandidate<String>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (!BackdropArt.metadataTitleMatches(name, title)) continue
-            val imdbId = (meta["imdb_id"] as? JsonPrimitive)?.content.orEmpty()
-            val tmdbId = (meta["id"] as? JsonPrimitive)?.content.orEmpty()
-            val metaId = when {
-                imdbId.startsWith("tt") -> imdbId
-                tmdbId.startsWith("tmdb:") -> tmdbId
-                else -> continue
-            }
+            val tmdbId = (meta["id"] as? JsonPrimitive)
+                ?.content?.trim()?.lowercase().orEmpty()
+            val metaId = CanonicalId.validImdbId(
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ) ?: tmdbId.takeIf {
+                Regex("""tmdb:[1-9]\d*""").matches(it)
+            } ?: continue
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            if (year == null || releaseYear == null) {
-                if (exactAnyYear == null) exactAnyYear = metaId
-                if (year == null) return metaId
-            } else if (kotlin.math.abs(releaseYear - year) <= 1) {
-                return metaId
-            }
+            exact += BackdropArt.ExactCandidate(
+                releaseYear, metaId, metaId,
+            )
         }
-        return if (year == null) exactAnyYear else null
+        // Audit #26: same remake refusal as art/ratings.
+        return BackdropArt.matchExact(exact, year)
     }
 
     /**

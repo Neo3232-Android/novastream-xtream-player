@@ -69,10 +69,10 @@ object CatalogReconcile {
     fun mainTitle(title: String): String =
         title.substringBefore(" — ").trim().ifBlank { title.trim() }
 
-    private val yearRegex = Regex("""(19|20)\d{2}""")
-
+    // Audit #27: same title-number rules as CatalogQuery
+    // ("1917" is not a release year).
     private fun yearOfName(name: String): Int? =
-        yearRegex.findAll(mainTitle(name)).lastOrNull()?.value?.toIntOrNull()
+        CatalogQuery.yearOfName(mainTitle(name))
 
     fun ref(row: ContinueItem): Ref = Ref(
         type = row.type,

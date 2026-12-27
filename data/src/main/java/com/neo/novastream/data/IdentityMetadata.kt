@@ -157,7 +157,12 @@ object IdentityMetadata {
      */
     fun identityKey(item: StreamItem): String {
         val cid = item.canonicalId.trim().lowercase()
-        return if (CanonicalId.isValid(cid)) {
+        // Audit #1: a kind-mismatched canonical id names a
+        // different title, so it must not key (or share) a
+        // bundle; the title+year identity resolves instead.
+        return if (CanonicalId.isValid(cid) &&
+            !CanonicalId.typeMismatch(cid, item.type)
+        ) {
             "cid|${item.type}|$cid"
         } else {
             "title|" + ImdbRatings.cacheKey(item)
@@ -291,12 +296,32 @@ object IdentityMetadata {
         }
         val year = CatalogQuery.yearOf(item)
         val queries = BackdropArt.metadataSearchQueries(item.name)
-        var imdbId = CanonicalId.imdbId(item.canonicalId)
-            ?: ImdbRatings.imdbIdFor(item)
-        var metaId = imdbId
-            ?: CanonicalId.tmdbMetaId(item.canonicalId)
+        // Audit #1: a kind-mismatched canonical id (series
+        // stamped tmdb:movie:N) is ignored outright — the
+        // kindless addon id would fetch series N, a different
+        // title. Title+year search below resolves identity.
+        val canonicalMismatch = CanonicalId.typeMismatch(
+            item.canonicalId, item.type,
+        )
+        var imdbId = if (canonicalMismatch) {
+            null
+        } else {
+            CanonicalId.imdbId(item.canonicalId)
+                ?: ImdbRatings.imdbIdFor(item)
+        }
+        var metaId = imdbId ?: if (canonicalMismatch) {
+            null
+        } else {
+            CanonicalId.tmdbMetaId(item.canonicalId, item.type)
+        }
         var tmdbRoot: JsonObject? = null
         var cinemetaRoot: JsonObject? = null
+        // A by-id meta that answered but failed identity
+        // validation (wrong type/id, id-less default) proves
+        // the stamped id is not this title — unlike a
+        // transient failure, which proves nothing.
+        var tmdbIdRejected = false
+        var cinemetaIdRejected = false
         var tmdbSearchOk = false
         var cinemetaSearchOk = false
         var metaIdFromSearch = false
@@ -315,11 +340,28 @@ object IdentityMetadata {
                 val cinemeta = async(Dispatchers.IO) {
                     fetchCinemetaMeta(type, imdbId!!)
                 }
-                tmdbRoot = tmdb.await()
-                cinemetaRoot = cinemeta.await()
+                val (tmdbFetched, tmdbRejected) = tmdb.await()
+                val (cinemetaFetched, cinemetaRejected) =
+                    cinemeta.await()
+                tmdbRoot = tmdbFetched
+                cinemetaRoot = cinemetaFetched
+                tmdbIdRejected = tmdbRejected
+                cinemetaIdRejected = cinemetaRejected
             }
         } else if (metaId != null) {
-            tmdbRoot = fetchTmdbMeta(type, metaId)
+            val (fetched, rejected) = fetchTmdbMeta(type, metaId)
+            tmdbRoot = fetched
+            tmdbIdRejected = rejected
+        }
+        // Audit #1: provably wrong stamped id (e.g. a movie's
+        // IMDb id on a series entry, answered with the movie
+        // meta) is dropped so title+year search can discover
+        // the real identity instead of being blocked by it.
+        // Transient failures keep the id (and write no miss).
+        if (cinemetaIdRejected) imdbId = null
+        if (tmdbIdRejected && cinemetaRoot == null) {
+            metaId = null
+            if (cinemetaIdRejected) imdbId = null
         }
 
         // TMDB search: identity discovery when no id is known,
@@ -360,7 +402,7 @@ object IdentityMetadata {
                 }
             }
             if (metaIdFromSearch && metaId != null) {
-                tmdbRoot = fetchTmdbMeta(type, metaId)
+                tmdbRoot = fetchTmdbMeta(type, metaId).first
             }
         }
 
@@ -392,7 +434,7 @@ object IdentityMetadata {
             }
         }
         if (cinemetaRoot == null && imdbId != null) {
-            cinemetaRoot = fetchCinemetaMeta(type, imdbId)
+            cinemetaRoot = fetchCinemetaMeta(type, imdbId).first
         }
 
         // Art fallback of last resort (old chain): Cinemeta
@@ -600,9 +642,10 @@ object IdentityMetadata {
         item: StreamItem,
         imdbId: String?,
     ): JsonObject? {
-        imdbId?.takeIf { it.startsWith("tt") }?.let { id ->
+        CanonicalId.validImdbId(imdbId)?.let { id ->
             getJson(
-                "https://api.tvmaze.com/lookup/shows?imdb=$id",
+                "https://api.tvmaze.com/lookup/shows?imdb=" +
+                    enc(id),
                 null,
             )?.takeIf { show ->
                 val extImdb = ((show["externals"] as? JsonObject)
@@ -633,26 +676,56 @@ object IdentityMetadata {
 
     // ---- Source reads (each at most once per identity) ----
 
+    /** By-id meta fetch: root to identity-rejected flag.
+     *  Rejected = the source answered but the payload is
+     *  provably not this title (wrong type/id or id-less
+     *  default, audit #28); a null root without rejection is
+     *  transient. Audit #29: only well-formed ids are ever
+     *  interpolated into the URL, encoded. */
     private fun fetchTmdbMeta(
         type: String,
         metaId: String,
-    ): JsonObject? = getJson(
-        "https://tmdb.elfhosted.com/meta/$type/$metaId.json",
-        "tmdb-addon",
-    )?.takeIf { validMeta(it, type, metaId) }
+    ): Pair<JsonObject?, Boolean> {
+        val safeId = CanonicalId.validImdbId(metaId)
+            ?: metaId.trim().lowercase().takeIf {
+                Regex("tmdb:[1-9]\\d*").matches(it)
+            }
+            ?: return null to true
+        val root = getJson(
+            "https://tmdb.elfhosted.com/meta/$type/" +
+                enc(safeId).replace("%3A", ":") + ".json",
+            "tmdb-addon",
+        ) ?: return null to false
+        return if (validMeta(root, type, safeId)) {
+            root to false
+        } else {
+            null to true
+        }
+    }
 
     private fun fetchCinemetaMeta(
         type: String,
         imdbId: String,
-    ): JsonObject? = getJson(
-        "https://v3-cinemeta.strem.io/meta/$type/$imdbId.json",
-        "cinemeta",
-    )?.takeIf { validMeta(it, type, imdbId) }
+    ): Pair<JsonObject?, Boolean> {
+        val safeId = CanonicalId.validImdbId(imdbId)
+            ?: return null to true
+        val root = getJson(
+            "https://v3-cinemeta.strem.io/meta/$type/" +
+                enc(safeId) + ".json",
+            "cinemeta",
+        ) ?: return null to false
+        return if (validMeta(root, type, safeId)) {
+            root to false
+        } else {
+            null to true
+        }
+    }
 
     /**
-     * Identity validation for a meta root: when the meta
-     * carries a type or id, it must agree with the requested
-     * type/id — a movie meta must never fill a series page
+     * Identity validation for a meta root (audit #28): the
+     * meta must carry the requested id — an id-less default
+     * payload is not this title — and a carried type must
+     * agree, so a movie meta never fills a series page
      * (franchise grouping), for any sink.
      */
     fun validMeta(
@@ -671,15 +744,16 @@ object IdentityMetadata {
             (meta["imdb_id"] as? JsonPrimitive)?.content,
         ).mapNotNull { it?.trim()?.lowercase() }
             .filter { it.isNotBlank() }
-        return ids.isEmpty() ||
-            expectedId.lowercase() in ids
+        return expectedId.lowercase() in ids
     }
 
     private fun metaImdbId(root: JsonObject?): String? {
         val meta = root?.get("meta") as? JsonObject ?: return null
-        val id = (meta["imdb_id"] as? JsonPrimitive)?.content
-            ?.trim().orEmpty()
-        return id.takeIf { it.startsWith("tt") }
+        // Audit #29: meta-supplied ids are interpolated into
+        // Cinemeta/TVmaze URLs; only tt + digits may pass.
+        return CanonicalId.validImdbId(
+            (meta["imdb_id"] as? JsonPrimitive)?.content,
+        )
     }
 
     private fun cleanTitle(item: StreamItem): String =

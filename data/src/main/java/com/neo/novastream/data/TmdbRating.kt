@@ -162,32 +162,34 @@ object TmdbRatings {
         val metas = search["metas"] as? JsonArray ?: return null
         // Count exact titles BEFORE the plausibility filter, so a
         // hidden fake 10.0 remake cannot make the other remake look
-        // like the unique exact match (Fight for My Way 2017/2026).
-        var exactCount = 0
-        val candidates =
-            mutableListOf<Triple<Double, List<String>, Int?>>()
+        // like the unique exact match (Fight for My Way 2017/2026):
+        // every exact candidate enters matchExact, rating 0.0
+        // when not believable yet.
+        val exact = ArrayList<
+            BackdropArt.ExactCandidate<Pair<Double, List<String>>>
+            >()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (!BackdropArt.metadataTitleMatches(name, title)) continue
-            exactCount++
             // Addon maps TMDB vote_average into imdbRating.
             val rating = (meta["imdbRating"] as? JsonPrimitive)?.content
                 ?.toDoubleOrNull()?.takeIf { plausible(it) } ?: 0.0
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            candidates.add(Triple(rating, parseMetaGenres(meta), releaseYear))
+            val identity = CanonicalId.validImdbId(
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ) ?: (meta["id"] as? JsonPrimitive)?.content
+                ?.trim()?.lowercase().orEmpty()
+            exact += BackdropArt.ExactCandidate(
+                releaseYear,
+                identity,
+                rating to parseMetaGenres(meta),
+            )
         }
-        if (candidates.isEmpty()) return null
-        if (year == null) return candidates.first().let { it.first to it.second }
-        candidates.firstOrNull { (_, _, releaseYear) ->
-            releaseYear == null || kotlin.math.abs(releaseYear - year) <= 1
-        }?.let { return it.first to it.second }
-        // Wrong server year + single exact title: accept (see IMDb).
-        return if (exactCount == 1) {
-            candidates.first().let { it.first to it.second }
-        } else null
+        // Audit #26: same remake refusal as art.
+        return BackdropArt.matchExact(exact, year)
     }
 
     /** Addon meta genres ("genre"/"genres" string array). */

@@ -323,7 +323,8 @@ object EpisodeTitles {
         expectedType: String,
     ): String? {
         val metas = root["metas"] as? JsonArray ?: return null
-        val exact = ArrayList<Pair<Int?, String>>()
+        val exact =
+            ArrayList<BackdropArt.ExactCandidate<String>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val metaType = (meta["type"] as? JsonPrimitive)
@@ -336,15 +337,15 @@ object EpisodeTitles {
             if (!BackdropArt.metadataTitleMatches(name, title)) {
                 continue
             }
-            val imdbId = (meta["imdb_id"] as? JsonPrimitive)
-                ?.content.orEmpty()
+            // Audit #29: only well-formed ids may leave here;
+            // they are interpolated into meta URLs.
             val tmdbId = (meta["id"] as? JsonPrimitive)
-                ?.content.orEmpty()
-            val metaId = when {
-                imdbId.startsWith("tt") -> imdbId
-                tmdbId.startsWith("tmdb:") -> tmdbId
-                else -> continue
-            }
+                ?.content?.trim()?.lowercase().orEmpty()
+            val metaId = CanonicalId.validImdbId(
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ) ?: tmdbId.takeIf {
+                Regex("""tmdb:[1-9]\d*""").matches(it)
+            } ?: continue
             val releaseYear = ((meta["releaseInfo"]
                 as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
@@ -352,18 +353,11 @@ object EpisodeTitles {
                     Regex("""(19|20)\d{2}""").find(it)?.value
                         ?.toIntOrNull()
                 }
-            exact += releaseYear to metaId
+            exact += BackdropArt.ExactCandidate(
+                releaseYear, metaId, metaId,
+            )
         }
-        if (year != null) {
-            return exact.firstOrNull { (releaseYear, _) ->
-                releaseYear != null &&
-                    kotlin.math.abs(releaseYear - year) <= 1
-            }?.second
-        }
-        if (exact.mapNotNull { it.first }.distinct().size > 1) {
-            return null
-        }
-        return exact.firstOrNull()?.second
+        return BackdropArt.matchExact(exact, year)
     }
 
     /**
@@ -387,9 +381,11 @@ object EpisodeTitles {
                 (meta["imdb_id"] as? JsonPrimitive)?.content,
             ).mapNotNull { it?.trim()?.lowercase() }
                 .filter { it.isNotBlank() }
-            if (ids.isNotEmpty() &&
-                expectedId.lowercase() !in ids
-            ) return TitleMeta()
+            // Audit #28: an id-less default payload is not
+            // this title; the requested id must be carried.
+            if (expectedId.lowercase() !in ids) {
+                return TitleMeta()
+            }
         }
         val description = listOf("description", "overview")
             .firstNotNullOfOrNull { field ->

@@ -82,6 +82,12 @@ object CanonicalId {
         if (raw.isEmpty()) return ""
         fromImdb(raw).takeIf { it.isNotBlank() }?.let { return it }
         if (raw.startsWith("tmdb:")) {
+            // Audit #1: a kinded id naming the opposite kind is
+            // a different title, never re-stamped with this
+            // entry's kind (tmdb:movie:671 on a series must not
+            // become tmdb:tv:671). Ignore it; title+year search
+            // resolves the real identity.
+            if (typeMismatch(raw, type)) return ""
             return fromTmdb(raw.substringAfterLast(':'), type)
         }
         return ""
@@ -93,11 +99,25 @@ object CanonicalId {
                 imdbPattern.matches(it)
         }
 
+    /** A bare IMDb id only when it is exactly tt + 7-10 digits
+     *  (audit #29): provider/cache/meta values are interpolated
+     *  into URLs, so "tt../../" or "tt123?x=" must never pass
+     *  a startsWith("tt") check. Null otherwise. */
+    fun validImdbId(raw: String?): String? =
+        raw?.trim()?.lowercase()?.takeIf {
+            imdbPattern.matches(it)
+        }
+
     /** TMDB Stremio-addon meta id ("tmdb:1396") for a canonical
      *  tmdb id, null for imdb/blank. The addon meta endpoint
-     *  accepts this and bare imdb ids (verified in TmdbCast). */
-    fun tmdbMetaId(canonicalId: String): String? {
+     *  accepts this and bare imdb ids (verified in TmdbCast).
+     *  Audit #1: the addon id drops the movie/tv kind, so a
+     *  kind-mismatched canonical id (tmdb:movie:N on a series)
+     *  must yield null here — fetching series/tmdb:N would
+     *  return a different series that happens to share N. */
+    fun tmdbMetaId(canonicalId: String, type: ContentType): String? {
         if (!canonicalId.startsWith("tmdb:")) return null
+        if (typeMismatch(canonicalId, type)) return null
         val digits = canonicalId.substringAfterLast(':')
         return digits.takeIf {
             it.isNotEmpty() && it.all { c -> c.isDigit() } &&
@@ -122,26 +142,41 @@ object CanonicalId {
         for (item in items) {
             if (item.type == ContentType.LIVE) continue
             if (!isValid(item.canonicalId)) continue
+            // A kind-mismatched id names a different title;
+            // it can never donate identity (audit #1/#27).
+            if (typeMismatch(item.canonicalId, item.type)) {
+                continue
+            }
             val key = "${item.type}|${CatalogQuery.titleKey(item.name)}"
             donorsByKey.getOrPut(key) { ArrayList() }.add(item)
         }
         if (donorsByKey.isEmpty()) return items
         var changed = false
         val out = items.map { item ->
+            val mismatched =
+                typeMismatch(item.canonicalId, item.type)
             val needsId = !isValid(item.canonicalId) ||
+                mismatched ||
                 item.canonicalId.startsWith("tmdb:")
             if (item.type == ContentType.LIVE || !needsId) {
                 return@map item
             }
             val key = "${item.type}|${CatalogQuery.titleKey(item.name)}"
             val year = CatalogQuery.yearOf(item)
-            val donorIds = donorsByKey[key].orEmpty()
-                .filter { donor ->
-                    donor.id != item.id &&
-                        (year == null ||
-                            CatalogQuery.yearOf(donor) == null ||
-                            CatalogQuery.yearOf(donor) == year)
-                }
+            // Audit #27: both years must be known and equal.
+            // A missing year on either side cannot tell a
+            // remake from the original, so it never enriches
+            // (the old null-compatible rule copied a donor id
+            // onto a same-title remake copy).
+            val donorIds = if (year == null) {
+                emptyList()
+            } else {
+                donorsByKey[key].orEmpty()
+                    .filter { donor ->
+                        donor.id != item.id &&
+                            CatalogQuery.yearOf(donor) == year
+                    }
+            }
                 .map { it.canonicalId }
                 .distinct()
             // A unique imdb donor wins over tmdb donors of the
@@ -151,7 +186,7 @@ object CanonicalId {
                 ?: donorIds.singleOrNull()
             when {
                 donor == null -> item
-                !isValid(item.canonicalId) -> {
+                !isValid(item.canonicalId) || mismatched -> {
                     changed = true
                     item.copy(canonicalId = donor)
                 }
@@ -165,9 +200,14 @@ object CanonicalId {
         return if (changed) out else items
     }
 
-    /** Identity key for dedupe/Versions: canonical when known. */
+    /** Identity key for dedupe/Versions: canonical when known
+     *  and kind-consistent. A kind-mismatched id names a
+     *  different title (audit #1), so two entries stamped
+     *  with it must not group as one identity. */
     fun identityKey(item: StreamItem): String =
-        if (isValid(item.canonicalId)) {
+        if (isValid(item.canonicalId) &&
+            !typeMismatch(item.canonicalId, item.type)
+        ) {
             "${item.type}|cid|${item.canonicalId}"
         } else {
             "${item.type}|${CatalogQuery.titleKey(item.name).ifBlank { item.id }}"
@@ -180,6 +220,13 @@ object CanonicalId {
      */
     fun sameTitle(a: StreamItem, b: StreamItem): Boolean? {
         if (!isValid(a.canonicalId) || !isValid(b.canonicalId)) return null
+        // Kind-mismatched ids cannot prove sameness or
+        // difference (audit #1): fall back to heuristics.
+        if (typeMismatch(a.canonicalId, a.type) ||
+            typeMismatch(b.canonicalId, b.type)
+        ) {
+            return null
+        }
         return a.type == b.type && a.canonicalId == b.canonicalId
     }
 }

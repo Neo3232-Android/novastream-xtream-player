@@ -106,11 +106,73 @@ object BackdropArt {
     fun downscale(url: String): String =
         url.replace("image.tmdb.org/t/p/original/", "image.tmdb.org/t/p/w1280/")
 
+    /** One exact-title search candidate for [matchExact]. */
+    data class ExactCandidate<T>(
+        val releaseYear: Int?,
+        /** Meta identity (imdb/tmdb id) when the search meta
+         *  carries one; blank falls back to the year as the
+         *  identity proxy. */
+        val identity: String,
+        val value: T,
+    )
+
+    /**
+     * THE shared exact-title match rule (audit #26): art,
+     * IMDb/TMDB ratings, cast and search-meta-id all resolve
+     * through here so no chain guesses a remake another chain
+     * refused. Candidates are already exact-title (+type)
+     * filtered by the caller.
+     *
+     *  - Year known: a ±1-year candidate wins (exact year
+     *    preferred); several distinct identities inside the
+     *    window is ambiguity, not a first-wins guess.
+     *  - No ±1 candidate (wrong server year, e.g. latest
+     *    season): accept only a single distinct identity —
+     *    the unique exact title. Remakes refuse.
+     *  - Year unknown: accept only a single distinct
+     *    identity; distinct-year/id remakes refuse instead
+     *    of returning whichever the search listed first.
+     */
+    fun <T> matchExact(
+        candidates: List<ExactCandidate<T>>,
+        year: Int?,
+    ): T? {
+        if (candidates.isEmpty()) return null
+        fun identityOf(c: ExactCandidate<T>): String =
+            c.identity.trim().lowercase()
+                .ifBlank { "year:${c.releaseYear ?: "?"}" }
+        if (year != null) {
+            val inWindow = candidates.filter {
+                it.releaseYear != null &&
+                    kotlin.math.abs(it.releaseYear - year) <= 1
+            }
+            if (inWindow.isNotEmpty()) {
+                val exactYear = inWindow.filter {
+                    it.releaseYear == year
+                }
+                val pool = exactYear.ifEmpty { inWindow }
+                if (pool.map { identityOf(it) }
+                        .distinct().size > 1
+                ) {
+                    return null
+                }
+                return pool.first().value
+            }
+        }
+        if (candidates.map { identityOf(it) }
+                .distinct().size > 1
+        ) {
+            return null
+        }
+        return candidates.first().value
+    }
+
     /**
      * Art from a TMDB-addon meta response (canonical-id path).
-     * Identity validation: when the meta carries a type or id,
-     * it must agree with the requested type/id — a movie meta
-     * must never supply art for a series page (and vice versa).
+     * Identity validation: a requested id must be carried by
+     * the meta (audit #28 — an id-less default payload is not
+     * this title), and a carried type must agree — a movie
+     * meta must never supply art for a series page.
      */
     fun parseMetaArt(
         root: JsonObject,
@@ -129,9 +191,7 @@ object BackdropArt {
                 (meta["imdb_id"] as? JsonPrimitive)?.content,
             ).mapNotNull { it?.trim()?.lowercase() }
                 .filter { it.isNotBlank() }
-            if (ids.isNotEmpty() &&
-                expectedId.lowercase() !in ids
-            ) return null
+            if (expectedId.lowercase() !in ids) return null
         }
         val art = Art(
             backdrop = CatalogQuery.normalizeArtUrl(
@@ -157,7 +217,7 @@ object BackdropArt {
         expectedType: String? = null,
     ): Art? {
         val metas = search["metas"] as? JsonArray ?: return null
-        val exact = ArrayList<Pair<Int?, Art>>()
+        val exact = ArrayList<ExactCandidate<Art>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val metaType = (meta["type"] as? JsonPrimitive)
@@ -176,27 +236,20 @@ object BackdropArt {
                     poster = false,
                 ),
                 poster = CatalogQuery.normalizeArtUrl(
-                    (meta["poster"] as? JsonPrimitive)
-                        ?.content.orEmpty(),
+                    (meta["poster"] as? JsonPrimitive)?.content.orEmpty(),
                 ),
             )
             if (art.backdrop.isBlank() && art.poster.isBlank()) continue
             val releaseYear = ((meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?: (meta["year"] as? JsonPrimitive)?.content)
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            exact += releaseYear to art
+            val identity = CanonicalId.validImdbId(
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ) ?: (meta["id"] as? JsonPrimitive)?.content
+                ?.trim()?.lowercase().orEmpty()
+            exact += ExactCandidate(releaseYear, identity, art)
         }
-        if (year != null) {
-            return exact.firstOrNull { (releaseYear, _) ->
-                releaseYear != null &&
-                    kotlin.math.abs(releaseYear - year) <= 1
-            }?.second
-        }
-        // Year unknown: never guess between remakes/franchise
-        // entries sharing the name. One exact identity (or
-        // duplicates of it) is safe; distinct years are not.
-        val distinctYears = exact.mapNotNull { it.first }.distinct()
-        if (distinctYears.size > 1) return null
-        return exact.firstOrNull()?.second
+        return matchExact(exact, year)
     }
+
 }

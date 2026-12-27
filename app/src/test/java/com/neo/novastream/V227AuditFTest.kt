@@ -140,9 +140,9 @@ class V227AuditFTest {
             CanonicalId.normalize("tmdb:1396", ContentType.SERIES),
         )
         assertEquals(
-            "tmdb:1396", CanonicalId.tmdbMetaId("tmdb:tv:1396"),
+            "tmdb:1396", CanonicalId.tmdbMetaId("tmdb:tv:1396", ContentType.SERIES),
         )
-        assertNull(CanonicalId.tmdbMetaId("imdb:tt0903747"))
+        assertNull(CanonicalId.tmdbMetaId("imdb:tt0903747", ContentType.SERIES))
         assertFalse(CanonicalId.isValid("tmdb:garbage"))
         assertFalse(CanonicalId.isValid("imdb:ttXYZ"))
         assertTrue(CanonicalId.isValid("tmdb:1396"))

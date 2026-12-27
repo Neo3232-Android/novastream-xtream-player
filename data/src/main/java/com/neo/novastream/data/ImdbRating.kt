@@ -51,8 +51,10 @@ object ImdbRatings {
      *  title matched on Cinemeta but has no IMDb rating yet. */
     fun imdbIdFor(item: StreamItem): String? =
         CanonicalId.imdbId(item.canonicalId)
-            ?: resolved[cacheKey(item)]
-            ?.split('|')?.getOrNull(1)?.takeIf { it.startsWith("tt") }
+            ?: CanonicalId.validImdbId(
+                resolved[cacheKey(item)]
+                    ?.split('|')?.getOrNull(1),
+            )
 
     /** Cinemeta genres cached for an item (empty when unknown).
      *  Kept even when there is no IMDb rating yet (Bad Day 2026:
@@ -204,33 +206,34 @@ object ImdbRatings {
     // ---- Pure parsers / matching (unit-tested) ----
 
     /**
-     * Pick the Cinemeta meta whose normalized title matches exactly and
-     * whose year is within ±1 (The Avengers 2012 vs 1998). Falls back
-     * to exact-title any-year only when the item year is unknown.
+     * Pick the Cinemeta meta whose normalized title matches
+     * exactly, resolved by the shared BackdropArt.matchExact
+     * rule (year ±1, unique-identity fallback, remake refusal).
      */
     fun matchCinemeta(search: JsonObject, title: String, year: Int?): String? {
         val metas = search["metas"] as? JsonArray ?: return null
-        val exact = mutableListOf<Pair<String, Int?>>()
+        val exact =
+            ArrayList<BackdropArt.ExactCandidate<String>>()
         for (el in metas) {
             val meta = el as? JsonObject ?: continue
             val name = (meta["name"] as? JsonPrimitive)?.content.orEmpty()
             if (!BackdropArt.metadataTitleMatches(name, title)) continue
-            val imdbId = (meta["imdb_id"] as? JsonPrimitive)?.content
-                ?: (meta["id"] as? JsonPrimitive)?.content.orEmpty()
-            if (!imdbId.startsWith("tt")) continue
+            // Audit #29: only a well-formed tt id may leave
+            // here; it is interpolated into meta URLs.
+            val imdbId = CanonicalId.validImdbId(
+                (meta["imdb_id"] as? JsonPrimitive)?.content,
+            ) ?: CanonicalId.validImdbId(
+                (meta["id"] as? JsonPrimitive)?.content,
+            ) ?: continue
             val releaseYear = (meta["releaseInfo"] as? JsonPrimitive)?.content
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
-            exact.add(imdbId to releaseYear)
+            exact += BackdropArt.ExactCandidate(
+                releaseYear, imdbId, imdbId,
+            )
         }
-        if (exact.isEmpty()) return null
-        if (year == null) return exact.first().first
-        exact.firstOrNull { (_, releaseYear) ->
-            releaseYear == null || kotlin.math.abs(releaseYear - year) <= 1
-        }?.let { return it.first }
-        // Server year is sometimes wrong (latest season, re-release):
-        // a single exact-title result is that title regardless.
-        // Multiple exact titles (remakes) still require the year.
-        return if (exact.size == 1) exact.first().first else null
+        // Audit #26: same remake refusal as art — no
+        // first-result guess when the year cannot decide.
+        return BackdropArt.matchExact(exact, year)
     }
 
     /** Cinemeta meta genres ("genre"/"genres" string array). */
