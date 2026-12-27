@@ -187,7 +187,7 @@ class EffectsEngineTest {
         val layerAt = hero.indexOf(".graphicsLayer {")
         val pressAt = hero.indexOf(".pressBounce(interaction, 0.98f)")
         val glowAt = hero.indexOf(".featuredAmbientGlow {")
-        val clipAt = hero.indexOf(".clip(RoundedCornerShape(28.dp))")
+        val clipAt = hero.indexOf(".clip(RoundedCornerShape(36.dp))")
         assertTrue(layerAt >= 0 && pressAt > layerAt)
         assertTrue(glowAt > pressAt)
         // Glow before clip: light may overflow the card, the
@@ -207,11 +207,14 @@ class EffectsEngineTest {
         assertTrue(ambient.contains("effectLeanTarget(delta / dt, rtl)"))
         // Ring-only perf draw kept (home-perf batch 1).
         assertTrue(ambient.contains("ambientRingRects("))
-        // Orbit Editorial Rail (approved preview): ghost
-        // neighbours, side rail, distinguishable info.
+        // Dynamic tilted ghosts (approved preview
+        // 2026-12-27): ghost neighbours both sides tilted
+        // 6 degrees, rounder corners, info background
+        // colour sampled from the title artwork.
         assertTrue(hero.contains("horizontal = 54.dp"))
-        assertTrue(hero.contains("Orbit Editorial Rail"))
-        assertTrue(hero.contains("accentGradientVertical"))
+        assertTrue(hero.contains("rotationZ = signed * 6f"))
+        assertTrue(hero.contains("onArtColor"))
+        assertTrue(hero.contains("animateColorAsState"))
         assertTrue(hero.contains("distance * 0.42f"))
         // Infinite loop + shorter card + fitted Play.
         assertTrue(hero.contains("loopCycles"))

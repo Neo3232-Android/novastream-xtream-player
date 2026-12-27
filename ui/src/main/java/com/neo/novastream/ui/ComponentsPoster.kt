@@ -59,6 +59,10 @@ import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.freezeArtDecision
 import com.neo.novastream.data.UiArtDecision
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 // Shimmer + poster/art/avatar art, extracted verbatim
 // from Components.kt (audit J). Same package. PosterImage
@@ -529,6 +533,7 @@ fun ArtImage(
     // box aspect (Mohammed screenshot 2026-12-27).
     cropArt: Boolean = false,
     onWideArtChanged: ((Boolean) -> Unit)? = null,
+    onArtColor: ((Color) -> Unit)? = null,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -562,6 +567,7 @@ fun ArtImage(
         cropWideArt = false,
         cropAllArt = cropArt,
         onWideArtChanged = onWideArtChanged,
+        onArtColor = onArtColor,
     )
 }
 
@@ -597,6 +603,7 @@ fun EpisodeStillImage(
         cropWideArt = true,
         cropAllArt = false,
         onWideArtChanged = null,
+        onArtColor = null,
     )
 }
 
@@ -612,6 +619,7 @@ private fun ArtDecisionImage(
     cropWideArt: Boolean,
     cropAllArt: Boolean,
     onWideArtChanged: ((Boolean) -> Unit)?,
+    onArtColor: ((Color) -> Unit)?,
 ) {
     val slot = live.slot
     // Frozen per entry + slot; quality/Arabic copies of one
@@ -661,6 +669,7 @@ private fun ArtDecisionImage(
         )
     }
     val context = LocalContext.current
+    val colorScope = rememberCoroutineScope()
     val request = remember(decision.cacheKey, decode) {
         if (decision.url.isBlank()) null else artImageRequest(
             context, decision, density,
@@ -721,6 +730,23 @@ private fun ArtDecisionImage(
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
                 onSuccess = { state ->
+                    if (onArtColor != null) {
+                        val bitmap = (state.result.image as?
+                            coil3.BitmapImage)?.bitmap
+                        val key = decision.cacheKey
+                        if (bitmap != null) {
+                            colorScope.launch {
+                                val color = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    featuredArtColor(key, bitmap)
+                                }
+                                if (color != null) {
+                                    onArtColor(color)
+                                }
+                            }
+                        }
+                    }
                     val intrinsic = state.painter.intrinsicSize
                     loadedCover = cropAllArt || cropWideArt ||
                         (intrinsic.width > 0f &&
@@ -740,6 +766,107 @@ private fun ArtDecisionImage(
             )
         }
     }
+}
+
+
+/** Bounded cache of Featured info colours sampled from art. */
+private val featuredArtColors =
+    java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Color>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Color>,
+            ) = size > 96
+        }
+    )
+
+/**
+ * Dominant saturated colour of the artwork, darkened for
+ * white-text contrast (Mohammed: Featured info background
+ * changes colour dynamically per title). Runs off-main on
+ * a 32x18 sample; hardware bitmaps are copied once, and
+ * any failure returns null so the caller keeps its
+ * deterministic fallback colour. Result is cached by the
+ * art cache key, so swiping back never re-samples.
+ */
+internal fun featuredArtColor(
+    key: String,
+    bitmap: android.graphics.Bitmap,
+): Color? {
+    featuredArtColors[key]?.let { return it }
+    val sampled = runCatching {
+        val software = if (
+            bitmap.config ==
+            android.graphics.Bitmap.Config.HARDWARE
+        ) {
+            bitmap.copy(
+                android.graphics.Bitmap.Config.ARGB_8888,
+                false,
+            )
+        } else {
+            bitmap
+        } ?: return@runCatching null
+        val small = android.graphics.Bitmap.createScaledBitmap(
+            software, 32, 18, true,
+        )
+        val pixels = IntArray(32 * 18)
+        small.getPixels(pixels, 0, 32, 0, 0, 32, 18)
+        if (small !== software) small.recycle()
+        if (software !== bitmap) software.recycle()
+        // Hue buckets weighted by saturation x brightness:
+        // vivid art colour wins over black/white/grey areas.
+        val buckets = Array(24) { DoubleArray(4) }
+        var greyR = 0.0; var greyG = 0.0; var greyB = 0.0
+        var greyN = 0
+        for (px in pixels) {
+            val r = android.graphics.Color.red(px) / 255.0
+            val g = android.graphics.Color.green(px) / 255.0
+            val b = android.graphics.Color.blue(px) / 255.0
+            val max = maxOf(r, g, b)
+            val min = minOf(r, g, b)
+            val sat = if (max <= 0.0) 0.0 else (max - min) / max
+            if (sat < 0.22 || max < 0.08) {
+                greyR += r; greyG += g; greyB += b; greyN++
+                continue
+            }
+            val hue = when (max) {
+                r -> ((g - b) / (max - min) + 6.0) % 6.0
+                g -> (b - r) / (max - min) + 2.0
+                else -> (r - g) / (max - min) + 4.0
+            } * 60.0
+            val bucket = buckets[(hue / 15.0).toInt() % 24]
+            val weight = sat * (0.35 + max)
+            bucket[0] += r * weight
+            bucket[1] += g * weight
+            bucket[2] += b * weight
+            bucket[3] += weight
+        }
+        val best = buckets.maxByOrNull { it[3] }
+        var r: Double; var g: Double; var b: Double
+        if (best != null && best[3] > 0.0) {
+            r = best[0] / best[3]
+            g = best[1] / best[3]
+            b = best[2] / best[3]
+        } else if (greyN > 0) {
+            r = greyR / greyN; g = greyG / greyN; b = greyB / greyN
+        } else {
+            return@runCatching null
+        }
+        // Boost saturation a little, then darken to a deep
+        // info-panel tone (white text stays readable).
+        val avg = (r + g + b) / 3.0
+        r = (avg + (r - avg) * 1.25).coerceIn(0.0, 1.0)
+        g = (avg + (g - avg) * 1.25).coerceIn(0.0, 1.0)
+        b = (avg + (b - avg) * 1.25).coerceIn(0.0, 1.0)
+        val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        val scale = if (lum > 0.16) 0.16 / lum else 1.0
+        Color(
+            (r * scale).toFloat(),
+            (g * scale).toFloat(),
+            (b * scale).toFloat(),
+        )
+    }.getOrNull()
+    if (sampled != null) featuredArtColors[key] = sampled
+    return sampled
 }
 
 /**

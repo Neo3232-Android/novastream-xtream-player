@@ -7,6 +7,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -622,6 +624,29 @@ fun HeroCarousel(
         ) { page ->
             val item = items[realIndex(page)]
             val interaction = remember { MutableInteractionSource() }
+            // Dynamic info colour (Mohammed approved preview
+            // 2026-12-27): sampled from this title's artwork,
+            // crossfaded in; deterministic title-hue fallback
+            // until the sample lands (and for Live logos).
+            var artColor by remember(item.type, item.id) {
+                mutableStateOf<Color?>(null)
+            }
+            val fallbackColor = remember(item.type, item.id) {
+                Color.hsl(
+                    ((item.name.hashCode() and 0x7fffffff) % 360)
+                        .toFloat(),
+                    0.55f, 0.13f,
+                )
+            }
+            val infoColor by animateColorAsState(
+                targetValue = artColor ?: fallbackColor,
+                animationSpec = tween(450),
+                label = "featuredInfoColor",
+            )
+            val infoAccent = lerp(infoColor, Color.White, 0.55f)
+            val typeAccent = lerp(
+                infoColor, Color(0xFFFFC24B), 0.55f,
+            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -658,7 +683,7 @@ fun HeroCarousel(
                         scaleX = 1f - eased * 0.17f
                         scaleY = 1f - eased * 0.17f
                         rotationY = signed * -36f
-                        rotationZ = signed * 3.6f
+                        rotationZ = signed * 6f
                         translationY = eased * 62f
                         translationX = signed * -22f
                         cameraDistance = 11f * density
@@ -682,10 +707,21 @@ fun HeroCarousel(
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
                     }
-                    .shadow(3.dp, RoundedCornerShape(28.dp), clip = false)
-                    .clip(RoundedCornerShape(28.dp))
-                    .border(1.2.dp, NovaColors.Cyan.copy(alpha = 0.75f), RoundedCornerShape(28.dp))
-                    .background(NovaColors.InkCard)
+                    .shadow(3.dp, RoundedCornerShape(36.dp), clip = false)
+                    .clip(RoundedCornerShape(36.dp))
+                    .border(
+                        1.2.dp,
+                        infoAccent.copy(alpha = 0.65f),
+                        RoundedCornerShape(36.dp),
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                infoColor,
+                                lerp(infoColor, Color.Black, 0.45f),
+                            ),
+                        ),
+                    )
                     .drawWithContent {
                         drawContent()
                         val distance = kotlin.math.abs(
@@ -752,6 +788,7 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
+                                onArtColor = { artColor = it },
                             )
                         }
                     }
@@ -764,7 +801,7 @@ fun HeroCarousel(
                                 Brush.verticalGradient(
                                     listOf(
                                         Color.Transparent,
-                                        NovaColors.InkCard,
+                                        infoColor,
                                     ),
                                 ),
                             ),
@@ -791,21 +828,9 @@ fun HeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .width(4.dp)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(50))
-                            .background(NovaColors.accentGradientVertical),
-                    )
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp),
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             L10n.t(
                                 when (item.type) {
@@ -814,7 +839,7 @@ fun HeroCarousel(
                                     else -> "Movie"
                                 },
                             ).uppercase(),
-                            color = NovaColors.Magenta,
+                            color = typeAccent,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
@@ -822,20 +847,20 @@ fun HeroCarousel(
                             softWrap = false,
                         )
                         Spacer(Modifier.height(2.dp))
-                        Text(
+                        // One-line smaller title (Mohammed:
+                        // no reserved second line): shrink-to-
+                        // fit, never wraps, card stays short.
+                        OneRowShrinkText(
                             item.name,
                             color = Color.White,
-                            // Smaller title (Mohammed: taking
-                            // too much space): headlineSmall,
-                            // pinned two-line reserve so pages
-                            // never jump, info stays distinct.
-                            style = MaterialTheme.typography.headlineSmall.copy(
-                                lineHeight = MaterialTheme.typography.headlineSmall.fontSize,
-                            ),
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.heightIn(min = 46.dp),
+                            style = MaterialTheme.typography
+                                .headlineSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    lineHeight = MaterialTheme
+                                        .typography.headlineSmall
+                                        .fontSize,
+                                ),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(4.dp))
                         Row(
@@ -849,63 +874,56 @@ fun HeroCarousel(
                                 Text(
                                     year,
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography
+                                        .labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .border(
-                                            1.dp,
-                                            NovaColors.Cyan.copy(alpha = 0.8f),
-                                            RoundedCornerShape(50),
-                                        )
-                                        .padding(
-                                            horizontal = 10.dp,
-                                            vertical = 4.dp,
-                                        ),
                                 )
                             }
-                            val duration = formatDuration(item.durationSecs)
+                            val duration =
+                                formatDuration(item.durationSecs)
                             if (duration.isNotBlank()) {
                                 Text(
                                     duration,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White.copy(
+                                        alpha = 0.85f,
+                                    ),
+                                    style = MaterialTheme.typography
+                                        .labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .border(
-                                            1.dp,
-                                            NovaColors.Cyan.copy(alpha = 0.8f),
-                                            RoundedCornerShape(50),
-                                        )
-                                        .padding(
-                                            horizontal = 10.dp,
-                                            vertical = 4.dp,
+                                )
+                            }
+                            val genres = com.neo.novastream.data
+                                .ImdbRatings.mergedGenre(item)
+                                .split('/', ',', '·')
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .take(3)
+                                .joinToString(" · ") {
+                                    it.uppercase()
+                                }
+                            if (genres.isNotBlank()) {
+                                OneRowShrinkText(
+                                    genres,
+                                    color = infoAccent,
+                                    style = MaterialTheme.typography
+                                        .labelLarge.copy(
+                                            fontWeight =
+                                                FontWeight.Bold,
+                                            letterSpacing =
+                                                if (L10n.arabic) {
+                                                    0.sp
+                                                } else {
+                                                    0.4.sp
+                                                },
                                         ),
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        val genres = com.neo.novastream.data.ImdbRatings
-                            .mergedGenre(item)
-                            .split('/', ',', '·')
-                            .map { it.trim() }
-                            .filter { it.isNotBlank() }
-                            .take(4)
-                            .joinToString("   ") { it.uppercase() }
-                        OneRowShrinkText(
-                            genres.ifBlank { " " },
-                            color = NovaColors.Cyan.copy(alpha = 0.92f),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = if (L10n.arabic) 0.sp else 0.6.sp,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
                         Spacer(Modifier.height(8.dp))
                         // Equal spacing + equal heights:
                         // Play/Details share weight, heart is
@@ -940,7 +958,12 @@ fun HeroCarousel(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(NovaColors.InkCardSoft)
+                                    .background(
+                                        lerp(
+                                            infoColor,
+                                            Color.Black, 0.35f,
+                                        ),
+                                    )
                                     .border(
                                         1.2.dp,
                                         NovaColors.Magenta,
