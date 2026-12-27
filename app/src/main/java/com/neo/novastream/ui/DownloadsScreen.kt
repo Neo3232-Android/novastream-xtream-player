@@ -216,7 +216,6 @@ internal fun downloadResumeLabel(entry: DownloadEntry): String {
  * is really watched. States: downloading progress + Pause,
  * paused Resume, failed Retry, missing file Delete only.
  */
-@Composable
 /**
  * 48dp touch target around the unchanged 40dp gradient
  * circle (audit1 #43), with button role + label.
