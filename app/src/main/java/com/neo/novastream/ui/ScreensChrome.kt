@@ -496,7 +496,26 @@ fun HeroCarousel(
     isInMyList: (StreamItem) -> Boolean = { false },
     onToggleMyList: (StreamItem) -> Unit = {},
 ) {
-    val pagerState = rememberPagerState(pageCount = { items.size })
+    // Infinite Featured loop (Mohammed 2026-12-27): start in
+    // the middle of a large virtual pager so ghost neighbours
+    // peek BOTH left and right from the very first frame and
+    // swiping wraps forever in either direction. Real item =
+    // floorMod(virtual page, size); dots/prefetch/dwell use
+    // the real index, auto-advance always moves +1 (never a
+    // wrap jump back to page 0).
+    val loopCycles = if (items.size > 1) 1000 else 1
+    val virtualCount = items.size * loopCycles
+    val startPage = if (items.size > 1) {
+        (virtualCount / 2 / items.size) * items.size
+    } else {
+        0
+    }
+    fun realIndex(page: Int): Int =
+        if (items.isEmpty()) 0 else Math.floorMod(page, items.size)
+    val pagerState = rememberPagerState(
+        initialPage = startPage,
+        pageCount = { virtualCount },
+    )
     // Home-perf batch 2: Featured swipes/auto-advance also
     // count as scrolling, so background queues yield during
     // the swipe instead of competing with it. The glow light
@@ -518,7 +537,7 @@ fun HeroCarousel(
     LaunchedEffect(pagerState.currentPage, items) {
         prefetchArt(
             featuredContext,
-            ArtPrefetch.featuredTier(items, pagerState.currentPage),
+            ArtPrefetch.featuredTier(items, realIndex(pagerState.currentPage)),
             ArtSlot.BACKDROP_FEATURED,
         )
     }
@@ -526,7 +545,7 @@ fun HeroCarousel(
     // detail hero for movies): the hero does not use
     // cardMotion, so it needs its own hook.
     LaunchedEffect(pagerState.currentPage, items) {
-        val item = items.getOrNull(pagerState.currentPage)
+        val item = items.getOrNull(realIndex(pagerState.currentPage))
         if (item != null && item.type != ContentType.LIVE) {
             kotlinx.coroutines.delay(500)
             DetailPrefetcher.handler?.invoke(item, false)
@@ -544,7 +563,7 @@ fun HeroCarousel(
             while (ScrollGate.scrolling) {
                 kotlinx.coroutines.delay(400)
             }
-            val next = (pagerState.currentPage + 1) % items.size
+            val next = pagerState.currentPage + 1
             runCatching {
                 pagerState.animateScrollToPage(next, animationSpec = AnimationPrefs.springSpec())
             }
@@ -571,9 +590,11 @@ fun HeroCarousel(
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
-            key = { page -> "${items[page].type}_${items[page].id}" },
+            // Virtual page is the key: the same item repeats
+            // every cycle, so item id alone would collide.
+            key = { page -> page },
         ) { page ->
-            val item = items[page]
+            val item = items[realIndex(page)]
             val interaction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier
@@ -590,11 +611,19 @@ fun HeroCarousel(
                         // centre, incoming card rises/flattens
                         // into place — continuous with swipe
                         // offset, settles exactly flat at centre.
-                        scaleX = 1f - distance * 0.08f
-                        scaleY = 1f - distance * 0.08f
-                        rotationY = pageOffset.coerceIn(-1f, 1f) * -16f
-                        translationY = distance * 20f
-                        cameraDistance = 18f * density
+                        // Orbit arc: neighbours swing back,
+                        // turn toward centre, tilt and drop
+                        // along a curve; incoming card rises,
+                        // untilts and lands flat exactly at
+                        // centre. All draw-phase, 120Hz-safe.
+                        val signed = pageOffset.coerceIn(-1f, 1f)
+                        scaleX = 1f - distance * 0.13f
+                        scaleY = 1f - distance * 0.13f
+                        rotationY = signed * -27f
+                        rotationZ = signed * 2.6f
+                        translationY = distance * distance * 44f
+                        translationX = signed * -14f
+                        cameraDistance = 15f * density
                     }
                     .pressBounce(interaction, 0.98f)
                     // Ambient rays on the effects engine
@@ -645,7 +674,7 @@ fun HeroCarousel(
                         val pageOffset = runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
-                        translationX = pageOffset.coerceIn(-1f, 1f) * -56f
+                        translationX = pageOffset.coerceIn(-1f, 1f) * -74f
                     },
                 ) {
                     if (item.type == ContentType.LIVE) {
@@ -656,20 +685,26 @@ fun HeroCarousel(
                             fitLogo = true,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f),
+                                .aspectRatio(2.35f),
                         )
                     } else {
+                        // Shorter card (Mohammed: still too
+                        // tall): cinematic 2.35:1 art box,
+                        // exact-size so no reserved 16:9.
                         ArtImage(
                             item = item,
                             slot = ArtSlot.BACKDROP_FEATURED,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(2.35f),
+                            reserveAspect = false,
                         )
                     }
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .height(34.dp)
                             .background(
                                 Brush.verticalGradient(
                                     listOf(
@@ -723,7 +758,7 @@ fun HeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
                     Box(
                         modifier = Modifier
@@ -757,15 +792,19 @@ fun HeroCarousel(
                         Text(
                             item.name,
                             color = Color.White,
-                            style = MaterialTheme.typography.headlineLarge,
+                            // Balanced title (Mohammed: not
+                            // so big, fitting just right).
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                lineHeight = MaterialTheme.typography.headlineMedium.fontSize * 1.08f,
+                            ),
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.heightIn(min = 66.dp),
+                            modifier = Modifier.heightIn(min = 48.dp),
                         )
                         Spacer(Modifier.height(5.dp))
                         Row(
-                            modifier = Modifier.heightIn(min = 28.dp),
+                            modifier = Modifier.heightIn(min = 24.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                         ) {
@@ -845,10 +884,12 @@ fun HeroCarousel(
                                 },
                                 onClick = { onPlay(item) },
                                 icon = Icons.Filled.PlayArrow,
-                                modifier = Modifier.weight(1.05f),
+                                modifier = Modifier.weight(1.18f),
                                 compact = true,
+                                fitText = true,
                                 glowingIcon = true,
-                                glowingIconScale = 0.70f,
+                                glowingIconScale = 0.56f,
+                                minHeight = 46.dp,
                             )
                             GlassButton(
                                 text = L10n.t("Details"),
@@ -858,7 +899,7 @@ fun HeroCarousel(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(46.dp)
                                     .clip(CircleShape)
                                     .background(NovaColors.InkCardSoft)
                                     .border(
@@ -901,7 +942,7 @@ fun HeroCarousel(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 items.indices.forEach { i ->
-                    val selected = pagerState.currentPage == i
+                    val selected = realIndex(pagerState.currentPage) == i
                     val dotPop = animateFloatAsState(
                         targetValue = if (selected) 1.3f else 1f,
                         animationSpec = AnimationPrefs.popSpec(),
