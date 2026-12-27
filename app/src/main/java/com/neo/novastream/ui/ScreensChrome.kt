@@ -382,6 +382,8 @@ fun FloatingGlassNav(
                         .semantics(mergeDescendants = true) {
                             role = Role.Tab
                             this.selected = selected
+                            contentDescription =
+                                stringResource(s.labelRes)
                         }
                         .clickable(interactionSource = interaction, indication = null) {
                             onSelect(s)
@@ -487,6 +489,8 @@ fun GlassRail(
                     .semantics(mergeDescendants = true) {
                         role = Role.Tab
                         this.selected = selected
+                        contentDescription =
+                            stringResource(s.labelRes)
                     }
                     .clip(RoundedCornerShape(18.dp))
                     .background(
