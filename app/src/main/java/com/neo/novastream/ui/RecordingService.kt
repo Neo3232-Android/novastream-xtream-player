@@ -230,24 +230,6 @@ object RecordingEngine {
             store.saveRecordingJobs(jobs + created)
         }
         if (job.state != RecordingJobState.SCHEDULED) return
-        // Audit1 #8: never capture early (forged/stale alarm) or
-        // after the window. Early: re-arm. Late: fail honestly.
-        val nowSec = System.currentTimeMillis() / 1000
-        if (nowSec < job.occurrence.captureStartEpochSec - 60) {
-            RecordingEngine.armAlarm(this, job)
-            return
-        }
-        if (nowSec >= job.occurrence.captureEndEpochSec) {
-            updateJob(store, jobId) {
-                it.transition(
-                    RecordingJobState.FAILED,
-                    System.currentTimeMillis(),
-                    failureReason = "Recording window was missed.",
-                )
-            }
-            runCatching { RecordingEngine.scheduleAll(this) }
-            return
-        }
         val nowSec = System.currentTimeMillis() / 1000
         if (occurrence.captureStartEpochSec <= nowSec) {
             startCapture(context, job.id)
@@ -790,6 +772,26 @@ class RecordingCaptureService : Service() {
         val job = store.recordingJobs.first()
             .firstOrNull { it.id == jobId } ?: return
         if (job.state != RecordingJobState.SCHEDULED) return
+        // Audit1 #8: never capture early (forged/stale alarm)
+        // or after the window. Early: re-arm. Late: fail.
+        val nowSec = System.currentTimeMillis() / 1000
+        if (nowSec < job.occurrence.captureStartEpochSec - 60) {
+            RecordingEngine.armAlarm(applicationContext, job)
+            return
+        }
+        if (nowSec >= job.occurrence.captureEndEpochSec) {
+            updateJob(store, jobId) {
+                it.transition(
+                    RecordingJobState.FAILED,
+                    System.currentTimeMillis(),
+                    failureReason = "Recording window was missed.",
+                )
+            }
+            runCatching {
+                RecordingEngine.scheduleAll(applicationContext)
+            }
+            return
+        }
         val rule = store.recordingRules.first()
             .firstOrNull { it.id == job.occurrence.ruleId }
         if (rule == null || !rule.enabled) {
@@ -891,7 +893,9 @@ class RecordingCaptureService : Service() {
             }
         }
         // Weekly rules roll to their next occurrence.
-        runCatching { RecordingEngine.scheduleAll(this) }
+        runCatching {
+            RecordingEngine.scheduleAll(applicationContext)
+        }
         }
     }
 
