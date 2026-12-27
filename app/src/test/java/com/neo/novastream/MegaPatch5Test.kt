@@ -52,9 +52,14 @@ class MegaPatch5Test {
         assertEquals(7.5, JsonUtil.ratingDouble("7.5/10"), 0.001)
         assertEquals(7.5, JsonUtil.ratingDouble("75%"), 0.001)
         assertEquals(7.5, JsonUtil.ratingDouble("7,5"), 0.001)
-        assertTrue(JsonUtil.bool("y"))
-        assertTrue(JsonUtil.bool("1.0"))
-        assertTrue(JsonUtil.long("2024-01-15") > 0L)
+        with(JsonUtil) {
+            val obj = JsonUtil.parseOrNull(
+                "{\"a\":\"y\",\"b\":\"1.0\"," +
+                    "\"d\":\"2024-01-15\"}").obj()
+            assertTrue(obj.bool("a"))
+            assertTrue(obj.bool("b"))
+            assertTrue(obj.long("d") > 0L)
+        }
     }
 
     @Test fun normalizeServerKeepsBasePath() {
@@ -69,20 +74,20 @@ class MegaPatch5Test {
 
     @Test fun m3uIdentityAndType() {
         assertEquals(
-            XtreamApi.m3uId("http://x/a.ts", "A", "G"),
-            XtreamApi.m3uId("http://x/a.ts", "A", "G"))
+            XtreamApi("test").m3uId("http://x/a.ts", "A", "G"),
+            XtreamApi("test").m3uId("http://x/a.ts", "A", "G"))
         assertNotEquals(
-            XtreamApi.m3uId("http://x/a.ts", "A", "G"),
-            XtreamApi.m3uId("http://x/b.ts", "A", "G"))
+            XtreamApi("test").m3uId("http://x/a.ts", "A", "G"),
+            XtreamApi("test").m3uId("http://x/b.ts", "A", "G"))
         assertEquals(ContentType.SERIES,
-            XtreamApi.m3uType("http://x/series/u/p/1.mkv", ""))
+            XtreamApi("test").m3uType("http://x/series/u/p/1.mkv", ""))
         assertEquals(ContentType.VOD,
-            XtreamApi.m3uType("http://x/movie/u/p/1.mkv", ""))
+            XtreamApi("test").m3uType("http://x/movie/u/p/1.mkv", ""))
         assertEquals(ContentType.LIVE,
-            XtreamApi.m3uType("http://x/live/u/p/1.ts", "News"))
+            XtreamApi("test").m3uType("http://x/live/u/p/1.ts", "News"))
         assertEquals(
             Charsets.UTF_8,
-            XtreamApi.sniffCharset("hello".toByteArray()))
+            XtreamApi("test").sniffCharset("hello".toByteArray()))
     }
 
     @Test fun multiCategoryMembership() {
@@ -182,7 +187,8 @@ class MegaPatch5Test {
             id = "1", name = "Dune", type = ContentType.VOD,
             releaseDate = "2021-10-22")
         val identity = WatchTogether.Identity(
-            title = "Dune", type = "VOD", year = 1984)
+            title = "Dune", canonicalTitle = "Dune",
+            type = "VOD", year = 1984)
         assertFalse(WatchTogether.isUnambiguous(
             listOf(WatchTogether.Candidate(remake, 100.0)), identity))
         assertTrue(WatchTogether.isUnambiguous(
