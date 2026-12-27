@@ -670,6 +670,13 @@ private fun ArtDecisionImage(
     }
     val context = LocalContext.current
     val colorScope = rememberCoroutineScope()
+    // Home-stutter fix: Coil can re-fire onSuccess on
+    // recomposition; sampling launch per fire churned
+    // Default + a state write attempt per page. Sample
+    // each art key once per entry.
+    val sampledColorKey = remember(freezeKey, slot) {
+        arrayOfNulls<String>(1)
+    }
     val request = remember(decision.cacheKey, decode) {
         if (decision.url.isBlank()) null else artImageRequest(
             context, decision, density,
@@ -734,7 +741,10 @@ private fun ArtDecisionImage(
                         val bitmap = (state.result.image as?
                             coil3.BitmapImage)?.bitmap
                         val key = decision.cacheKey
-                        if (bitmap != null) {
+                        if (bitmap != null &&
+                            sampledColorKey[0] != key
+                        ) {
+                            sampledColorKey[0] = key
                             colorScope.launch {
                                 val color = withContext(
                                     Dispatchers.Default,

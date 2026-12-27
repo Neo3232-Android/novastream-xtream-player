@@ -75,6 +75,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -978,9 +979,42 @@ fun HeroCarousel(
     val sampledPalettes = remember(itemsKey) {
         mutableStateMapOf<String, FeaturedPalette>()
     }
-    val sampledSnapshot = sampledPalettes.toMap()
-    val assignedPalettes = remember(itemsKey, sampledSnapshot) {
-        featuredSequencePalettes(items, sampledSnapshot)
+    // Home-stutter fix (Mohammed 2026-12-27, v1.2.299):
+    // assignment used to run in composition on Main —
+    // sampledPalettes.toMap() read the whole snapshot map
+    // here, so every palette landing recomposed the whole
+    // carousel AND reran the branch-and-bound unique-colour
+    // search (up to 250k nodes) on the composition thread,
+    // restarting every page's 450ms colour crossfade.
+    // Now: cheap distinct fallbacks for first frame, then
+    // landings are coalesced (90ms) and the search runs on
+    // Dispatchers.Default; the previous assignment stays
+    // painted until the new one is ready, then crossfades
+    // once. Same colours, same design, no Main-thread work.
+    var assignedPalettes by remember(itemsKey) {
+        mutableStateOf(
+            items.indices.map { i ->
+                FeaturedPalette(
+                    primary = Color.hsl(
+                        listOf(285f, 350f, 190f, 160f, 220f, 320f)[i % 6],
+                        0.55f, 0.13f,
+                    ),
+                    secondary = null,
+                )
+            },
+        )
+    }
+    LaunchedEffect(itemsKey) {
+        snapshotFlow { sampledPalettes.toMap() }
+            .collectLatest { sampled ->
+                if (sampled.isEmpty()) return@collectLatest
+                kotlinx.coroutines.delay(90)
+                assignedPalettes = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.Default,
+                ) {
+                    featuredSequencePalettes(items, sampled)
+                }
+            }
     }
     Column(modifier = Modifier.padding(top = 6.dp)) {
         HorizontalPager(
@@ -1008,7 +1042,15 @@ fun HeroCarousel(
             // distinct soft fallback until the sample lands
             // (and for Live logos).
             val artPalette = assignedPalettes[realIndex(page)]
-            val infoColor by animateColorAsState(
+            // Home-stutter fix: the animated colour is read
+            // ONLY in drawBehind below, never in composition.
+            // Reading it here recomposed the whole page (art,
+            // glow, gradient-stroke texts, buttons) every
+            // frame of every 450ms crossfade on all three
+            // composed pages. Text brushes use the target
+            // palette directly; the panel gradient still
+            // crossfades title-to-title in the draw phase.
+            val infoColorState = animateColorAsState(
                 targetValue = artPalette.primary,
                 animationSpec = tween(450),
                 label = "featuredInfoColor",
@@ -1018,13 +1060,11 @@ fun HeroCarousel(
             // gradient + gradient info text per title,
             // luminance capped, no brown/muted, info
             // section only (art untouched, no tint).
-            // infoColor crossfades on swipe, so stops
-            // and text accents blend title-to-title.
             val (auroraStops, auroraText, auroraOutline) =
-                featuredAuroraColors(infoColor, artPalette.secondary)
-            val richStart = auroraStops[0]
+                featuredAuroraColors(
+                    artPalette.primary, artPalette.secondary,
+                )
             val richMid = auroraStops[1]
-            val richEnd = auroraStops[2]
             val infoTextBrush = Brush.linearGradient(
                 listOf(
                     Color.White,
@@ -1116,11 +1156,18 @@ fun HeroCarousel(
                         ),
                         RoundedCornerShape(36.dp),
                     )
-                    .background(
-                        Brush.linearGradient(
-                            listOf(richStart, richMid, richEnd),
-                        ),
-                    )
+                    .drawBehind {
+                        // Draw-phase animated colour: panel
+                        // crossfades without recomposing page.
+                        drawRect(
+                            Brush.linearGradient(
+                                featuredAuroraColors(
+                                    infoColorState.value,
+                                    artPalette.secondary,
+                                ).first,
+                            ),
+                        )
+                    }
                     .drawWithContent {
                         drawContent()
                         val distance = kotlin.math.abs(
@@ -1215,11 +1262,16 @@ fun HeroCarousel(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(richStart, richMid, richEnd),
-                            ),
-                        ),
+                        .drawBehind {
+                            drawRect(
+                                Brush.linearGradient(
+                                    featuredAuroraColors(
+                                        infoColorState.value,
+                                        artPalette.secondary,
+                                    ).first,
+                                ),
+                            )
+                        },
                 ) {
                 // No IntrinsicSize.Min here (v1.2.286 crash fix,
                 // same class as v1.2.192 Settings crash): intrinsic
