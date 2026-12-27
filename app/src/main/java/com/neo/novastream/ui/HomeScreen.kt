@@ -972,33 +972,44 @@ fun HomeScreen(
                             active = featuredActive,
                         )
                     } else {
-                        // Reserved Featured slot: exact carousel
-                        // height so nothing below moves when Featured
-                        // lands — 16:9 art (stable from first frame,
-                        // v1.2.93) + 162dp text/buttons block
-                        // (20 pad + 33 title + 5 + 20 meta + 14 +
-                        // 50 buttons + 20 pad), then dots 12 + 7.
-                        Column(modifier = Modifier.padding(top = 10.dp)) {
+                        // Reserved Featured slot: EXACT carousel
+                        // geometry so nothing below moves when
+                        // Featured lands (Mohammed 2026-12-28:
+                        // the old slot was ~55dp taller and wider
+                        // than the real card, so rows jumped when
+                        // it swapped). Carousel: top pad 6, pager
+                        // contentPadding 56/side, page art 16:9,
+                        // info = 12 pad + label + 2 + title + 4 +
+                        // meta 22 + 8 + buttons 48 + 16 pad, then
+                        // dots 8 + 7. Text parts scale with
+                        // fontScale like the real card.
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
                             BoxWithConstraints(
                                 modifier = Modifier
-                                    .padding(horizontal = 20.dp)
+                                    .padding(horizontal = 56.dp)
                                     .fillMaxWidth(),
                             ) {
+                                val fontScale =
+                                    androidx.compose.ui.platform
+                                        .LocalDensity.current.fontScale
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(maxWidth * (9f / 16f) + 162.dp)
-                                        .clip(RoundedCornerShape(28.dp))
+                                        .height(
+                                            maxWidth * (9f / 16f) +
+                                                (90f + 62f * fontScale).dp
+                                        )
+                                        .clip(RoundedCornerShape(36.dp))
                                         .background(
                                             NovaColors.Violet.copy(alpha = 0.14f)
                                         )
                                         .border(
                                             1.dp, MaterialTheme.colorScheme.outlineVariant,
-                                            RoundedCornerShape(28.dp),
+                                            RoundedCornerShape(36.dp),
                                         ),
                                 )
                             }
-                            Spacer(Modifier.height(19.dp))
+                            Spacer(Modifier.height(15.dp))
                         }
                     }
                 }

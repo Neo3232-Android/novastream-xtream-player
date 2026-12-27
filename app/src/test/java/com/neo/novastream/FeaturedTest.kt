@@ -39,10 +39,19 @@ class FeaturedTest {
         val snap = HomeSnapshot(profileId = "p1", hero = hero,
             featuredDay = 1, heroIsFeatured = true, hideAdult = false)
         assertEquals(hero, Featured.cachedHero(snap, "p1", hideAdult = false))
-        // Wrong profile / adult mismatch / rating fallback / no cache
-        // stay empty (skeleton only on true first launch).
+        // Adult-lock mismatch (background re-lock flips hideAdult
+        // vs the snapshot) must NOT blank Featured on return
+        // (Mohammed 2026-12-28): non-adult titles still paint,
+        // adult titles are filtered by current rules.
+        assertEquals(hero, Featured.cachedHero(snap, "p1", hideAdult = true))
+        val adultSnap = snap.copy(
+            hero = hero + StreamItem(id = "10", name = "Adult",
+                type = ContentType.VOD, isAdult = true),
+        )
+        assertEquals(hero, Featured.cachedHero(adultSnap, "p1", hideAdult = true))
+        // Wrong profile / rating fallback / no cache stay empty
+        // (skeleton only on true first launch).
         assertTrue(Featured.cachedHero(snap, "other", false).isEmpty())
-        assertTrue(Featured.cachedHero(snap, "p1", true).isEmpty())
         assertTrue(Featured.cachedHero(
             snap.copy(heroIsFeatured = false), "p1", false).isEmpty())
         assertTrue(Featured.cachedHero(null, "p1", false).isEmpty())

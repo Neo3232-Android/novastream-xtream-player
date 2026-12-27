@@ -38,10 +38,16 @@ object Featured {
         hideAdult: Boolean,
         hiddenKeys: Set<String> = emptySet(),
     ): List<StreamItem> =
+        // No exact hideAdult/hiddenKey match (Mohammed
+        // 2026-12-28): backgrounding re-locks adult, so on
+        // return hideAdult flips vs the persisted snapshot
+        // and the exact-match gate emptied Featured for ~1s
+        // (blank aurora skeleton) until the Featured fetch
+        // landed. The visibility filter below already
+        // enforces CURRENT adult/hidden rules per title, so
+        // the gate only ever caused the blank frame.
         if (snapshot != null && snapshot.heroIsFeatured &&
-            snapshot.profileId == profileId &&
-            snapshot.hideAdult == hideAdult &&
-            snapshot.hiddenKey == Visibility.hiddenKey(hiddenKeys)
+            snapshot.profileId == profileId
         ) {
             snapshot.hero.filter {
                 Visibility.isVisible(it, hideAdult, hiddenKeys)

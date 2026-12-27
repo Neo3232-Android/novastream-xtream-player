@@ -2620,8 +2620,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.value.smartCollections
                 .takeIf { _state.value.smartCollectionsKey == key && it.isNotEmpty() }
                 ?: lastHomeSnapshot?.takeIf {
-                    it.profileId == profileId && it.hideAdult == hideAdult &&
-                        it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
+                    // No exact hideAdult/hiddenKey match: rows are
+                    // reconciled + visibility-filtered below, and
+                    // the exact gate blanked Home on return after
+                    // the background adult re-lock (2026-12-28).
+                    it.profileId == profileId &&
                         snapshotViewerMatches(it) &&
                         it.catalogFetchedAt == catalog.fetchedAt &&
                         it.smartCollections.isNotEmpty()
@@ -2641,8 +2644,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // the removed copy forever.
             val snapshotAtPublish = if (partial) null else
                 lastHomeSnapshot?.takeIf {
-                it.profileId == profileId && it.hideAdult == hideAdult &&
-                    it.hiddenKey == Visibility.hiddenKey(hiddenKeys) &&
+                // Same no-exact-match rule as cachedHero: the
+                // resolver enforces current adult/hidden rules;
+                // exact matching emptied Featured on return.
+                it.profileId == profileId &&
                     snapshotViewerMatches(it)
             }
             val stateAtPublish = _state.value
@@ -2843,10 +2848,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     (rec.rawFeaturedCount > 0 &&
                         displayedFeatured.size < 3))
             _state.update {
+                // Never blank a painted Featured (Mohammed
+                // 2026-12-28): a publish whose derivation came
+                // back empty (partial first-load, adult re-lock
+                // mismatch, repair pending) used to swap the
+                // carousel for the blank skeleton for ~1s on
+                // return, shifting every row below. Keep the
+                // current selection, re-filtered by CURRENT
+                // adult/hidden rules, until a real replacement
+                // lands. Profile switch clears hero first, so
+                // keeping can never leak another profile.
+                val keptHero = if (displayedFeatured.isEmpty() &&
+                    it.heroProfileId == profileId
+                ) {
+                    it.heroItems.filter { item ->
+                        Visibility.isVisible(item, hideAdult, hiddenKeys)
+                    }
+                } else {
+                    displayedFeatured
+                }
                 it.copy(
-                    heroItems = displayedFeatured,
-                    heroIsFeatured = !partial &&
-                        displayedFeatured.isNotEmpty(),
+                    heroItems = keptHero,
+                    heroIsFeatured = if (displayedFeatured.isEmpty()) {
+                        it.heroIsFeatured && keptHero.isNotEmpty()
+                    } else {
+                        !partial
+                    },
                     heroProfileId = profileId,
                     visibleCounts = home.visibleCounts,
                     homeAccount = catalog.account ?: it.homeAccount,
@@ -2854,7 +2881,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // Empty derivation never blanks a painted Home,
                     // but retained rows are the RECONCILED ones.
                     recentlyAdded = when {
+                        // Partial derivation empty (section not
+                        // landed yet) never blanks painted rows.
                         partial -> home.recentlyAdded
+                            .ifEmpty { it.recentlyAdded }
                         keepRows -> rec.snapshotRecent
                             .ifEmpty { rec.stateRecent }
                         home.recentlyAdded.isEmpty() &&
@@ -2863,6 +2893,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     topRated = when {
                         partial -> home.topRated
+                            .ifEmpty { it.topRated }
                         keepRows -> rec.snapshotTop.ifEmpty { rec.stateTop }
                         home.topRated.isEmpty() &&
                             it.topRated.isNotEmpty() -> rec.stateTop
@@ -2878,6 +2909,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     spotlightItems = when {
                         partial -> home.spotlightItems
+                            .ifEmpty { it.spotlightItems }
                         keepRows -> rec.snapshotSpotlight
                             .ifEmpty { rec.stateSpotlight }
                         home.spotlightItems.isEmpty() &&
@@ -2886,7 +2918,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         else -> home.spotlightItems
                     },
                     smartCollections = if (partial) {
-                        emptyList()
+                        // Keep painted smart rows through a
+                        // partial publish; emptying them shifted
+                        // Home for a second on restore.
+                        it.smartCollections
                     } else {
                         smartCollections
                     },
