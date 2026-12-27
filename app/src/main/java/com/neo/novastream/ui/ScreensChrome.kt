@@ -312,7 +312,6 @@ fun FloatingGlassNav(
             Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
                 key(s) {
                 val selected = current == s
-            val tabLabel = stringResource(s.labelRes)
                 val tabLabel = stringResource(s.labelRes)
                 val interaction = remember { MutableInteractionSource() }
                 // Layout/draw-phase pill morph (v1.2.180): label is
@@ -483,6 +482,7 @@ fun GlassRail(
         Spacer(Modifier.height(14.dp))
         Section.entries.filter { it != Section.DOWNLOADS }.forEach { s ->
             val selected = current == s
+            val tabLabel = stringResource(s.labelRes)
             val interaction = remember { MutableInteractionSource() }
             Column(
                 modifier = Modifier
