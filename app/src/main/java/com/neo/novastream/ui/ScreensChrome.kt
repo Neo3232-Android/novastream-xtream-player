@@ -613,8 +613,8 @@ fun HeroCarousel(
             // 54dp padding + 6dp spacing leaves a ~48dp
             // peek; gentler transform below keeps ~33dp of
             // dim ghost card visible each side, as preview.
-            contentPadding = PaddingValues(horizontal = 40.dp),
-            pageSpacing = 8.dp,
+            contentPadding = PaddingValues(horizontal = 56.dp),
+            pageSpacing = 6.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
@@ -689,11 +689,18 @@ fun HeroCarousel(
                         // only, 120Hz-safe.
                         val eased = distance *
                             kotlin.math.sqrt(distance)
-                        scaleX = 1f - eased * 0.10f
-                        scaleY = 1f - eased * 0.10f
-                        rotationY = signed * -24f
-                        rotationZ = signed * 6f
-                        translationY = eased * 38f
+                        // Ghosts more visible, tilted
+                        // OUTWARD (Mohammed 2026-12-27):
+                        // left ghost tilts left, right
+                        // ghost tilts right (rotationZ sign
+                        // follows page side), wider peek,
+                        // gentler shrink/turn so artwork
+                        // reads as a real card each side.
+                        scaleX = 1f - eased * 0.06f
+                        scaleY = 1f - eased * 0.06f
+                        rotationY = signed * -18f
+                        rotationZ = signed * 7f
+                        translationY = eased * 30f
                         translationX = signed * -14f
                         cameraDistance = 11f * density
                     }
@@ -743,7 +750,7 @@ fun HeroCarousel(
                         ).coerceIn(0f, 1f)
                         if (distance > 0.01f) {
                             drawRect(
-                                Color.Black.copy(alpha = distance * 0.26f),
+                                Color.Black.copy(alpha = distance * 0.18f),
                             )
                         }
                     }

@@ -635,13 +635,15 @@ fun HomeScreen(
                         .get(java.util.Calendar.HOUR_OF_DAY)
                     // Auto-fit greeting: "Good afternoon" shrinks to
                     // fit its column instead of truncating (v1.2.31).
-                    val greeting = when (hour) {
+                    val greeting = L10n.t(when (hour) {
                         in 5..11 -> "Good morning"
                         in 12..17 -> "Good afternoon"
                         in 18..22 -> "Good evening"
                         else -> "Good night"
-                    }
-                    androidx.compose.foundation.layout.BoxWithConstraints {
+                    })
+                    androidx.compose.foundation.layout.BoxWithConstraints(
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         // Option A (2026-12-25): greeting fitted a
                         // touch smaller, and it must shrink (then
                         // ellipsize) inside its own column -- never
@@ -653,13 +655,24 @@ fun HomeScreen(
                             .let { it.copy(fontSize = it.fontSize * 0.95f) }
                         val measurer = androidx.compose.ui.text.rememberTextMeasurer()
                         val density = androidx.compose.ui.platform.LocalDensity.current
-                        val measured = remember(greeting, base, density) {
-                            measurer.measure(greeting, base, maxLines = 1, softWrap = false)
-                                .size.width
-                        }
-                        val available = with(density) { maxWidth.toPx() }
+                        // No cached measure (2026-12-27):
+                        // "Good afternoon" ellipsized on GT 6
+                        // despite the fit -- a measure taken
+                        // before the display font resolved
+                        // under-read the real width and the
+                        // remember kept it. Measure fresh,
+                        // keep a safety margin, and allow a
+                        // lower floor so Arabic / large-text
+                        // greetings always show in full.
+                        val measured = measurer.measure(
+                            greeting, base,
+                            maxLines = 1, softWrap = false,
+                        ).size.width
+                        val available = with(density) {
+                            maxWidth.toPx()
+                        } * 0.94f
                         val fit = headerTextFit(
-                            measured, available, minScale = 0.55f,
+                            measured, available, minScale = 0.40f,
                         )
                         // Optical nudge A (2026-12-25): greeting
                         // only, 2dp toward start edge (mirrored
