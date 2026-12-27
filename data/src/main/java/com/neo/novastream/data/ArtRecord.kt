@@ -80,6 +80,12 @@ object ArtRecords {
      *  bulk-scanned in one go; each launch continues. */
     const val SESSION_CAP = 6_000
 
+    /** Existing-record refreshes (TTL/fingerprint) per
+     *  drain (v1.2.309): the v1.2.307 blank-fingerprint
+     *  mismatch queued ~6,000 re-resolves and made
+     *  Series/Home scrolling unbearable on GT 6. */
+    const val REFRESH_CAP_PER_DRAIN = 60
+
     const val SOURCE_CANONICAL = "canonical"
     const val SOURCE_SEARCH = "search"
     const val SOURCE_CACHE = "cache"
@@ -317,10 +323,23 @@ object ArtRecords {
      * True when resolving can add something (audit1 #30):
      * no record, an old record version, a definitive miss
      * past its retry date, a found record past its TTL, or
-     * a fingerprint mismatch (identity inputs changed; a
-     * blank pre-fingerprint record also re-resolves once).
+     * a fingerprint mismatch (identity inputs changed).
      * The old record keeps painting meanwhile — expiry is
      * a background refresh, never a blank/flash.
+     *
+     * REGRESSION FIX (v1.2.309, Mohammed GT 6 verdict on
+     * v1.2.307/308: Series + Home scrolling unbearable):
+     * v1.2.307 introduced the fingerprint, so every record
+     * written before it has fingerprint="" and mismatched
+     * — the drain queued up to SESSION_CAP (6,000) full
+     * metadata re-resolves per session, firing in every
+     * pause between slow swipes and landing publish/DB/
+     * rating writes mid-fling. A blank fingerprint is
+     * ADOPTED, never re-resolved: it stamps on the next
+     * natural resolve/adopt for that identity, and TTL
+     * still refreshes genuinely stale records (capped
+     * per drain in the resolver, so a mass expiry can
+     * never queue thousands again).
      */
     fun needsResolve(
         record: Record?,
@@ -330,6 +349,7 @@ object ArtRecords {
         if (record == null) return true
         if (record.version < VERSION) return true
         if (fingerprint.isNotEmpty() &&
+            record.fingerprint.isNotEmpty() &&
             record.fingerprint != fingerprint
         ) {
             return true
@@ -1325,9 +1345,18 @@ object ArtRecordResolver {
         if (profileId != ArtRecordSnapshot.profileId) return
         val key = ArtRecords.identityKey(item, profileId)
         val now = System.currentTimeMillis()
+        val current = ArtRecordSnapshot.records[key]
         if (!ArtRecords.needsResolve(
-                ArtRecordSnapshot.records[key], now,
-                ArtRecords.fingerprintFor(item),
+                current, now,
+                // SHA only when a stored fingerprint exists
+                // to compare (v1.2.309 scroll-path saving).
+                if (current != null &&
+                    current.fingerprint.isNotEmpty()
+                ) {
+                    ArtRecords.fingerprintFor(item)
+                } else {
+                    ""
+                },
             )
         ) return
         val record = ArtRecords.recordFor(
@@ -1419,12 +1448,43 @@ object ArtRecordResolver {
             }
             onLegacySeeded?.invoke()
         }
+        // Refresh cap (v1.2.309 regression guard): records
+        // that already exist (TTL/fingerprint refresh) are
+        // capped per drain so a mass expiry — or any future
+        // rule change — can never again queue thousands of
+        // re-resolves behind scrolling. Missing records
+        // (genuinely new titles) are not capped. The SHA
+        // fingerprint is computed only when the stored
+        // record carries one to compare against.
+        var refreshBudget = ArtRecords.REFRESH_CAP_PER_DRAIN
         val pending = plan.items.filter { item ->
-            ArtRecords.needsResolve(
-                existing[ArtRecords.identityKey(item, profileId)],
+            val record =
+                existing[ArtRecords.identityKey(item, profileId)]
+            val needs = ArtRecords.needsResolve(
+                record,
                 now,
-                ArtRecords.fingerprintFor(item),
+                if (record != null &&
+                    record.fingerprint.isNotEmpty()
+                ) {
+                    ArtRecords.fingerprintFor(item)
+                } else {
+                    ""
+                },
             )
+            if (!needs) {
+                false
+            } else if (record == null) {
+                true
+            } else if (refreshBudget > 0) {
+                refreshBudget--
+                true
+            } else {
+                false
+            }
+        }
+        AppLog.w("ArtRecord") {
+            "drain pending=${pending.size} " +
+                "plan=${plan.items.size}"
         }
         var seeded = legacySeeded
         var found = 0

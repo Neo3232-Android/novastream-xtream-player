@@ -84,8 +84,12 @@ class AuditDomainATest {
                 ArtRecords.fingerprintFor(reused),
             ),
         )
-        // Pre-fingerprint record refreshes once.
-        assertTrue(
+        // Pre-fingerprint record is ADOPTED, never
+        // re-resolved (v1.2.309 regression fix: v1.2.307
+        // mismatched every pre-existing record and queued
+        // ~6,000 re-resolves, making Series/Home scrolling
+        // unbearable on GT 6). TTL still refreshes it.
+        assertFalse(
             ArtRecords.needsResolve(
                 record.copy(fingerprint = ""), 2_000L,
                 ArtRecords.fingerprintFor(item),

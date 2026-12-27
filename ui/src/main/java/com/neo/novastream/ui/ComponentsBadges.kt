@@ -180,7 +180,6 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
     val imdbKey = remember(item.type, item.name) { UiData.bridge.ratingCacheKey(item) }
     val tmdbKey = imdbKey
     val imdbRaw = UiData.bridge.imdbRaw(imdbKey)
-    val tmdbRaw = UiData.bridge.tmdbRaw(tmdbKey)
     // Low-vote guard: > 9.5 averages are a handful of votes (Fight
     // for My Way 2026 showed TMDB 10.0 from 1 vote); exactly 9.5
     // is real (Breaking Bad) and shows (v1.2.119).
@@ -188,6 +187,14 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
         imdbRaw?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
             ?.takeIf { UiData.bridge.plausibleRating(it) }
+    }
+    // One shard subscription when IMDb already shows
+    // (v1.2.309): reading the TMDB shard too recomposed
+    // every badge on unrelated TMDB landings in its shard.
+    val tmdbRaw = if (imdb == null) {
+        UiData.bridge.tmdbRaw(tmdbKey)
+    } else {
+        null
     }
     val tmdb = remember(tmdbRaw) {
         tmdbRaw?.takeUnless { it.startsWith("!") }
