@@ -1,5 +1,7 @@
 package com.neo.novastream.ui
 
+val PrefetchExtraKey = coil3.Extras.Key(default = false)
+
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -1111,7 +1113,7 @@ fun artImageRequest(
                 "x${placeholderDecode.second}"
         )
         .allowHardware(true)
-        .tag(if (prefetch) "prefetch" else "visible")
+        .apply { extras[PrefetchExtraKey] = prefetch }
         .build()
 }
 

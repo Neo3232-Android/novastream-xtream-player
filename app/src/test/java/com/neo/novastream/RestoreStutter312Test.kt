@@ -52,7 +52,7 @@ class RestoreStutter312Test {
             "app/src/main/java/com/neo/novastream/NovaApplication.kt",
         )
         assertTrue(app.contains("resolve(\"image_cache\")"))
-        assertTrue(app.contains("request.tag != \"prefetch\""))
+        assertTrue(app.contains("PrefetchExtraKey"))
         val poster = src(
             "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
         )

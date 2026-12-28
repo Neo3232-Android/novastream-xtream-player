@@ -2,6 +2,7 @@ package com.neo.novastream
 
 import android.app.Application
 import coil3.EventListener
+import coil3.getExtra
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -73,12 +74,12 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
         // are loading instead of competing with them.
         .eventListener(object : EventListener() {
             override fun onStart(request: ImageRequest) {
-                if (request.tag != "prefetch") PosterLoads.onStart()
+                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onStart()
             }
             override fun onSuccess(
                 request: ImageRequest, result: SuccessResult,
             ) {
-                if (request.tag != "prefetch") {
+                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
                     PosterLoads.onFinish(
                         memoryCacheHit = result.dataSource ==
                             coil3.decode.DataSource.MEMORY_CACHE,
@@ -88,10 +89,10 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
             override fun onError(
                 request: ImageRequest, result: ErrorResult,
             ) {
-                if (request.tag != "prefetch") PosterLoads.onFinish()
+                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onFinish()
             }
             override fun onCancel(request: ImageRequest) {
-                if (request.tag != "prefetch") PosterLoads.onFinish()
+                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onFinish()
             }
         })
         // Coil 3 has no decoder/fetcher dispatcher knobs;
