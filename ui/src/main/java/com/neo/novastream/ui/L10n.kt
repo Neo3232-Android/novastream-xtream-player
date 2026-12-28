@@ -234,6 +234,18 @@ object L10n {
         "Recordings" to "التسجيلات",
         "Scheduled" to "مجدول",
         "Search channels" to "ابحث في القنوات",
+        "Search…" to "ابحث…",
+        "Filter categories…" to "تصفية الفئات…",
+        "Loading your catalog…" to "جارٍ تحميل الكتالوج…",
+        "Recording cancelled" to "تم إلغاء التسجيل",
+        "Recording scheduled" to "تمت جدولة التسجيل",
+        "Reminder removed" to "تمت إزالة التذكير",
+        "Error details copied (no credentials)" to "تم نسخ تفاصيل الخطأ (بدون بيانات الدخول)",
+        "MAG portal added" to "تمت إضافة بوابة MAG",
+        "Already downloaded or can't be downloaded" to "تم تنزيله بالفعل أو لا يمكن تنزيله",
+        "Nothing to clean up" to "لا شيء لتنظيفه",
+        "Couldn't resume — title not in your catalog" to "تعذّر الاستئناف — العنوان غير موجود في الكتالوج",
+        "Room created — invite copied" to "تم إنشاء الغرفة — تم نسخ الدعوة",
         "Search programmes" to "ابحث في البرامج",
         "Stop recording" to "إيقاف التسجيل",
         "Swap with focused" to "التبديل مع المركّزة",
@@ -1407,6 +1419,17 @@ object L10n {
                 "المنتظرة في القائمة. تبقى التنزيلات المكتملة، " +
                 "والموقوفة تحتفظ بتقدمها — اضغط إعادة المحاولة " +
                 "للاستئناف."
+        }
+        Regex("""^Downloading (\d+) episodes one at a time$""")
+            .matchEntire(text)?.let {
+                return "جارٍ تنزيل ${episodes(it.groupValues[1].toInt())} واحدة تلو الأخرى"
+            }
+        Regex("""^Removed (\d+) old recordings?$""")
+            .matchEntire(text)?.let {
+                return "تمت إزالة ${digits(it.groupValues[1])} من التسجيلات القديمة"
+            }
+        Regex("""^(.+) user agent saved$""").matchEntire(text)?.let {
+            return "تم حفظ وكيل المستخدم ${isolate(it.groupValues[1])}"
         }
         Regex("""^Recording (.+)$""").matchEntire(text)?.let {
             return "تسجيل ${isolate(it.groupValues[1])}"

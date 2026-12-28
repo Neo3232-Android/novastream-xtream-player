@@ -817,12 +817,15 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                         return@associate entry.downloadId to
                             Triple(status, progress, detail)
                     }
-                    val cursor = dm.query(
-                        DownloadManager.Query().setFilterById(entry.downloadId)
-                    )
+                    val cursor = runCatching {
+                        dm.query(
+                            DownloadManager.Query().setFilterById(entry.downloadId)
+                        )
+                    }.getOrNull()
                     var status = -1
                     var progress = 0
                     var detail = ""
+                    cursor?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         status = cursor.getInt(
                             cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
@@ -858,7 +861,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             else -> ""
                         }
                     }
-                    cursor.close()
+                    }
                     entry.downloadId to Triple(status, progress, detail)
                 }
             }

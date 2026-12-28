@@ -3,6 +3,7 @@ package com.neo.novastream.player
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.PlaybackNet
 import com.neo.novastream.data.PublicHostGuard
@@ -845,7 +846,7 @@ object DlnaRelay {
         val at = if (startedAtMs > 0L) {
             "+${(System.currentTimeMillis() - startedAtMs) / 1000}s "
         } else ""
-        events.add(at + event)
+        events.add(at + AppLog.redact(event))
         while (events.size > 40) events.removeAt(0)
     }
 

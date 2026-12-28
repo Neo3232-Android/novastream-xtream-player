@@ -520,7 +520,7 @@ fun NovaSearchField(
         onValueChange = onValueChange,
         placeholder = {
             Text(
-                placeholder,
+                L10n.t(placeholder),
                 color = if (dark) NovaColors.TextSecondary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
                 // Approved Search fitting: placeholder is always one
@@ -563,7 +563,7 @@ fun NovaSearchField(
         // Placeholder is not a label (audit2 #45): name the
         // field for TalkBack even after text is entered.
         modifier = modifier
-            .semantics { contentDescription = placeholder }
+            .semantics { contentDescription = L10n.t(placeholder) }
             .then(
             if (gradientBorder) {
                 Modifier.border(

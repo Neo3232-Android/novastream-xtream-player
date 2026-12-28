@@ -1080,6 +1080,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * itself on next launch.
      */
     private fun watchTogetherPersistence() {
+        // One-time removal of the old plaintext room-code file;
+        // encrypted mirror below is the only persistence now.
+        getApplication<Application>().deleteSharedPreferences("watch_together")
         viewModelScope.launch {
             val stored = store.watchTogetherSession.first()
             if (stored.isNotBlank() &&

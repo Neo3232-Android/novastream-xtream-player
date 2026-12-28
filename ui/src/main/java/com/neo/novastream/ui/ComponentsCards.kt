@@ -801,7 +801,7 @@ fun LoadingState(message: String = "Loading…") {
             CircularProgressIndicator(color = NovaColors.Magenta)
             Spacer(Modifier.height(14.dp))
             Text(
-                message,
+                L10n.t(message),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

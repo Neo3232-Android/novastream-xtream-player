@@ -8,7 +8,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -308,83 +307,15 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
 }
 
 /**
- * Sheet host + session persistence/invite wiring (audit C),
- * exact sheet design untouched: the sheet itself is unchanged,
- * this host owns storage around it.
- *
- * Persistence: the active room (code/role/name only — never a
- * signing key, see WatchTogether.PersistedSession) is stored
- * in private SharedPreferences and restored once when the
- * player is entered after process death, so a guest rejoins
- * the same room and a host re-creates it. Leaving the room
- * clears storage; an expired/legacy record never restores.
- *
- * Invite: creating a room copies the shareable invite text
- * (title + grouped code + deep link) so it can be pasted
- * anywhere; the sheet's tap-to-copy code card is unchanged.
- * Pasting an invite joins via
- * AppViewModel.joinWatchTogetherInvite / WatchTogether
- * .parseInvite.
+ * Sheet host + invite wiring. Room persistence is owned by
+ * AppViewModel's encrypted mirror; no plaintext room code is
+ * stored here. Creating a room copies the shareable invite.
  */
 @androidx.media3.common.util.UnstableApi
 @OptIn(ExperimentalAnimationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerWatchTogetherSheetHost(refs: PlayerRefs) {
-    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    val session by WatchTogetherSession.state.collectAsState()
-    val prefs = remember(context) {
-        context.getSharedPreferences(
-            "watch_together", android.content.Context.MODE_PRIVATE,
-        )
-    }
-    var restoreDone by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!WatchTogetherSession.active) {
-            val persisted = prefs.getString("persisted_session", null)
-                ?.let { WatchTogether.decodePersistedSession(it) }
-            if (persisted != null) {
-                WatchTogetherSession.start(
-                    code = persisted.code,
-                    isHost = persisted.isHost,
-                    memberName = persisted.memberName.ifBlank {
-                        if (persisted.isHost) "Host" else "Guest"
-                    },
-                )
-                refs.gestureHint =
-                    "Watch Together: rejoined room " +
-                        persisted.code
-            } else {
-                prefs.edit().remove("persisted_session").apply()
-            }
-        }
-        restoreDone = true
-    }
-    LaunchedEffect(
-        restoreDone, session.code, session.isHost,
-        WatchTogetherSession.active,
-    ) {
-        if (!restoreDone) return@LaunchedEffect
-        if (WatchTogetherSession.active &&
-            WatchTogether.isJoinableRoomCode(session.code)
-        ) {
-            prefs.edit().putString(
-                "persisted_session",
-                WatchTogether.encodePersistedSession(
-                    WatchTogether.PersistedSession(
-                        code = session.code,
-                        isHost = session.isHost,
-                        memberName = session.members[
-                            WatchTogetherSession.memberId
-                        ].orEmpty(),
-                        savedAtMs = System.currentTimeMillis(),
-                    ),
-                ),
-            ).apply()
-        } else if (!WatchTogetherSession.active) {
-            prefs.edit().remove("persisted_session").apply()
-        }
-    }
     if (refs.showWatchTogether) {
         WatchTogetherSheet(
             onDismiss = { refs.showWatchTogether = false },
@@ -396,8 +327,7 @@ fun PlayerWatchTogetherSheetHost(refs: PlayerRefs) {
                         ),
                     ),
                 )
-                refs.gestureHint =
-                    "Room $code created — invite copied"
+                refs.gestureHint = "Room created — invite copied"
             },
         )
     }

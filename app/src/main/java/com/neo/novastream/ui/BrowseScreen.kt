@@ -246,11 +246,11 @@ fun BrowseScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                when (type) {
+                L10n.t(when (type) {
                     ContentType.LIVE -> "Live TV"
                     ContentType.VOD -> "Movies"
                     ContentType.SERIES -> "Series"
-                },
+                }),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.ExtraBold,
