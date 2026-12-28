@@ -47,7 +47,7 @@ class FeaturedColorToolTest {
             )
             assertTrue(
                 FeaturedColorTool.hslOf(stop).lightness >=
-                    0.28f,
+                    0.31f,
             )
         }
         // The panel he actually saw classifies brown.

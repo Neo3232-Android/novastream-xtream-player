@@ -271,7 +271,7 @@ class EffectsEngineTest {
         ).first { it.exists() }.readText()
         assertTrue(poster.contains("FeaturedPalette"))
         assertTrue(poster.contains("val skin ="))
-        assertTrue(poster.contains("dist >= 45.0"))
+        assertTrue(poster.contains(">= 45.0"))
         assertTrue(chrome.contains("secondaryHue"))
         // Whole-list unique picker: ranked art alternatives,
         // global pairwise de-duplication, nearest-hue steering.

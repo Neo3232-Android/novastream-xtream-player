@@ -42,7 +42,7 @@ object FeaturedColorTool {
      * ordinary panel lightness, so they render at the
      * nearest vivid shade of the same hue instead.
      */
-    val warmPanelLightness = listOf(0.36f, 0.32f, 0.28f)
+    val warmPanelLightness = listOf(0.38f, 0.34f, 0.31f)
 
     fun hslOf(color: Color): FeaturedHsl {
         val r = color.red
