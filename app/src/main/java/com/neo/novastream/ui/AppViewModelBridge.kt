@@ -304,6 +304,7 @@ fun AppViewModel.diagnosticsExport(): String {
         catalogFetchedAtMs = st.catalog?.fetchedAt ?: 0L,
         settingsSummary = mapOf(
             "designTheme" to s.designTheme,
+            "featuredCardStyle" to s.featuredCardStyle.name,
             "themePack" to s.themePack,
             "accent" to s.accent,
             "streamFormat" to s.streamFormat.name,

@@ -200,6 +200,7 @@ import androidx.compose.ui.unit.sp
 import com.neo.novastream.data.AdultFilter
 import com.neo.novastream.data.ArtSlot
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.FeaturedCardStyle
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.PlayRequest
@@ -986,7 +987,9 @@ fun HeroCarousel(
     // profile|viewer: Featured restore never crosses
     // owners (v1.2.316).
     ownerKey: String = "",
+    cardStyle: FeaturedCardStyle = FeaturedCardStyle.CLASSIC,
 ) {
+    val classic = cardStyle == FeaturedCardStyle.CLASSIC
     // Infinite Featured loop (Mohammed 2026-12-27): start in
     // the middle of a large virtual pager so ghost neighbours
     // peek BOTH left and right from the very first frame and
@@ -1250,7 +1253,8 @@ fun HeroCarousel(
                 },
         )
     }
-    LaunchedEffect(itemsKey) {
+    LaunchedEffect(itemsKey, classic) {
+        if (classic) return@LaunchedEffect
         snapshotFlow { sampledPalettes.toMap() }
             .collectLatest { sampled ->
                 if (sampled.isEmpty()) return@collectLatest
@@ -1285,8 +1289,10 @@ fun HeroCarousel(
             // 54dp padding + 6dp spacing leaves a ~48dp
             // peek; gentler transform below keeps ~33dp of
             // dim ghost card visible each side, as preview.
-            contentPadding = PaddingValues(horizontal = 56.dp),
-            pageSpacing = 6.dp,
+            contentPadding = PaddingValues(
+                horizontal = if (classic) 20.dp else 56.dp,
+            ),
+            pageSpacing = if (classic) 20.dp else 6.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
             beyondViewportPageCount = 1,
@@ -1338,22 +1344,43 @@ fun HeroCarousel(
             }
             val (auroraStops, auroraText, auroraOutline) = aurora
             val richMid = auroraStops[1]
-            val infoTextBrush = remember(auroraText) {
-                Brush.linearGradient(
-                    listOf(
-                        Color.White,
-                        auroraText.first,
-                        auroraText.second,
-                    ),
-                )
+            val infoTextBrush = remember(auroraText, classic) {
+                if (classic) {
+                    Brush.linearGradient(
+                        listOf(Color.White, Color.White),
+                    )
+                } else {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White,
+                            auroraText.first,
+                            auroraText.second,
+                        ),
+                    )
+                }
             }
-            val metaTextBrush = remember(auroraText) {
-                Brush.linearGradient(
-                    listOf(auroraText.first, auroraText.second),
-                )
+            val metaTextBrush = remember(auroraText, classic) {
+                if (classic) {
+                    Brush.linearGradient(
+                        listOf(
+                            Color.White.copy(alpha = 0.88f),
+                            Color.White.copy(alpha = 0.88f),
+                        ),
+                    )
+                } else {
+                    Brush.linearGradient(
+                        listOf(auroraText.first, auroraText.second),
+                    )
+                }
             }
-            val outlineBrush = remember(auroraOutline) {
-                Brush.linearGradient(auroraOutline)
+            val outlineBrush = remember(auroraOutline, classic) {
+                if (classic) {
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color.Transparent),
+                    )
+                } else {
+                    Brush.linearGradient(auroraOutline)
+                }
             }
             val borderBrush = remember(
                 NovaColors.Magenta, NovaColors.Violet,
@@ -1378,7 +1405,16 @@ fun HeroCarousel(
                     var brush: Brush? = null
                 }
             }
+            val classicPanelBrush = remember {
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF11162B),
+                        Color(0xFF070B18),
+                    ),
+                )
+            }
             fun panelBrush(): Brush {
+                if (classic) return classicPanelBrush
                 val primary = infoColorState.value
                 val secondary = artPalette.secondary
                 val cached = panelBrushCache.brush
@@ -1427,8 +1463,11 @@ fun HeroCarousel(
                         // motion is gentle near centre and
                         // dramatic at the edges. Draw-phase
                         // only, 120Hz-safe.
-                        val eased = distance *
-                            kotlin.math.sqrt(distance)
+                        val eased = if (classic) {
+                            0f
+                        } else {
+                            distance * kotlin.math.sqrt(distance)
+                        }
                         // Ghosts more visible, tilted
                         // OUTWARD (Mohammed 2026-12-27):
                         // left ghost tilts left, right
@@ -1438,10 +1477,10 @@ fun HeroCarousel(
                         // reads as a real card each side.
                         scaleX = 1f - eased * 0.06f
                         scaleY = 1f - eased * 0.06f
-                        rotationY = signed * -18f
-                        rotationZ = signed * 7f
+                        rotationY = if (classic) 0f else signed * -18f
+                        rotationZ = if (classic) 0f else signed * 7f
                         translationY = eased * 30f
-                        translationX = signed * -14f
+                        translationX = if (classic) 0f else signed * -14f
                         cameraDistance = 11f * density
                     }
                     .pressBounce(interaction, 0.98f)
@@ -1482,7 +1521,7 @@ fun HeroCarousel(
                                 pagerState.getOffsetDistanceInPages(page)
                             }.getOrDefault(0f),
                         ).coerceIn(0f, 1f)
-                        if (distance > 0.01f) {
+                        if (!classic && distance > 0.01f) {
                             drawRect(
                                 Color.Black.copy(alpha = distance * 0.18f),
                             )
@@ -1540,9 +1579,10 @@ fun HeroCarousel(
                                 }.getOrDefault(0f)
                                 val signed =
                                     pageOffset.coerceIn(-1f, 1f)
-                                scaleX = 1.12f
-                                scaleY = 1.12f
-                                translationX = signed * -36f
+                                scaleX = if (classic) 1f else 1.12f
+                                scaleY = if (classic) 1f else 1.12f
+                                translationX =
+                                    if (classic) 0f else signed * -36f
                             },
                     ) {
                         if (item.type == ContentType.LIVE) {
@@ -1560,7 +1600,10 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
-                                onArtColor = { palette ->
+                                onArtColor = if (classic) {
+                                    null
+                                } else {
+                                    { palette ->
                                     val key = "${item.type}_${item.id}"
                                     if (sampledPalettes[key] != palette) {
                                         sampledPalettes[key] = palette
@@ -1568,6 +1611,7 @@ fun HeroCarousel(
                                         // before assignment lands
                                         // still keeps the sample.
                                         colorCache.sampled[key] = palette
+                                    }
                                     }
                                 },
                             )
@@ -1606,10 +1650,12 @@ fun HeroCarousel(
                         .fillMaxWidth()
                         .padding(
                             start = 20.dp, end = 20.dp,
-                            top = 12.dp, bottom = 16.dp,
+                            top = if (classic) 18.dp else 12.dp,
+                            bottom = if (classic) 20.dp else 16.dp,
                         ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        if (!classic) {
                         FeaturedGradientText(
                             L10n.t(
                                 when (item.type) {
@@ -1625,25 +1671,37 @@ fun HeroCarousel(
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
                         )
                         Spacer(Modifier.height(2.dp))
+                        }
                         // One-line smaller title (Mohammed:
                         // no reserved second line): shrink-to-
                         // fit, never wraps, card stays short.
                         OneRowShrinkText(
                             item.name,
                             color = Color.White,
-                            style = MaterialTheme.typography
-                                .headlineSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    lineHeight = MaterialTheme
-                                        .typography.headlineSmall
-                                        .fontSize,
-                                ),
+                            style = (
+                                if (classic) {
+                                    MaterialTheme.typography.headlineMedium
+                                } else {
+                                    MaterialTheme.typography.headlineSmall
+                                }
+                            ).copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                lineHeight = (
+                                    if (classic) {
+                                        MaterialTheme.typography
+                                            .headlineMedium
+                                    } else {
+                                        MaterialTheme.typography
+                                            .headlineSmall
+                                    }
+                                ).fontSize,
+                            ),
                             modifier = Modifier.fillMaxWidth(),
                             brush = infoTextBrush,
                             outlineBrush = outlineBrush,
                             outlineWidth = 4f,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(if (classic) 10.dp else 4.dp))
                         Row(
                             modifier = Modifier.heightIn(min = 22.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1651,7 +1709,7 @@ fun HeroCarousel(
                         ) {
                             ImdbRatingBadge(item)
                             val year = item.releaseDate.take(4)
-                            if (year.isNotBlank()) {
+                            if (!classic && year.isNotBlank()) {
                                 FeaturedGradientText(
                                     year,
                                     style = MaterialTheme.typography.labelLarge,
@@ -1662,7 +1720,7 @@ fun HeroCarousel(
                             }
                             val duration =
                                 formatDuration(item.durationSecs)
-                            if (duration.isNotBlank()) {
+                            if (!classic && duration.isNotBlank()) {
                                 FeaturedGradientText(
                                     duration,
                                     style = MaterialTheme.typography.labelLarge,
@@ -1676,9 +1734,11 @@ fun HeroCarousel(
                                 .split('/', ',', '·')
                                 .map { it.trim() }
                                 .filter { it.isNotBlank() }
-                                .take(3)
-                                .joinToString(" · ") {
-                                    it.uppercase()
+                                .take(if (classic) 4 else 3)
+                                .joinToString(
+                                    if (classic) " / " else " · ",
+                                ) {
+                                    if (classic) it else it.uppercase()
                                 }
                             if (genres.isNotBlank()) {
                                 OneRowShrinkText(
@@ -1689,7 +1749,7 @@ fun HeroCarousel(
                                             fontWeight =
                                                 FontWeight.Bold,
                                             letterSpacing =
-                                                if (L10n.arabic) {
+                                                if (classic || L10n.arabic) {
                                                     0.sp
                                                 } else {
                                                     0.4.sp
@@ -1702,7 +1762,7 @@ fun HeroCarousel(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(if (classic) 16.dp else 8.dp))
                         // Equal spacing + equal heights:
                         // Play/Details share weight, heart is
                         // the same 48dp height, 10dp gaps.
@@ -1728,7 +1788,7 @@ fun HeroCarousel(
                                 fitText = true,
                                 glowingIcon = true,
                                 glowingIconScale = 0.56f,
-                                minHeight = 48.dp,
+                                minHeight = if (classic) 52.dp else 48.dp,
                             )
                             GlassButton(
                                 text = L10n.t("Details"),
@@ -1740,8 +1800,22 @@ fun HeroCarousel(
                                 },
                                 modifier = Modifier.weight(1f),
                                 compact = true,
-                                minHeight = 48.dp,
+                                minHeight = if (classic) 52.dp else 48.dp,
                             )
+                            if (classic) {
+                                GlassButton(
+                                    text = L10n.t("My List"),
+                                    onClick = { onToggleMyList(item) },
+                                    icon = if (isInMyList(item)) {
+                                        Icons.Filled.Favorite
+                                    } else {
+                                        Icons.Filled.FavoriteBorder
+                                    },
+                                    modifier = Modifier.weight(1.15f),
+                                    compact = true,
+                                    minHeight = 52.dp,
+                                )
+                            } else {
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
@@ -1773,6 +1847,7 @@ fun HeroCarousel(
                                     },
                                     modifier = Modifier.size(24.dp),
                                 )
+                            }
                             }
                         }
                     }

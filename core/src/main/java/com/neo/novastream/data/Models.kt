@@ -9,6 +9,9 @@ enum class StreamFormat { HLS, TS }
 enum class BufferProfile { LOW, DEFAULT, HIGH }
 enum class SortMode { NAME, RECENT, RATING }
 enum class StartSection { HOME, LIVE, VOD, SERIES }
+/** Home Featured look (Mohammed 2026-12-28): Classic old
+ *  full-width card is default; Tilted is current ghost-card look. */
+enum class FeaturedCardStyle { CLASSIC, TILTED }
 
 @androidx.compose.runtime.Immutable
 @Serializable
@@ -437,6 +440,8 @@ data class AppSettings(
     // A stored explicit choice (Aurora/Classic/Nebula Silk) is kept
     // exactly as saved — no migration overrides the user's pick.
     val designTheme: String = "Nebula Silk",
+    val featuredCardStyle: FeaturedCardStyle =
+        FeaturedCardStyle.CLASSIC,
     val amoledBlack: Boolean = false,
     val fontScale: Float = 1f,
     val dataSaver: Boolean = false,

@@ -972,6 +972,8 @@ fun HomeScreen(
                             active = featuredActive,
                             ownerKey = state.activeProfileId +
                                 "|" + state.activeViewerId,
+                            cardStyle =
+                                state.settings.featuredCardStyle,
                         )
                     } else {
                         // Reserved Featured slot: EXACT carousel
@@ -988,7 +990,13 @@ fun HomeScreen(
                         Column(modifier = Modifier.padding(top = 6.dp)) {
                             BoxWithConstraints(
                                 modifier = Modifier
-                                    .padding(horizontal = 56.dp)
+                                    .padding(
+                                        horizontal = if (
+                                            state.settings.featuredCardStyle ==
+                                            com.neo.novastream.data
+                                                .FeaturedCardStyle.CLASSIC
+                                        ) 20.dp else 56.dp,
+                                    )
                                     .fillMaxWidth(),
                             ) {
                                 val fontScale =
@@ -998,8 +1006,19 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(
-                                            maxWidth * (9f / 16f) +
-                                                (90f + 62f * fontScale).dp
+                                            maxWidth * (9f / 16f) + (
+                                                if (
+                                                    state.settings
+                                                        .featuredCardStyle ==
+                                                    com.neo.novastream.data
+                                                        .FeaturedCardStyle
+                                                        .CLASSIC
+                                                ) {
+                                                    116f + 50f * fontScale
+                                                } else {
+                                                    90f + 62f * fontScale
+                                                }
+                                            ).dp
                                         )
                                         .clip(RoundedCornerShape(36.dp))
                                         .background(

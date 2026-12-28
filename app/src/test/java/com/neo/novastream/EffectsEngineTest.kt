@@ -211,8 +211,14 @@ class EffectsEngineTest {
         // 2026-12-27): ghost neighbours both sides tilted
         // 6 degrees, rounder corners, info background
         // colour sampled from the title artwork.
-        assertTrue(hero.contains("horizontal = 56.dp"))
-        assertTrue(hero.contains("rotationZ = signed * 7f"))
+        // Classic default full-width/no tilt; Tilted option
+        // keeps ghost peek + outward rotation exactly.
+        assertTrue(hero.contains("if (classic) 20.dp else 56.dp"))
+        assertTrue(
+            hero.contains(
+                "rotationZ = if (classic) 0f else signed * 7f",
+            ),
+        )
         assertTrue(hero.contains("onArtColor"))
         assertTrue(hero.contains("animateColorAsState"))
         assertTrue(hero.contains("distance * 0.18f"))

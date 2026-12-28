@@ -50,7 +50,8 @@ class RestoreFlash311Test {
         )
         val slot = home.substringAfter("Reserved Featured slot")
             .substringBefore("home_loading")
-        assertTrue(slot.contains("padding(horizontal = 56.dp)"))
+        assertTrue(slot.contains("FeaturedCardStyle.CLASSIC"))
+        assertTrue(slot.contains("20.dp else 56.dp"))
         assertTrue(slot.contains("RoundedCornerShape(36.dp)"))
         assertFalse(slot.contains("162.dp"))
     }

@@ -2,6 +2,7 @@ package com.neo.novastream.ui
 
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.Icon
@@ -42,6 +45,7 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.ThemeMode
+import com.neo.novastream.data.FeaturedCardStyle
 import kotlinx.coroutines.delay
 
 @Composable
@@ -62,6 +66,35 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
                 }
             }
         }
+        HorizontalDivider(
+            color = NovaColors.Violet.copy(alpha = 0.22f),
+        )
+        Text(
+            L10n.t("Featured card style"),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+        )
+        Text(
+            L10n.t("Pick how Featured titles look on Home."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FeaturedCardStyle.entries.forEach { style ->
+            FeaturedStyleRow(
+                style = style,
+                selected = settings.featuredCardStyle == style,
+            ) {
+                vm.updateSettings { it.copy(featuredCardStyle = style) }
+            }
+        }
+        Text(
+            L10n.t(
+                "Applies to Home Featured only. " +
+                    "Animation v2 bounce stays the same.",
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
@@ -314,4 +347,141 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             }
         }
     }
+}
+
+
+@Composable
+private fun FeaturedStyleRow(
+    style: FeaturedCardStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val classic = style == FeaturedCardStyle.CLASSIC
+    val title = L10n.t(if (classic) "Classic" else "Tilted")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                if (selected) NovaColors.Violet.copy(alpha = 0.16f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            )
+            .border(
+                if (selected) 1.6.dp else 1.dp,
+                if (selected) NovaColors.Magenta
+                else MaterialTheme.colorScheme.outlineVariant,
+                RoundedCornerShape(24.dp),
+            )
+            .selectable(selected = selected, role = Role.RadioButton) {
+                onClick()
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // Mini preview matching approved preview: Classic dark
+        // full-width panel; Tilted ghost sides + sampled colour.
+        Box(
+            modifier = Modifier
+                .width(112.dp)
+                .height(82.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF11162B)),
+        ) {
+            if (!classic) {
+                Box(
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .width(18.dp).height(58.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF7F1D2D)),
+                )
+                Box(
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(18.dp).height(58.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF14532D)),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(if (classic) 104.dp else 76.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (classic) Color(0xFF0B1020)
+                        else Color(0xFF991B1B),
+                    ),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().height(34.dp).background(
+                        Brush.linearGradient(
+                            if (classic) {
+                                listOf(Color(0xFFD6B48C), Color(0xFF6B4A2F))
+                            } else {
+                                listOf(Color(0xFFDC2626), Color(0xFF450A0A))
+                            },
+                        ),
+                    ),
+                )
+                Column(Modifier.padding(7.dp)) {
+                    Box(
+                        Modifier.width(52.dp).height(6.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White),
+                    )
+                    SpacerHeight(5.dp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(3) {
+                            Box(
+                                Modifier.width(22.dp).height(10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (it == 0) NovaColors.Magenta
+                                        else Color.White.copy(alpha = 0.28f),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            )
+            Text(
+                L10n.t(if (classic) "Old look" else "Current look"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (classic) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.Magenta)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        L10n.t("Default").uppercase(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
+        RadioButton(selected = selected, onClick = onClick)
+    }
+}
+
+@Composable
+private fun SpacerHeight(height: androidx.compose.ui.unit.Dp) {
+    Box(Modifier.height(height))
 }

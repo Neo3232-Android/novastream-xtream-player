@@ -21,7 +21,8 @@ object SettingsRegistry {
     val globalFields = setOf(
         "themeMode", "dynamicColor", "streamFormat", "bufferProfile",
         "userAgentPreset", "autoPip", "keepScreenOn", "bouncyAnimations",
-        "themePack", "designTheme", "amoledBlack", "fontScale",
+        "themePack", "designTheme", "featuredCardStyle",
+        "amoledBlack", "fontScale",
         "dataSaver", "resumeLastLive", "skipIntroSeconds",
         "skipSegmentsEnabled",
         "statsOverlay", "backgroundAudio", "dlnaArabicSubtitles",
@@ -100,7 +101,7 @@ object SettingsRegistry {
      *  exhaustive over [globalFields] and disjoint. */
     val globalGroups: Map<String, Set<String>> = mapOf(
         "appearance" to setOf(
-            "themeMode", "dynamicColor", "themePack", "designTheme",
+            "themeMode", "dynamicColor", "themePack", "designTheme", "featuredCardStyle",
             "amoledBlack", "fontScale", "refreshRate", "appLanguage",
             "reduceMotion", "highContrast", "bouncyAnimations",
         ),

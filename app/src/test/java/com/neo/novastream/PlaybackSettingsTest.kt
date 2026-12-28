@@ -2,6 +2,8 @@ package com.neo.novastream
 
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.BufferProfile
+import com.neo.novastream.data.FeaturedCardStyle
+import com.neo.novastream.data.SettingsRegistry
 import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.Profile
 import com.neo.novastream.data.StreamFormat
@@ -18,6 +20,23 @@ class PlaybackSettingsTest {
         // An explicit stored choice is preserved, never migrated away.
         assertEquals("Aurora", AppSettings(designTheme = "Aurora").designTheme)
         assertEquals("Classic", AppSettings(designTheme = "Classic").designTheme)
+    }
+
+    @Test fun classicFeaturedIsDefaultAndTiltedIsOption() {
+        assertEquals(
+            FeaturedCardStyle.CLASSIC,
+            AppSettings().featuredCardStyle,
+        )
+        assertEquals(
+            FeaturedCardStyle.TILTED,
+            AppSettings(
+                featuredCardStyle = FeaturedCardStyle.TILTED,
+            ).featuredCardStyle,
+        )
+        assertEquals(
+            "appearance",
+            SettingsRegistry.groupOf("featuredCardStyle"),
+        )
     }
 
     @Test fun liveFormatChangesUrlExtension() {
