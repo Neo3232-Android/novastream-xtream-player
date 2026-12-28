@@ -1,6 +1,5 @@
 package com.neo.novastream.ui
 
-val PrefetchExtraKey = coil3.Extras.Key(default = false)
 
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
@@ -65,6 +64,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
+
+val PrefetchExtraKey = coil3.Extras.Key(default = false)
 
 // Shimmer + poster/art/avatar art, extracted verbatim
 // from Components.kt (audit J). Same package. PosterImage
