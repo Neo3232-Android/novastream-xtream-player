@@ -710,8 +710,11 @@ internal fun featuredSequencePalettes(
     val charcoal = Color.hsl(0f, 0f, 0.13f)
     val candidates = items.map { item ->
         val palette = sampled["${item.type}_${item.id}"]
-        if (palette != null && palette.candidates.isNotEmpty()) {
-            palette.candidates
+        val clean = palette?.candidates?.let {
+            FeaturedColorTool.sanitize(it)
+        }
+        if (!clean.isNullOrEmpty()) {
+            clean
         } else {
             listOf(FeaturedColorCandidate(charcoal, 0.45f))
         }
@@ -724,7 +727,12 @@ internal fun featuredSequencePalettes(
         val harmony = candidates[i]
             .filterIndexed { index, _ -> index != choices[i] }
             .filter { candidate ->
-                val hue = featuredArtHue(candidate.color)
+                FeaturedColorTool.isAllowedCandidate(
+                    candidate.color,
+                ) &&
+                    run {
+                        val hue =
+                            featuredArtHue(candidate.color)
                 featuredHueDistance(hue, chosenHue) in
                     40f..170f &&
                     chosenHues.indices.all { j ->
@@ -732,6 +740,7 @@ internal fun featuredSequencePalettes(
                             featuredHueDistance(
                                 hue, chosenHues[j],
                             ) >= 28f
+                    }
                     }
             }
             .maxByOrNull { it.weight }
@@ -747,31 +756,34 @@ private fun featuredAuroraColors(
     sampled: Color,
     secondary: Color? = null,
 ): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
-    // Approved v4: panel is the sampled art colour with
-    // lightness only adjusted for readability. Saturation
-    // is preserved (slate stays slate, red stays red);
-    // no hue shift, no vivid boost, no charcoal branch.
+    // FeaturedColorTool renders the panel: same art
+    // hue, saturation preserved (slate stays slate, red
+    // stays red), warm amber lifts to vivid same-hue
+    // lightness so it can never render brown (Dune).
+    // Secondary must pass the same classifier.
     val saturation = featuredHueSat(sampled).second
     val hue = featuredArtHue(sampled)
-    val secondaryHue = secondary
-        ?.takeIf { featuredHueSat(it).second >= 0.18f }
+    val cleanSecondary = secondary?.takeIf {
+        FeaturedColorTool.isAllowedCandidate(it)
+    }
+    val secondaryHue = cleanSecondary
         ?.let { featuredArtHue(it) }
         ?.takeIf { sh ->
             val d = kotlin.math.abs(sh - hue)
             minOf(d, 360f - d) in 40f..170f
         }
-    val secondarySat = secondary
+    val secondarySat = cleanSecondary
         ?.let { featuredHueSat(it).second } ?: saturation
     fun stop(h: Float, lightness: Float, sat: Float) =
         Color.hsl((h + 360f) % 360f, sat, lightness)
-    val panelSat = saturation.coerceIn(0f, 0.85f)
+    val panel = FeaturedColorTool.panelStops(sampled)
     val infoStops = listOf(
-        stop(hue, 0.20f, panelSat),
-        stop(hue, 0.16f, panelSat),
-        if (secondaryHue != null) {
-            stop(secondaryHue, 0.16f, secondarySat)
+        panel[0],
+        panel[1],
+        if (secondaryHue != null && cleanSecondary != null) {
+            FeaturedColorTool.panelStops(cleanSecondary)[1]
         } else {
-            stop(hue, 0.13f, panelSat)
+            panel[2]
         },
     )
     val textSat = saturation.coerceIn(0.35f, 0.74f)
@@ -785,16 +797,19 @@ private fun featuredAuroraColors(
             stop(hue, 0.74f, textSat)
         }
     val outlineSat = saturation.coerceIn(0.40f, 0.88f)
+    // Warm outline at L=0.26 is brown too: lift it.
+    val warm = hue in 10f..58f
     val outlineStops = listOf(
-        stop(hue, 0.30f, outlineSat),
-        stop(hue, 0.26f, outlineSat),
+        stop(hue, if (warm) 0.46f else 0.30f, outlineSat),
+        stop(hue, if (warm) 0.42f else 0.26f, outlineSat),
         if (secondaryHue != null) {
             stop(
-                secondaryHue, 0.32f,
+                secondaryHue,
+                if (secondaryHue in 10f..58f) 0.48f else 0.32f,
                 secondarySat.coerceIn(0.40f, 0.88f),
             )
         } else {
-            stop(hue, 0.32f, outlineSat)
+            stop(hue, if (warm) 0.48f else 0.32f, outlineSat)
         },
     )
     return Triple(infoStops, textAccents, outlineStops)
@@ -1213,7 +1228,18 @@ fun HeroCarousel(
             // Exact previous assignment on return — never
             // a fallback repaint. Fallbacks only for a
             // genuinely first entry with nothing sampled.
-            colorCache.assigned?.takeIf { it.size == items.size }
+            colorCache.assigned?.takeIf { cached ->
+                cached.size == items.size &&
+                    cached.all { palette ->
+                        FeaturedColorTool
+                            .isAllowedCandidate(
+                                palette.primary,
+                            ) ||
+                            FeaturedColorTool.hslOf(
+                                palette.primary,
+                            ).saturation < 0.07f
+                    }
+            }
                 ?: items.indices.map {
                     // Neutral charcoal until real art colours
                     // land; never an invented hue.

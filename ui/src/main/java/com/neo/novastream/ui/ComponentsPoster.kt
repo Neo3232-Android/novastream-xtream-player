@@ -887,7 +887,7 @@ internal fun featuredArtColor(
     key: String,
     bitmap: android.graphics.Bitmap,
 ): FeaturedPalette? {
-    featuredArtColors[key + "|dom3"]?.let { return it }
+    featuredArtColors[key + "|dom4"]?.let { return it }
     val sampled = runCatching {
         // Batch 4 (audit #14): scale-draw straight into the
         // 48x27 sample instead of copying the full hardware
@@ -966,7 +966,7 @@ internal fun featuredArtColor(
                 (r - b) in 0.08..0.45
             if (skin) continue
             if (hue in 12.0..38.0 && max < 0.42) continue
-            if (hue in 62.0..95.0) continue
+            if (hue in 58.0..98.0) continue
             var factor = 1.0
             if (sat < 0.30) factor *= 0.70
             // Dominant means coverage first: the old
@@ -1005,26 +1005,16 @@ internal fun featuredArtColor(
             .sortedByDescending { it[3] }
         val best = ranked.firstOrNull()
             ?: return@runCatching null
-        val primaryHue = clusterHue(best)
-        val secondary = ranked.drop(1).firstOrNull { c ->
-            val d = kotlin.math.abs(clusterHue(c) - primaryHue)
-            val dist = minOf(d, 360.0 - d)
-            dist >= 45.0 && c[3] >= best[3] * 0.18
-        }
-        // Ranked alternatives for sequence-aware neighbour
-        // de-duplication: genuinely present in the art
-        // (at least 12% of the primary cluster score),
-        // hue-distinct from colours already selected, and
-        // never a banned/muted/skin tone when an allowed
-        // alternative exists. The primary itself is always
-        // kept first (the caller remaps it if the whole
-        // poster is a banned tone).
-        val candidates = mutableListOf(
+        // Ranked real art colours, hue-distinct, then
+        // FeaturedColorTool decides what may paint:
+        // banned tones drop while an allowed real colour
+        // exists; vivid same-hue only as last resort.
+        val raw = mutableListOf(
             FeaturedColorCandidate(clusterColor(best), 1f),
         )
-        val selectedHues = mutableListOf(primaryHue)
+        val selectedHues = mutableListOf(clusterHue(best))
         for (c in ranked.drop(1)) {
-            if (candidates.size >= 5) break
+            if (raw.size >= 8) break
             val ratio = (c[3] / best[3]).toFloat()
             if (ratio < 0.05f) break
             val hue = clusterHue(c)
@@ -1033,28 +1023,32 @@ internal fun featuredArtColor(
                 minOf(d, 360.0 - d) < 28.0
             }
             if (tooClose) continue
-            val color = clusterColor(c)
-            val cmax = maxOf(color.red, color.green, color.blue)
-            val cmin = minOf(color.red, color.green, color.blue)
-            val csat = if (cmax <= 0f) 0f else (cmax - cmin) / cmax
-            val skinTone = hue in 5.0..48.0 &&
-                color.red > color.green &&
-                color.green > color.blue &&
-                csat in 0.12f..0.68f
-            if (csat < 0.18f || skinTone ||
-                (hue in 12.0..38.0 && cmax < 0.42f) ||
-                hue in 62.0..95.0
-            ) continue
-            candidates += FeaturedColorCandidate(color, ratio)
+            raw += FeaturedColorCandidate(clusterColor(c), ratio)
             selectedHues += hue
         }
+        val candidates = FeaturedColorTool.sanitize(raw)
+            .take(5)
+        if (candidates.isEmpty()) return@runCatching null
+        val primaryHue = clusterHue(
+            doubleArrayOf(
+                candidates[0].color.red.toDouble(),
+                candidates[0].color.green.toDouble(),
+                candidates[0].color.blue.toDouble(),
+                1.0,
+            ),
+        )
+        val secondary = candidates.drop(1).firstOrNull {
+            val hue = FeaturedColorTool.hslOf(it.color).hue
+            val d = kotlin.math.abs(hue - primaryHue)
+            minOf(d, 360.0 - d) >= 45.0 && it.weight >= 0.18f
+        }
         FeaturedPalette(
-            clusterColor(best),
-            secondary?.let { clusterColor(it) },
+            candidates[0].color,
+            secondary?.color,
             candidates,
         )
     }.getOrNull()
-    if (sampled != null) featuredArtColors[key + "|dom3"] = sampled
+    if (sampled != null) featuredArtColors[key + "|dom4"] = sampled
     return sampled
 }
 

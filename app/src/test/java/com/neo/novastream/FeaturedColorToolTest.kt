@@ -1,0 +1,222 @@
+package com.neo.novastream
+
+import androidx.compose.ui.graphics.Color
+import com.neo.novastream.ui.FeaturedColorCandidate
+import com.neo.novastream.ui.FeaturedColorTool
+import com.neo.novastream.ui.FeaturedTone
+import com.neo.novastream.ui.featuredUniqueAssignment
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Mohammed 2026-12-28: build a tool so Featured colours
+ * cannot go wrong again. Cases are his actual
+ * screenshots: Dune amber art rendered a brown panel,
+ * Proxies red art, Law & Order slate buildings.
+ * Banned: brown, olive, yellow-green, muted, skin,
+ * charcoal. Judged at rendered panel lightness.
+ */
+class FeaturedColorToolTest {
+    private fun hex(value: Long) = Color(value)
+
+    private fun hueDistance(a: Float, b: Float): Float {
+        val d = kotlin.math.abs(a - b)
+        return minOf(d, 360f - d)
+    }
+
+    @Test
+    fun `dune amber art never renders brown`() {
+        // Sampled dominant cluster from his Dune art.
+        val duneAmber = hex(0xFFD0962B)
+        assertTrue(
+            FeaturedColorTool.isAllowedCandidate(duneAmber),
+        )
+        val stops = FeaturedColorTool.panelStops(duneAmber)
+        stops.forEach { stop ->
+            assertEquals(
+                FeaturedTone.ALLOWED,
+                FeaturedColorTool.classify(stop),
+            )
+            // Same hue: vivid burnt orange, not invented.
+            assertTrue(
+                hueDistance(
+                    FeaturedColorTool.hslOf(stop).hue, 39f,
+                ) <= 3f,
+            )
+            assertTrue(
+                FeaturedColorTool.hslOf(stop).lightness >=
+                    0.28f,
+            )
+        }
+        // The panel he actually saw classifies brown.
+        assertEquals(
+            FeaturedTone.BROWN,
+            FeaturedColorTool.classify(hex(0xFF403000)),
+        )
+    }
+
+    @Test
+    fun `proxies red and law order slate stay exact`() {
+        val proxiesRed = hex(0xFFA81014)
+        val slate = hex(0xFF475B6E)
+        assertTrue(
+            FeaturedColorTool.isAllowedCandidate(proxiesRed),
+        )
+        assertTrue(
+            FeaturedColorTool.isAllowedCandidate(slate),
+        )
+        FeaturedColorTool.panelStops(proxiesRed).forEach {
+            assertEquals(
+                FeaturedTone.ALLOWED,
+                FeaturedColorTool.classify(it),
+            )
+            assertTrue(
+                hueDistance(
+                    FeaturedColorTool.hslOf(it).hue, 358f,
+                ) <= 4f,
+            )
+        }
+        FeaturedColorTool.panelStops(slate).forEach {
+            assertEquals(
+                FeaturedTone.ALLOWED,
+                FeaturedColorTool.classify(it),
+            )
+            assertTrue(
+                hueDistance(
+                    FeaturedColorTool.hslOf(it).hue, 209f,
+                ) <= 4f,
+            )
+            // Slate saturation preserved, not vividified.
+            assertTrue(
+                FeaturedColorTool.hslOf(it).saturation <
+                    0.40f,
+            )
+        }
+    }
+
+    @Test
+    fun `every banned tone is rejected`() {
+        val banned = listOf(
+            hex(0xFF5A3A14), // brown
+            hex(0xFF6B7A1F), // olive
+            hex(0xFF9ACD32), // yellow-green
+            hex(0xFF7A7F72), // muted
+            hex(0xFFD9A066), // skin
+            hex(0xFF222222), // charcoal
+            Color.hsl(30f, 1f, 0.13f), // dark vivid brown
+        )
+        banned.forEach { color ->
+            assertFalse(
+                "$color must not pick the panel",
+                FeaturedColorTool.isAllowedCandidate(color),
+            )
+        }
+        assertEquals(
+            FeaturedTone.OLIVE,
+            FeaturedColorTool.classify(hex(0xFF6B7A1F)),
+        )
+        assertEquals(
+            FeaturedTone.YELLOW_GREEN,
+            FeaturedColorTool.classify(hex(0xFF9ACD32)),
+        )
+        assertEquals(
+            FeaturedTone.CHARCOAL,
+            FeaturedColorTool.classify(hex(0xFF222222)),
+        )
+        assertTrue(FeaturedColorTool.isSkin(hex(0xFFD9A066)))
+    }
+
+    @Test
+    fun `banned dominant drops for next real allowed`() {
+        val clean = FeaturedColorTool.sanitize(
+            listOf(
+                FeaturedColorCandidate(hex(0xFF5A3A14), 1f),
+                FeaturedColorCandidate(hex(0xFF475B6E), 0.6f),
+            ),
+        )
+        assertEquals(1, clean.size)
+        assertEquals(hex(0xFF475B6E), clean[0].color)
+    }
+
+    @Test
+    fun `all banned art uses vivid same hue only`() {
+        val clean = FeaturedColorTool.sanitize(
+            listOf(
+                FeaturedColorCandidate(hex(0xFF5A3A14), 1f),
+            ),
+        )
+        assertEquals(1, clean.size)
+        val hue = FeaturedColorTool.hslOf(clean[0].color).hue
+        assertTrue(hueDistance(hue, 32f) <= 4f)
+        assertTrue(
+            FeaturedColorTool.isAllowedCandidate(
+                clean[0].color,
+            ),
+        )
+        // Olive-only art has no vivid same-hue shade:
+        // empty, never an invented family.
+        assertTrue(
+            FeaturedColorTool.sanitize(
+                listOf(
+                    FeaturedColorCandidate(
+                        hex(0xFF6B7A1F), 1f,
+                    ),
+                ),
+            ).isEmpty(),
+        )
+    }
+
+    @Test
+    fun `whole list unique families from real colours`() {
+        // Dune amber, Proxies red, Law & Order red-glow
+        // dominant with slate next, plus blue/violet.
+        val posters = listOf(
+            listOf(
+                FeaturedColorCandidate(hex(0xFFD0962B), 1f),
+            ),
+            listOf(
+                FeaturedColorCandidate(hex(0xFFA81014), 1f),
+            ),
+            listOf(
+                FeaturedColorCandidate(hex(0xFFB02020), 1f),
+                FeaturedColorCandidate(hex(0xFF475B6E), 0.8f),
+            ),
+            listOf(
+                FeaturedColorCandidate(
+                    Color.hsl(220f, 0.7f, 0.4f), 1f,
+                ),
+                FeaturedColorCandidate(
+                    Color.hsl(160f, 0.7f, 0.4f), 0.5f,
+                ),
+            ),
+            listOf(
+                FeaturedColorCandidate(
+                    Color.hsl(285f, 0.7f, 0.4f), 1f,
+                ),
+            ),
+        ).map { FeaturedColorTool.sanitize(it) }
+        val (choices, hues) = featuredUniqueAssignment(posters)
+        // Law & Order spends slate, not a second red.
+        assertEquals(1, choices[2])
+        for (i in hues.indices) {
+            assertTrue(
+                FeaturedColorTool.rendersAllowed(
+                    posters[i][choices[i]].color,
+                ),
+            )
+            for (j in i + 1 until hues.size) {
+                assertTrue(
+                    "posters $i/$j repeat family: $hues",
+                    hueDistance(hues[i], hues[j]) >= 29.9f,
+                )
+            }
+        }
+        // Deterministic: same input, same assignment.
+        assertEquals(
+            hues,
+            featuredUniqueAssignment(posters).second,
+        )
+    }
+}

@@ -246,6 +246,9 @@ class EffectsEngineTest {
         // Aurora Diagonal soft: vivid dynamic info +
         // text gradient, luminance capped, no brown.
         assertTrue(chrome.contains("featuredAuroraColors"))
+        assertTrue(
+            chrome.contains("FeaturedColorTool.panelStops"),
+        )
         assertTrue(hero.contains("infoTextBrush"))
         assertTrue(hero.contains("metaTextBrush"))
         // Dominant art colour (preview v4): raw art hue,
