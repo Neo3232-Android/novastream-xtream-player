@@ -30,7 +30,7 @@ class PerfStutterBatch1Test {
             "data/src/main/java/com/neo/novastream/data/" +
                 "ArtRecord.kt",
         )
-        assertTrue(source.contains("pending.chunked(4)"))
+        assertTrue(source.contains("pending.chunked(16)"))
     }
 
     @Test
