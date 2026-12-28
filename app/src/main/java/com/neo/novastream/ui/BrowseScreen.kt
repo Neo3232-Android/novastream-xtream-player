@@ -1038,9 +1038,7 @@ fun BrowseScreen(
                     }
                 }
             }
-            val staggeredVisibleKeys = remember {
-                mutableStateOf<Set<String>>(emptySet())
-            }
+            val staggeredVisibleKeys = scroll.visibleKeys
             LaunchedEffect(staggeredState) {
                 // Publish only when visible index range
                 // changes, not every layout frame (120Hz).
@@ -1119,9 +1117,7 @@ fun BrowseScreen(
                     }
                 }
             }
-            val gridVisibleKeys = remember {
-                mutableStateOf<Set<String>>(emptySet())
-            }
+            val gridVisibleKeys = scroll.visibleKeys
             LaunchedEffect(gridState) {
                 // Publish only when visible index range
                 // changes, not every layout frame (120Hz).
@@ -1185,9 +1181,7 @@ fun BrowseScreen(
                     }
                 }
             }
-            val listVisibleKeys = remember {
-                mutableStateOf<Set<String>>(emptySet())
-            }
+            val listVisibleKeys = scroll.visibleKeys
             LaunchedEffect(listState) {
                 // Publish only when visible index range
                 // changes, not every layout frame (120Hz).

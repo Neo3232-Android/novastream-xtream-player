@@ -66,7 +66,24 @@ internal object CatalogQueryPeople {
     private val personTokenSplitRegex = Regex("[^\\p{L}\\p{N}]+")
     private val repeatedCharRegex = Regex("(.)\\1+")
 
+    // v1.2.319: bounded cache; cast merge/key lambdas repeat
+    // same names with double Normalizer per comparison.
+    private val personKeyCache =
+        object : LinkedHashMap<String, String>(256, 0.75f, true) {}
     fun personKey(name: String): String {
+        synchronized(personKeyCache) {
+            personKeyCache[name]?.let { return it }
+        }
+        val computed = computePersonKey(name)
+        synchronized(personKeyCache) {
+            personKeyCache[name] = computed
+            while (personKeyCache.size > 1024) {
+                personKeyCache.remove(personKeyCache.keys.first())
+            }
+        }
+        return computed
+    }
+    private fun computePersonKey(name: String): String {
         // NFKC first: Arabic presentation forms / ligatures and
         // fullwidth digits fold to their standard letters; NFD
         // then splits أ/إ/آ/ؤ/ئ so the hamza/madda marks drop out.

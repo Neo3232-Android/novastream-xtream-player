@@ -230,6 +230,9 @@ class BrowseScroll {
     val gridState = LazyGridState()
     val listState = LazyListState()
     var visibleCount by mutableIntStateOf(90)
+    // v1.2.319: entrance visible-keys survive detail disposal;
+    // back-return cards take fast path, no frozen-offset herd.
+    val visibleKeys = mutableStateOf<Set<String>>(emptySet())
     /** Last window expansion (BrowseWindow budget). */
     var lastExpansionMs: Long = 0L
 }
@@ -1176,8 +1179,15 @@ fun NovaApp(vm: AppViewModel) {
         }
     }
 
+    var wasDetailOpen by remember { mutableStateOf(false) }
     LaunchedEffect(detailItem) {
         savedDetailKey = detailItem?.let { "${it.type.name}|${it.id}" }.orEmpty()
+        // v1.2.319: back edge stamps transition gate like tab
+        // switch; background herd waits settle, not entrance.
+        if (wasDetailOpen && detailItem == null) {
+            com.neo.novastream.data.BackgroundWorkGate.onTransition()
+        }
+        wasDetailOpen = detailItem != null
     }
     LaunchedEffect(state.ready, state.catalog) {
         if (state.ready && detailItem == null && savedDetailKey.isNotBlank()) {

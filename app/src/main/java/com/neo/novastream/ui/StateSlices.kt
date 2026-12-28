@@ -180,6 +180,7 @@ class SearchSlice(
 }
 
 
+@androidx.compose.runtime.Immutable
 class DetailSlice(
     val activeProfileId: String = "",
     val catalog: Catalog? = null,

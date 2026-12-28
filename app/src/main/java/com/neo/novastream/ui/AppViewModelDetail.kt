@@ -764,6 +764,12 @@ fun AppViewModel.acknowledgeNewEpisodePoster(item: StreamItem) {
     // NEW EP while persistence runs; quality copies expand
     // asynchronously below.
     val openedKey = com.neo.novastream.data.Taste.itemKey(item)
+    // v1.2.319: no-op when nothing badged/suppressed yet:
+    // unconditional copy recomposed whole Detail every entry.
+    val diff0 = _state.value.catalogDiff
+    if (openedKey !in diff0.newEpisodeSeriesKeys &&
+        openedKey in diff0.suppressedBadgeKeys
+    ) return
     _state.update { state ->
         state.copy(
             catalogDiff = state.catalogDiff.copy(
