@@ -519,6 +519,13 @@ fun ItemDetailScreen(
             vm.cancelTrailerPreloads()
         }
     }
+    // Polish v1.2.320: episode callbacks read fresh detail/
+    // episodes via these (was rememberUpdatedState per row
+    // inside itemsIndexed); resolve episode by id at tap.
+    val detailState =
+        androidx.compose.runtime.rememberUpdatedState(detail)
+    val episodesState = androidx.compose.runtime
+        .rememberUpdatedState(seriesDetail?.episodes.orEmpty())
     LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {
             DetailHero(
@@ -1564,13 +1571,6 @@ fun ItemDetailScreen(
                         )
                     }
                 }
-                // Polish v1.2.320: hoisted above itemsIndexed
-                // (was per-row); callbacks resolve the fresh
-                // episode by id so enrichment never goes stale.
-                val detailState =
-                    androidx.compose.runtime.rememberUpdatedState(detail)
-                val episodesState =
-                    androidx.compose.runtime.rememberUpdatedState(sd.episodes)
                 itemsIndexed(
                     episodes,
                     key = { _, episode -> episode.id },
