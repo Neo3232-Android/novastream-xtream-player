@@ -486,7 +486,22 @@ object BridgeSync {
             val parts = value.split("|")
             parts.firstOrNull().orEmpty() to parts.getOrNull(2).orEmpty()
         }
+        // Old peer record: indigo with no marker is the old
+        // default, not an explicit choice — migrate it instead
+        // of inheriting this device's marker=1.
+        val remoteAccent = (data["accent"] as? JsonPrimitive)
+            ?.contentOrNull
+        val migratedAccent = when {
+            remoteAccent == "indigo" &&
+                "accentDefaultVersion" !in data ->
+                AppSettings.DEFAULT_ACCENT
+            decoded.accent in AppSettings.ACCENTS -> decoded.accent
+            else -> AppSettings.DEFAULT_ACCENT
+        }
         return decoded.copy(
+            accent = migratedAccent,
+            accentDefaultVersion =
+                decoded.accentDefaultVersion.coerceAtLeast(1),
             gridColumns = decoded.gridColumns.coerceIn(2, 6),
             subtitleSizeSp = decoded.subtitleSizeSp.coerceIn(12, 32),
             myListPinnedKeys = sanitizePinnedKeys(decoded.myListPinnedKeys)

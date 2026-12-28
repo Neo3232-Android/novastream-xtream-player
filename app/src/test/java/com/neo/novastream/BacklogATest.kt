@@ -331,6 +331,13 @@ class BacklogATest {
         )
         assertEquals("midnight", migrated.accent)
         assertEquals(3, migrated.schemaVersion)
+        // Real old installs omit schemaVersion entirely
+        // (encodeDefaults=false, 2 was the default).
+        val legacy = StoreRecovery.salvageSettings(
+            json, """{"accent":"indigo"}""",
+        )
+        assertEquals("midnight", legacy.accent)
+        assertEquals(3, legacy.schemaVersion)
         val explicit = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo","schemaVersion":3}""",
         )

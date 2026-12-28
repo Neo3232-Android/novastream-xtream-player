@@ -140,7 +140,10 @@ class AccentColorTest {
         assertEquals("Nebula Silk", defaults.designTheme)
         assertEquals("Nova", defaults.themePack)
         assertEquals("midnight", defaults.accent)
-        assertEquals(3, defaults.schemaVersion)
+        // Legacy-decode sentinel (see Models.kt): missing
+        // schemaVersion in old JSON decodes as 2 so the
+        // migration fires; Store writes explicit 3.
+        assertEquals(2, defaults.schemaVersion)
     }
 
     @Test

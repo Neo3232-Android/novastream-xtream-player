@@ -451,7 +451,11 @@ data class AppSettings(
     val appLockPinFailCount: Int = 0,
     val appLockPinLockUntilMs: Long = 0L,
     /** Settings schema version, for recovery/migration of stored JSON. */
-    val schemaVersion: Int = 3,
+    // Legacy-decode sentinel: encodeDefaults=false omitted the
+    // old default (2) from stored JSON, so missing must decode
+    // as 2 for the schema-3 accent migration to fire. Store
+    // writes explicit 3 on every save. Do not "tidy" to 3.
+    val schemaVersion: Int = 2,
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,
     val skipIntroSeconds: Int = 85,
