@@ -375,16 +375,16 @@ private fun FeaturedStyleRow(
             .selectable(selected = selected, role = Role.RadioButton) {
                 onClick()
             }
-            .padding(12.dp),
+            .padding(horizontal = 11.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // Mini preview matching approved preview: Classic dark
         // full-width panel; Tilted ghost sides + sampled colour.
         Box(
             modifier = Modifier
-                .width(112.dp)
-                .height(82.dp)
+                .width(100.dp)
+                .height(74.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(Color(0xFF11162B)),
         ) {
@@ -392,14 +392,14 @@ private fun FeaturedStyleRow(
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
-                        .width(18.dp).height(58.dp)
+                        .width(16.dp).height(54.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF7F1D2D)),
                 )
                 Box(
                     Modifier
                         .align(Alignment.CenterEnd)
-                        .width(18.dp).height(58.dp)
+                        .width(16.dp).height(54.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF14532D)),
                 )
@@ -407,7 +407,7 @@ private fun FeaturedStyleRow(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .width(if (classic) 104.dp else 76.dp)
+                    .width(if (classic) 92.dp else 68.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(
                         if (classic) Color(0xFF0B1020)
@@ -415,7 +415,7 @@ private fun FeaturedStyleRow(
                     ),
             ) {
                 Box(
-                    Modifier.fillMaxWidth().height(34.dp).background(
+                    Modifier.fillMaxWidth().height(31.dp).background(
                         Brush.linearGradient(
                             if (classic) {
                                 listOf(Color(0xFFD6B48C), Color(0xFF6B4A2F))
@@ -427,7 +427,7 @@ private fun FeaturedStyleRow(
                 )
                 Column(Modifier.padding(7.dp)) {
                     Box(
-                        Modifier.width(52.dp).height(6.dp)
+                        Modifier.width(46.dp).height(6.dp)
                             .clip(RoundedCornerShape(50))
                             .background(Color.White),
                     )
@@ -435,7 +435,7 @@ private fun FeaturedStyleRow(
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         repeat(3) {
                             Box(
-                                Modifier.width(22.dp).height(10.dp)
+                                Modifier.width(20.dp).height(10.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(
                                         if (it == 0) NovaColors.Magenta
@@ -455,11 +455,11 @@ private fun FeaturedStyleRow(
                 title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
             )
-            Text(
+            FeaturedStyleSubtitle(
                 L10n.t(if (classic) "Cinematic card" else "Immersive angled card"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (classic) {
                 Box(
@@ -477,7 +477,50 @@ private fun FeaturedStyleRow(
                 }
             }
         }
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            modifier = Modifier.size(44.dp),
+        )
+    }
+}
+
+
+@Composable
+private fun FeaturedStyleSubtitle(text: String) {
+    // Balanced approved layout: the mini stays a reasonable
+    // 100dp; only this subtitle shrink-to-fits, so English,
+    // Arabic and 160% text remain one full line.
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        val base = MaterialTheme.typography.bodyMedium
+        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var measureTick by remember(text) { mutableStateOf(0) }
+        LaunchedEffect(text) {
+            delay(400)
+            measureTick++
+            delay(1600)
+            measureTick++
+        }
+        val measured = remember(text, base, density, measureTick) {
+            measurer.measure(
+                text,
+                base,
+                maxLines = 1,
+                softWrap = false,
+            ).size.width
+        }
+        val available = with(density) { maxWidth.toPx() } * 0.98f
+        val fit = headerTextFit(measured, available, minScale = 0.42f)
+        Text(
+            text,
+            style = base.copy(fontSize = base.fontSize * fit),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
