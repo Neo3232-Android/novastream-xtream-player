@@ -12,9 +12,9 @@ import org.junit.Test
  * Mohammed 2026-12-28: Featured info colour is extracted
  * from the displayed art. No remapped families, no
  * steered/invented hues, no invented fallbacks. Duplicate
- * posters spend their own next real art colour; brown /
- * olive / muted keep their hue (rendered vivid same-hue
- * downstream); grey renders charcoal downstream.
+ * posters spend their own next real distinct family;
+ * banned tones are excluded during sampling and slate
+ * saturation is preserved downstream (preview v4).
  */
 class FeaturedSequencePickerTest {
     private fun candidate(hue: Float, weight: Float) =
@@ -56,18 +56,17 @@ class FeaturedSequencePickerTest {
     }
 
     @Test
-    fun `brown and olive keep their hue`() {
-        // Nearest vivid SAME hue downstream; never magenta
-        // (332) for brown or teal (172) for olive.
+    fun `allowed orange and green keep their hue`() {
+        // Assignment never remaps an allowed art hue.
         val (_, hues) = featuredUniqueAssignment(
             listOf(
-                listOf(candidate(25f, 0.55f, 0.18f, 1f)),
-                listOf(candidate(75f, 0.45f, 0.25f, 1f)),
+                listOf(candidate(25f, 0.80f, 0.45f, 1f)),
+                listOf(candidate(120f, 0.60f, 0.35f, 1f)),
                 listOf(candidate(285f, 1f)),
             ),
         )
         assertTrue(distance(hues[0], 25f) <= 6f)
-        assertTrue(distance(hues[1], 75f) <= 6f)
+        assertTrue(distance(hues[1], 120f) <= 6f)
     }
 
     @Test
@@ -117,9 +116,8 @@ class FeaturedSequencePickerTest {
 
     @Test
     fun `exhausted alternatives never invent a hue`() {
-        // Six posters offering only red: hues honestly
-        // repeat red (shade separation downstream), never
-        // steer to invented distinct families.
+        // Six posters offering only red: never steer to
+        // invented families or shade-separate.
         val (choices, hues) = featuredUniqueAssignment(
             List(6) { listOf(candidate(358f, 1f)) },
         )
@@ -131,8 +129,8 @@ class FeaturedSequencePickerTest {
     fun `unique across full circle incl old banned zone`() {
         val input = listOf(
             listOf(candidate(358f, 1f), candidate(190f, 0.4f)),
-            listOf(candidate(25f, 0.55f, 0.2f, 1f)),
-            listOf(candidate(75f, 0.45f, 0.25f, 1f)),
+            listOf(candidate(25f, 0.80f, 0.45f, 1f)),
+            listOf(candidate(120f, 0.60f, 0.35f, 1f)),
             listOf(candidate(175f, 1f)),
             listOf(candidate(220f, 1f)),
             listOf(candidate(285f, 1f)),
@@ -145,5 +143,23 @@ class FeaturedSequencePickerTest {
                 assertTrue(distance(hues[i], hues[j]) >= 29.9f)
             }
         }
+    }
+
+    @Test
+    fun `duplicate red spends sampled slate family`() {
+        // Preview v4: Proxies red, Law & Order next real
+        // slate-blue (hue ~209), not another red shade.
+        val (choices, hues) = featuredUniqueAssignment(
+            listOf(
+                listOf(candidate(358f, 1f)),
+                listOf(
+                    candidate(6f, 1f),
+                    candidate(209f, 0.22f, 0.30f, 0.8f),
+                ),
+            ),
+        )
+        assertEquals(0, choices[0])
+        assertEquals(1, choices[1])
+        assertTrue(distance(hues[1], 209f) <= 6f)
     }
 }

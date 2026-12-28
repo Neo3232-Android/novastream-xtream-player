@@ -568,7 +568,7 @@ fun GlassRail(
  * cyan / teal stay genuinely different per title), and
  * remap only banned tones — brown/olive/yellow-green/
  * muted (red-brown -> crimson, warm amber -> magenta,
- * yellow/gold -> violet, olive -> teal, grey -> charcoal).
+ * yellow/gold -> violet, olive -> teal, grey excluded).
  * The gradient walks inside the family (~42 degrees,
  * never the old ~98-degree walk that made every card
  * end purple, and never far enough to land on another
@@ -591,17 +591,23 @@ private fun featuredHueSat(color: Color): Pair<Float, Float> {
         max == g -> ((b - r) / delta + 2f) * 60f
         else -> ((r - g) / delta + 4f) * 60f
     }
-    val saturation = if (max <= 0.001f) 0f else delta / max
+    // True HSL saturation (not HSV): feeding HSV sat
+    // into Color.hsl saturated slate up (v3 look).
+    val lightness = (max + min) / 2f
+    val denom = 1f - kotlin.math.abs(2f * lightness - 1f)
+    val saturation = if (delta <= 0.001f || denom <= 0.001f) {
+        0f
+    } else {
+        (delta / denom).coerceIn(0f, 1f)
+    }
     return hue to saturation
 }
 
 /**
  * The art's own hue, unchanged (Mohammed 2026-12-28:
  * extract the colour from the art; no invented family).
- * Brown/olive/muted/skin keep their hue and are rendered
- * as the nearest vivid shade of that same hue by
- * [featuredAuroraColors]; grey keeps its (meaningless)
- * hue and renders charcoal there.
+ * Banned tones are excluded during sampling; allowed
+ * colours keep their exact hue and saturation.
  */
 internal fun featuredArtHue(color: Color): Float =
     featuredHueSat(color).first
@@ -618,9 +624,8 @@ private fun featuredHueDistance(a: Float, b: Float): Float {
  * offers ranked colours from its OWN artwork; a global
  * search prefers each poster's dominant colour and
  * spends a next-best REAL art colour only to keep every
- * card different. Hues are never steered or remapped:
- * if alternatives are exhausted the honest art hue
- * repeats and the caller separates shades of that hue.
+ * card different. Hues are never steered, remapped or
+ * shade-separated.
  * Deterministic for the list; swipe-back never recolours.
  */
 internal fun featuredUniqueAssignment(
@@ -715,53 +720,21 @@ internal fun featuredSequencePalettes(
     return items.indices.map { i ->
         val chosen = candidates[i][choices[i]]
         val chosenHue = chosenHues[i]
-        val chosenSat = featuredHueSat(chosen.color).second
-        // Alternatives exhausted and this hue honestly
-        // repeats an earlier card: separate by SHADE of
-        // the same art hue, never by inventing a hue.
-        val duplicateIndex = (0 until i).count { j ->
-            featuredHueDistance(chosenHues[j], chosenHue) < 12f &&
-                featuredHueSat(candidates[j][choices[j]].color)
-                    .second >= 0.18f
-        }
-        val primary = if (duplicateIndex > 0 &&
-            chosenSat >= 0.18f
-        ) {
-            Color.hsl(
-                chosenHue,
-                (chosenSat + duplicateIndex * 0.08f)
-                    .coerceIn(0.55f, 0.92f),
-                (0.30f + duplicateIndex * 0.07f)
-                    .coerceAtMost(0.52f),
-            )
-        } else {
-            chosen.color
-        }
-        val harmony = if (chosenSat < 0.18f) {
-            // Charcoal primary: travel to the art's real
-            // vivid accent (Law & Order red).
-            candidates[i]
-                .filterIndexed { index, _ -> index != choices[i] }
-                .filter {
-                    featuredHueSat(it.color).second >= 0.30f
-                }
-                .maxByOrNull { it.weight }
-        } else {
-            candidates[i]
-                .filterIndexed { index, _ -> index != choices[i] }
-                .filter { candidate ->
-                    val hue = featuredArtHue(candidate.color)
-                    featuredHueDistance(hue, chosenHue) in
-                        40f..170f &&
-                        chosenHues.indices.all { j ->
-                            j == i ||
-                                featuredHueDistance(
-                                    hue, chosenHues[j],
-                                ) >= 28f
-                        }
-                }
-                .maxByOrNull { it.weight }
-        }
+        val primary = chosen.color
+        val harmony = candidates[i]
+            .filterIndexed { index, _ -> index != choices[i] }
+            .filter { candidate ->
+                val hue = featuredArtHue(candidate.color)
+                featuredHueDistance(hue, chosenHue) in
+                    40f..170f &&
+                    chosenHues.indices.all { j ->
+                        j == i ||
+                            featuredHueDistance(
+                                hue, chosenHues[j],
+                            ) >= 28f
+                    }
+            }
+            .maxByOrNull { it.weight }
         FeaturedPalette(
             primary = primary,
             secondary = harmony?.color,
@@ -774,76 +747,54 @@ private fun featuredAuroraColors(
     sampled: Color,
     secondary: Color? = null,
 ): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
+    // Approved v4: panel is the sampled art colour with
+    // lightness only adjusted for readability. Saturation
+    // is preserved (slate stays slate, red stays red);
+    // no hue shift, no vivid boost, no charcoal branch.
     val saturation = featuredHueSat(sampled).second
     val hue = featuredArtHue(sampled)
     val secondaryHue = secondary
-        ?.takeIf { featuredHueSat(it).second >= 0.30f }
+        ?.takeIf { featuredHueSat(it).second >= 0.18f }
         ?.let { featuredArtHue(it) }
         ?.takeIf { sh ->
             val d = kotlin.math.abs(sh - hue)
-            saturation < 0.18f || minOf(d, 360f - d) in 40f..170f
+            minOf(d, 360f - d) in 40f..170f
         }
-    fun hueStop(h: Float, lightness: Float, sat: Float) =
+    val secondarySat = secondary
+        ?.let { featuredHueSat(it).second } ?: saturation
+    fun stop(h: Float, lightness: Float, sat: Float) =
         Color.hsl((h + 360f) % 360f, sat, lightness)
-    if (saturation < 0.18f) {
-        // Grey-dominant art: warm charcoal panel travelling
-        // to the art's real vivid accent; no plum invention.
-        val warmSat = saturation.coerceIn(0.02f, 0.12f)
-        val infoStops = listOf(
-            hueStop(hue, 0.15f, warmSat),
-            hueStop(hue, 0.12f, warmSat),
-            if (secondaryHue != null) {
-                hueStop(secondaryHue, 0.16f, 0.72f)
-            } else {
-                hueStop(hue, 0.10f, warmSat)
-            },
-        )
-        val textAccents = hueStop(hue, 0.86f, warmSat) to
-            if (secondaryHue != null) {
-                hueStop(secondaryHue, 0.76f, 0.74f)
-            } else {
-                hueStop(hue, 0.78f, warmSat)
-            }
-        val outlineStops = listOf(
-            hueStop(hue, 0.28f, warmSat),
-            hueStop(hue, 0.24f, warmSat),
-            if (secondaryHue != null) {
-                hueStop(secondaryHue, 0.30f, 0.85f)
-            } else {
-                hueStop(hue, 0.30f, warmSat)
-            },
-        )
-        return Triple(infoStops, textAccents, outlineStops)
-    }
-    // Vivid shade of the SAME art hue: brown/olive/muted/
-    // skin become vivid without changing family. Gradient
-    // travel stays inside the family (small shifts) or to
-    // the art's real secondary colour.
-    val vividSat = saturation.coerceIn(0.66f, 0.85f)
-    fun stop(shift: Float, lightness: Float, sat: Float = vividSat) =
-        Color.hsl((hue + shift + 360f) % 360f, sat, lightness)
+    val panelSat = saturation.coerceIn(0f, 0.85f)
     val infoStops = listOf(
-        stop(-10f, 0.21f),
-        stop(4f, 0.18f),
+        stop(hue, 0.20f, panelSat),
+        stop(hue, 0.16f, panelSat),
         if (secondaryHue != null) {
-            hueStop(secondaryHue, 0.16f, vividSat)
+            stop(secondaryHue, 0.16f, secondarySat)
         } else {
-            stop(12f, 0.16f)
+            stop(hue, 0.13f, panelSat)
         },
     )
-    val textAccents = stop(-6f, 0.80f, 0.74f) to
+    val textSat = saturation.coerceIn(0.35f, 0.74f)
+    val textAccents = stop(hue, 0.80f, textSat) to
         if (secondaryHue != null) {
-            hueStop(secondaryHue, 0.74f, 0.74f)
+            stop(
+                secondaryHue, 0.74f,
+                secondarySat.coerceIn(0.35f, 0.74f),
+            )
         } else {
-            stop(12f, 0.74f, 0.74f)
+            stop(hue, 0.74f, textSat)
         }
+    val outlineSat = saturation.coerceIn(0.40f, 0.88f)
     val outlineStops = listOf(
-        stop(-14f, 0.30f, 0.88f),
-        stop(2f, 0.26f, 0.88f),
+        stop(hue, 0.30f, outlineSat),
+        stop(hue, 0.26f, outlineSat),
         if (secondaryHue != null) {
-            hueStop(secondaryHue, 0.32f, 0.88f)
+            stop(
+                secondaryHue, 0.32f,
+                secondarySat.coerceIn(0.40f, 0.88f),
+            )
         } else {
-            stop(14f, 0.32f, 0.88f)
+            stop(hue, 0.32f, outlineSat)
         },
     )
     return Triple(infoStops, textAccents, outlineStops)

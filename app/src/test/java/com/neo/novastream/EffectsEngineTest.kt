@@ -248,13 +248,15 @@ class EffectsEngineTest {
         assertTrue(chrome.contains("featuredAuroraColors"))
         assertTrue(hero.contains("infoTextBrush"))
         assertTrue(hero.contains("metaTextBrush"))
-        // Dominant art colour (Mohammed 2026-12-28): raw
-        // art hue, no remapped families, no invented
-        // fallback hues, charcoal for grey-dominant art.
+        // Dominant art colour (preview v4): raw art hue,
+        // saturation preserved, no remapped families, no
+        // invented fallback hues, no charcoal branch.
         assertTrue(chrome.contains("featuredArtHue"))
         assertTrue(!chrome.contains("featuredRemappedHue"))
         assertTrue(!chrome.contains("fallbackHues"))
-        assertTrue(chrome.contains("warm charcoal"))
+        assertTrue(!chrome.contains("warm charcoal"))
+        assertTrue(chrome.contains("Saturation"))
+        assertTrue(chrome.contains("preserved (slate stays slate"))
         assertTrue(chrome.contains("FeaturedGradientText"))
         assertTrue(hero.contains("outlineBrush"))
         // Smart palette picker: clusters, skin/banned
@@ -271,7 +273,7 @@ class EffectsEngineTest {
         // Whole-list unique picker: ranked art alternatives,
         // global pairwise de-duplication, nearest-hue steering.
         assertTrue(poster.contains("FeaturedColorCandidate"))
-        assertTrue(poster.contains("ratio < 0.12f"))
+        assertTrue(poster.contains("ratio < 0.05f"))
         assertTrue(chrome.contains("featuredUniqueAssignment"))
         assertTrue(chrome.contains("featuredSequencePalettes"))
         assertTrue(hero.contains("assignedPalettes[realIndex(page)]"))
