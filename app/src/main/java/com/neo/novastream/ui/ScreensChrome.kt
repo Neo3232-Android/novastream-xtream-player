@@ -759,8 +759,8 @@ private fun featuredAuroraColors(
 ): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
     // FeaturedColorTool renders the panel: same art
     // hue, saturation preserved (slate stays slate, red
-    // stays red); warm amber panel is deep plum
-    // companion (dark warm=brown, lifted=mustard).
+    // stays red), warm amber lifts to vivid same-hue
+    // lightness so it can never render brown (Dune).
     // Secondary must pass the same classifier.
     val saturation = featuredHueSat(sampled).second
     val hue = featuredArtHue(sampled)
@@ -798,48 +798,19 @@ private fun featuredAuroraColors(
             stop(hue, 0.74f, textSat)
         }
     val outlineSat = saturation.coerceIn(0.40f, 0.88f)
-    // Art Bleed Seam: warm words stay flat vivid art
-    // gradient; their outline is the deep plum panel
-    // companion, never a brown/mustard stroke.
-    val warm = hue in 10f..58f && saturation >= 0.07f
-    val outlineHue = if (warm) {
-        FeaturedColorTool.warmPanelHue(hue)
-    } else {
-        hue
-    }
+    // Warm outline at L=0.26 is brown too: lift it.
+    val warm = hue in 10f..58f
     val outlineStops = listOf(
-        stop(
-            outlineHue,
-            if (warm) 0.20f else 0.30f,
-            if (warm) 0.58f else outlineSat,
-        ),
-        stop(
-            outlineHue,
-            if (warm) 0.16f else 0.26f,
-            if (warm) 0.58f else outlineSat,
-        ),
+        stop(hue, if (warm) 0.46f else 0.30f, outlineSat),
+        stop(hue, if (warm) 0.42f else 0.26f, outlineSat),
         if (secondaryHue != null) {
-            val secWarm = secondaryHue in 10f..58f
             stop(
-                if (secWarm) {
-                    FeaturedColorTool
-                        .warmPanelHue(secondaryHue)
-                } else {
-                    secondaryHue
-                },
-                if (secWarm) 0.20f else 0.32f,
-                if (secWarm) {
-                    0.58f
-                } else {
-                    secondarySat.coerceIn(0.40f, 0.88f)
-                },
+                secondaryHue,
+                if (secondaryHue in 10f..58f) 0.48f else 0.32f,
+                secondarySat.coerceIn(0.40f, 0.88f),
             )
         } else {
-            stop(
-                outlineHue,
-                if (warm) 0.22f else 0.32f,
-                if (warm) 0.58f else outlineSat,
-            )
+            stop(hue, if (warm) 0.48f else 0.32f, outlineSat)
         },
     )
     return Triple(infoStops, textAccents, outlineStops)
@@ -1416,32 +1387,6 @@ fun HeroCarousel(
                     ),
                 )
             }
-            // Art Bleed Seam (Mohammed chose B
-            // 2026-12-28; glow from poster art added
-            // 2026-12-29, static, no 3D/motion): glow
-            // behind the card extracted from this
-            // poster's art, art-bottom fade into the
-            // panel, thin art-colour seam. Coloured
-            // shadow deliberately NOT in this piece
-            // (main v1.2.348 crash suspect, returns last
-            // alone). Classic and Tilted share it.
-            val bleedColors = remember(artPalette) {
-                FeaturedColorTool.bleedColors(
-                    artPalette.primary,
-                    artPalette.secondary,
-                )
-            }
-            val seamBrush = remember(artPalette) {
-                Brush.horizontalGradient(
-                    listOf(
-                        FeaturedColorTool
-                            .seamColor(artPalette.primary),
-                        bleedColors[1],
-                        FeaturedColorTool
-                            .seamColor(artPalette.primary),
-                    ),
-                )
-            }
             val borderBrush = remember(
                 NovaColors.Magenta, NovaColors.Violet,
                 NovaColors.Cyan,
@@ -1551,7 +1496,7 @@ fun HeroCarousel(
                     // Now the light transforms exactly with the
                     // card, and the signed page offset drives
                     // the swipe-direction lean in the engine.
-                    .featuredAmbientGlow(bleedColors) {
+                    .featuredAmbientGlow {
                         runCatching {
                             pagerState.getOffsetDistanceInPages(page)
                         }.getOrDefault(0f)
@@ -1677,39 +1622,9 @@ fun HeroCarousel(
                                 .padding(14.dp),
                         ) { LiveBadge() }
                     }
-                    // Art Bleed Seam fade: only the art
-                    // bottom melts into the info panel
-                    // colour; the rest of the art stays
-                    // clean and untinted.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color.Transparent,
-                                        auroraStops[0].copy(
-                                            alpha = 0.55f,
-                                        ),
-                                        auroraStops[0],
-                                    ),
-                                ),
-                            ),
-                    )
-                    // Thin art-colour seam at the join.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(seamBrush),
-                    )
                     }
                 // Info sits BELOW the art, never over it;
-                // dynamic colour lives in the panel, words,
-                // buttons, seam and glow (Art Bleed Seam).
+                // dynamic colour lives only here.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

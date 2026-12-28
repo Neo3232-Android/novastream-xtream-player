@@ -54,20 +54,18 @@ internal fun featuredGlowTouchShift(touchFraction: Float, rtl: Boolean): Float =
  */
 @Composable
 internal fun Modifier.featuredAmbientGlow(
-    // Art Bleed Seam: bleed colours come from this
-    // title's poster, not the fixed brand trio.
-    colors: List<androidx.compose.ui.graphics.Color> =
-        listOf(
-            NovaColors.Magenta,
-            NovaColors.Violet,
-            NovaColors.Cyan,
-        ),
     pageOffset: () -> Float = { 0f },
 ): Modifier {
     // Home-perf batch 3: remember the spec per colour set
     // instead of allocating spec+list per page recomposition.
-    val spec = androidx.compose.runtime.remember(colors) {
-        EffectPresets.ambientRays(colors)
+    // Colours are theme state, so they stay the remember keys.
+    val magenta = NovaColors.Magenta
+    val violet = NovaColors.Violet
+    val cyan = NovaColors.Cyan
+    val spec = androidx.compose.runtime.remember(
+        magenta, violet, cyan,
+    ) {
+        EffectPresets.ambientRays(listOf(magenta, violet, cyan))
     }
     return ambientEffect(
         spec = spec,

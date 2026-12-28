@@ -428,20 +428,6 @@ private fun FeaturedStyleRow(
                         ),
                     ),
                 )
-                // Art Bleed Seam mini: thin art-colour
-                // line where art fades into the panel.
-                Box(
-                    Modifier.fillMaxWidth().height(1.5.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color(0xFFF97316),
-                                    Color(0xFF7F1D1D),
-                                    Color(0xFFF97316),
-                                ),
-                            ),
-                        ),
-                )
                 Column(Modifier.padding(7.dp)) {
                     Box(
                         Modifier.width(46.dp).height(6.dp)
