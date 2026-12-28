@@ -321,7 +321,10 @@ fun AppViewModel.diagnosticsExport(): String {
         ),
         cacheBytes = cacheSizeBytes(),
         nowMs = System.currentTimeMillis(),
-    ) + if (s.diagnosticsEnabled) "\n" + Diagnostics.snapshotText() else "\nDiagnostics collection is off (opt-in)."
+    ) + "\n" + Diagnostics.snapshotText() +
+        if (s.diagnosticsEnabled) "" else
+            "\nFrame/event diagnostics collection is off (opt-in). " +
+                "Crash recording is always on, local only."
 }
 
 /** Approved local-only report preview. The sheet and the

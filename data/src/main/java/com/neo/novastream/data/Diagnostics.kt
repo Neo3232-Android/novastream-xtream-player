@@ -1,11 +1,17 @@
 package com.neo.novastream.data
 
 import android.content.Context
+import android.os.Build
 import java.io.File
+import java.time.Instant
 import java.util.ArrayDeque
 
-/** Opt-in, local-only diagnostics. Structured, bounded and redacted;
- * never stores URLs, credentials, hosts, titles or pairing codes. */
+/** Local-only diagnostics. Frame/event collection is opt-in;
+ * crash recording is always on (Mohammed approved 2026-12-28)
+ * because a crash that stops the app opening cannot be
+ * explained if recording was off. Only the newest crash is
+ * kept, on the phone only, redacted before saving, and it is
+ * never sent automatically. */
 object Diagnostics {
     data class Entry(val atMs: Long, val level: String, val tag: String, val message: String)
 
@@ -22,23 +28,59 @@ object Diagnostics {
     private const val MAX = 300
     private const val MAX_FRAMES = 1_200
     private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+    private const val MAX_CRASH_CHARS = 16_000
+    private const val MAX_CAUSES = 5
+    private const val MAX_FRAMES_PER_CAUSE = 80
+    const val CRASH_HEADER = "Streamora crash report"
     private val entries = ArrayDeque<Entry>()
     private val frameDurationsMs = ArrayDeque<Long>()
     @Volatile private var crashFile: File? = null
+    @Volatile private var appVersion: String = "unknown"
+    @Volatile private var deviceModel: String = "unknown"
+    @Volatile private var androidVersion: String = "unknown"
     @Volatile var enabled: Boolean = false
         private set
     @Volatile private var handlerInstalled = false
 
     fun init(context: Context, optIn: Boolean = false) {
         crashFile = File(context.filesDir, "diagnostics-last-crash.txt")
+        appVersion = runCatching {
+            val info = context.packageManager
+                .getPackageInfo(context.packageName, 0)
+            val code = if (Build.VERSION.SDK_INT >= 28) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION") info.versionCode.toLong()
+            }
+            "${info.versionName ?: "unknown"} ($code)"
+        }.getOrDefault("unknown")
+        deviceModel = listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .ifBlank { "unknown" }
+        androidVersion = "${Build.VERSION.RELEASE ?: "unknown"} " +
+            "(API ${Build.VERSION.SDK_INT})"
         setEnabled(optIn)
         if (!handlerInstalled) {
             handlerInstalled = true
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-                if (enabled) {
-                    record("E", "crash", error.javaClass.simpleName)
-                    runCatching { crashFile?.writeText(snapshotText(includePreviousCrash = false)) }
+                // Always-on crash recording, independent of the
+                // opt-in frame/event diagnostics switch.
+                runCatching {
+                    crashFile?.let { file ->
+                        writeCrashReport(
+                            file,
+                            formatCrashReport(
+                                error = error,
+                                threadName = thread.name,
+                                atMs = System.currentTimeMillis(),
+                                appVersion = appVersion,
+                                deviceModel = deviceModel,
+                                androidVersion = androidVersion,
+                            ),
+                        )
+                    }
                 }
                 previous?.uncaughtException(thread, error)
             }
@@ -49,14 +91,10 @@ object Diagnostics {
 
     fun setEnabled(value: Boolean) {
         enabled = value
-        // Opting out drops the in-memory ring immediately. The
-        // crash file is NOT deleted here: init() runs before the
-        // persisted opt-in is read, so deleting on every
-        // setEnabled(false) would erase last session's crash
-        // before settings load. It stays unreadable while
-        // disabled (snapshotText gates on [enabled]), expires
-        // after RETENTION_MS, and clear() deletes it explicitly
-        // (the settings toggle-off path calls clear()).
+        // Opting out drops the in-memory ring immediately.
+        // The always-on crash report is separate: turning
+        // frame/event diagnostics off never deletes it.
+        // Only Delete report (or expiry) removes it.
         if (!value) synchronized(this) {
             entries.clear()
             frameDurationsMs.clear()
@@ -125,7 +163,7 @@ object Diagnostics {
     fun snapshot(): List<Entry> = entries.toList()
 
     fun snapshotText(includePreviousCrash: Boolean = true): String = buildString {
-        appendLine("Streamora diagnostics (opt-in, local, redacted)")
+        appendLine("Streamora diagnostics (local, redacted)")
         appendLine("enabled=$enabled entries=${snapshot().size}")
         if (enabled) {
             val frames = frameStats()
@@ -135,29 +173,140 @@ object Diagnostics {
             )
         }
         snapshot().forEach { appendLine("${it.atMs} ${it.level}/${it.tag} ${it.message}") }
-        // Previous crash is opt-in data too: never surface it
-        // while collection is off, even if the file still exists.
-        if (includePreviousCrash && enabled) {
-            crashFile?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() < RETENTION_MS }
-                ?.let { file ->
-                    appendLine("previousCrash:")
-                    appendLine(AppLog.redact(runCatching { file.readText() }.getOrDefault("")).take(4000))
-                }
+        if (includePreviousCrash) {
+            pendingCrashReport()?.let { crash ->
+                appendLine()
+                appendLine(crash)
+            }
         }
     }
 
+    /** Clears opt-in frame/event samples only. The saved
+     *  crash report has its own explicit Delete action. */
     fun clear() {
         synchronized(this) {
             entries.clear()
             frameDurationsMs.clear()
         }
-        runCatching { crashFile?.delete() }
     }
+
+    /** Newest saved crash report, or null. Always readable
+     *  on the next successful open and in Settings, whether
+     *  opt-in diagnostics is on or off. */
+    fun pendingCrashReport(): String? =
+        crashFile?.let { readCrashReport(it, System.currentTimeMillis()) }
+
+    fun deleteCrashReport() {
+        crashFile?.let { file ->
+            runCatching { file.delete() }
+            runCatching { File(file.path + ".tmp").delete() }
+        }
+    }
+
+    fun writeCrashReport(file: File, text: String) {
+        val bounded = text.take(MAX_CRASH_CHARS)
+        val temp = File(file.path + ".tmp")
+        temp.writeText(bounded)
+        if (!temp.renameTo(file)) {
+            file.writeText(bounded)
+            temp.delete()
+        }
+    }
+
+    fun readCrashReport(file: File, nowMs: Long): String? {
+        if (!file.exists()) return null
+        if (nowMs - file.lastModified() >= RETENTION_MS) {
+            runCatching { file.delete() }
+            return null
+        }
+        val text = runCatching { file.readText() }.getOrDefault("")
+        // Ignore the old weak opt-in format (exception name
+        // only); it is not the approved report.
+        if (!text.startsWith(CRASH_HEADER)) return null
+        return redactCrashText(text).take(MAX_CRASH_CHARS)
+    }
+
+    fun formatCrashReport(
+        error: Throwable,
+        threadName: String,
+        atMs: Long,
+        appVersion: String,
+        deviceModel: String,
+        androidVersion: String,
+    ): String = buildString {
+        appendLine(CRASH_HEADER)
+        appendLine("App version: ${redactCrashText(appVersion)}")
+        appendLine("Crash time: ${Instant.ofEpochMilli(atMs)}")
+        appendLine("Phone: ${redactCrashText(deviceModel)}")
+        appendLine("Android: ${redactCrashText(androidVersion)}")
+        appendLine("Thread: ${redactCrashText(threadName).take(120)}")
+        appendLine()
+        appendLine("Crash reason and code lines:")
+        var current: Throwable? = error
+        var depth = 0
+        val seen = mutableSetOf<Throwable>()
+        while (current != null && depth < MAX_CAUSES && seen.add(current)) {
+            if (depth > 0) appendLine("Caused by:")
+            appendLine(
+                current.javaClass.name + ": " +
+                    redactCrashText(
+                        (current.message ?: "(no message)")
+                            .take(4_000),
+                    ).take(1_000),
+            )
+            current.stackTrace.take(MAX_FRAMES_PER_CAUSE).forEach { frame ->
+                appendLine(
+                    "    at ${frame.className}.${frame.methodName}" +
+                        "(${frame.fileName ?: "Unknown Source"}:" +
+                        "${frame.lineNumber})",
+                )
+            }
+            if (current.stackTrace.size > MAX_FRAMES_PER_CAUSE) {
+                appendLine(
+                    "    ... ${current.stackTrace.size - MAX_FRAMES_PER_CAUSE} more lines",
+                )
+            }
+            current.suppressed.take(3).forEach { suppressed ->
+                appendLine(
+                    "Suppressed: " + suppressed.javaClass.name +
+                        ": " + redactCrashText(
+                            (suppressed.message ?: "(no message)")
+                                .take(2_000),
+                        ).take(500),
+                )
+            }
+            current = current.cause
+            depth++
+        }
+        appendLine()
+        appendLine(
+            "Not included: password, username, server address, " +
+                "watched titles, history, pairing codes.",
+        )
+        append("Saved on this phone only. Nothing was sent automatically.")
+    }.take(MAX_CRASH_CHARS)
+    // No final whole-report redaction: it would mangle dotted
+    // code class names into [host] and destroy the exact code
+    // lines. Messages/metadata above are redacted individually;
+    // stack frames are class/method/file/line only.
+
+    fun redactCrashText(raw: String): String =
+        AppLog.redact(raw)
+            .replace("[url]", "****")
+            .replace("[host]", "****")
+            .replace("[token]", "****")
+            .replace("[credentials]", "****")
+            .replace("[email]", "****")
+            .replace("***", "****")
 
     private fun pruneExpired() {
         crashFile?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() >= RETENTION_MS }
             ?.let { runCatching { it.delete() } }
     }
 
-    fun clearForTest() { clear(); enabled = false }
+    fun clearForTest() {
+        clear()
+        deleteCrashReport()
+        enabled = false
+    }
 }

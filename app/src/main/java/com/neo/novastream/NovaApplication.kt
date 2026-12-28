@@ -11,6 +11,7 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import com.neo.novastream.data.Diagnostics
 import com.neo.novastream.data.MemoryScaling
 import com.neo.novastream.data.PosterLoads
 import okhttp3.Interceptor
@@ -36,6 +37,9 @@ class NovaApplication : Application(),
 
     override fun onCreate() {
         super.onCreate()
+        // Always-on crash recorder first, before any other
+        // startup work can crash (approved 2026-12-28).
+        Diagnostics.init(this)
         // Delete the two cold orphan dirs (v1.2.310
         // coil3_image_cache, v1.2.312 image_cache) off-main,
         // once: a filesDir marker stops every cold start

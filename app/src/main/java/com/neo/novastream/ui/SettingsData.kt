@@ -285,6 +285,10 @@ internal fun SettingsDataGroup(
         var diagnosticsCreating by remember {
             mutableStateOf(false)
         }
+        var crashReport by remember {
+            mutableStateOf(Diagnostics.pendingCrashReport())
+        }
+        var showCrashReport by remember { mutableStateOf(false) }
         SettingsSwitch(
             title = L10n.t("Opt-in diagnostics"),
             subtitle = L10n.t("No credentials or URLs"),
@@ -380,6 +384,51 @@ internal fun SettingsDataGroup(
                 )
             }
         }
+        crashReport?.let {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                    )
+                    .border(
+                        1.dp,
+                        NovaColors.Violet.copy(alpha = 0.35f),
+                        RoundedCornerShape(20.dp),
+                    )
+                    .padding(14.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            L10n.t("Crash report saved"),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                        Text(
+                            L10n.t(
+                                "Saved on this phone only. " +
+                                    "Nothing was sent automatically.",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                    GradientButton(
+                        text = "View report",
+                        compact = true,
+                        fitText = true,
+                        minHeight = 44.dp,
+                        onClick = { showCrashReport = true },
+                    )
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
                 text = L10n.t("Clear"),
@@ -412,6 +461,18 @@ internal fun SettingsDataGroup(
                 report = report,
                 onDismiss = { diagnosticsReport = null },
             )
+        }
+        if (showCrashReport) {
+            crashReport?.let { report ->
+                CrashReportSheet(
+                    report = report,
+                    onDismiss = { showCrashReport = false },
+                    onDeleted = {
+                        crashReport = null
+                        showCrashReport = false
+                    },
+                )
+            }
         }
     }
 }
@@ -728,6 +789,209 @@ private fun DiagnosticsReportSection(
                 fontWeight = FontWeight.ExtraBold,
             )
             content()
+        }
+    }
+}
+
+/** Next successful open: show the saved crash report first.
+ *  Share/Copy/Not now/Delete are Mohammed's tap only; Not now
+ *  keeps it in Settings under Diagnostics report. */
+@Composable
+internal fun PendingCrashReportHost() {
+    var report by remember {
+        mutableStateOf(Diagnostics.pendingCrashReport())
+    }
+    report?.let { text ->
+        CrashReportSheet(
+            report = text,
+            onDismiss = { report = null },
+            onDeleted = { report = null },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CrashReportSheet(
+    report: String,
+    onDismiss: () -> Unit,
+    onDeleted: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+        ),
+        shape = RoundedCornerShape(
+            topStart = 28.dp, topEnd = 28.dp,
+        ),
+        containerColor = MaterialTheme.colorScheme
+            .surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 2.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 760.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                L10n.t("Streamora crashed last time"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                L10n.t(
+                    "The crash reason was saved on this phone " +
+                        "only, with private details removed. " +
+                        "Nothing was sent automatically.",
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        MaterialTheme.colorScheme
+                            .surfaceContainerHigh,
+                    )
+                    .border(
+                        1.dp,
+                        NovaColors.Violet.copy(alpha = 0.35f),
+                        RoundedCornerShape(16.dp),
+                    )
+                    .verticalScroll(rememberScrollState())
+                    .padding(12.dp),
+            ) {
+                Text(
+                    report,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Color(0xFF063B35).copy(alpha = 0.55f),
+                    )
+                    .border(
+                        1.dp,
+                        Color(0xFF2DD4BF).copy(alpha = 0.75f),
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    L10n.t(
+                        "Not included: password · username · " +
+                            "server address · watched titles · " +
+                            "history · pairing codes",
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (LocalNovaDark.current) {
+                        Color(0xFF5EEAD4)
+                    } else {
+                        Color(0xFF0F766E)
+                    },
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                GradientButton(
+                    text = "Share report…",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SEND)
+                            .apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_SUBJECT,
+                                    "Streamora crash report",
+                                )
+                                putExtra(
+                                    Intent.EXTRA_TEXT, report,
+                                )
+                            }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(
+                                    intent,
+                                    L10n.t("Share report…"),
+                                ),
+                            )
+                        }
+                    },
+                )
+                GlassButton(
+                    text = "Copy report",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        clipboard.setText(AnnotatedString(report))
+                        NovaToast.makeText(
+                            context, "Report copied",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                GlassButton(
+                    text = "Not now",
+                    modifier = Modifier.weight(1f),
+                    onClick = onDismiss,
+                )
+                GlassButton(
+                    text = "Delete report",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        Diagnostics.deleteCrashReport()
+                        onDeleted()
+                    },
+                )
+            }
+            Text(
+                L10n.t(
+                    "Not now keeps it in Settings, under " +
+                        "Diagnostics report.",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+            )
         }
     }
 }

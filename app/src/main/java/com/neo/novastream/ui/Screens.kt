@@ -1230,6 +1230,7 @@ fun NovaApp(vm: AppViewModel) {
             AppLockScreen(vm) { appUnlocked = true }
             return@NovaStreamTheme
         }
+        PendingCrashReportHost()
         if (state.showLoadingScreen && playRequest == null) {
             UiStateHost(vm) { full -> CatalogLoadingScreen(vm, full) }
             return@NovaStreamTheme
