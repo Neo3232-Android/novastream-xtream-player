@@ -202,7 +202,7 @@ class V316StutterRestoreTest {
             .substringAfter("internal fun refreshDerived")
             .substringBefore("In-flight update download")
         // Diff retained filtered, never blanked.
-        assertTrue(refresh.contains("it.catalogDiff.copy("))
+        assertTrue(refresh.contains("state.catalogDiff.copy("))
         assertTrue(vm.contains("spotlightPair"))
     }
 }
