@@ -321,11 +321,7 @@ object CatalogQuery {
             return false
         }
         if (movies.isNotEmpty()) {
-            val movieKeys = movies.asSequence()
-                .filter { it.type == ContentType.VOD }
-                .map { titleKey(it.name) }
-                .filter { it.isNotBlank() }
-                .toHashSet()
+            val movieKeys = movieTitleKeys(movies)
             val matched = episodeKeys.filter {
                 it.isNotBlank() && it != seriesKey && it in movieKeys
             }.distinct()
@@ -363,11 +359,42 @@ object CatalogQuery {
      * downloads, counts and Continue can never use the films.
      * The films remain available as movies / in Franchise.
      */
+    // Polish v1.2.320: sanitize runs at every detail entry
+    // point (cache/primary/twin/composition remembers); the
+    // VOD title-key set over the whole catalog was rebuilt
+    // per call for long/year-stamped lists. Cache it keyed
+    // by catalog list identity (WeakReference so a replaced
+    // catalog is not retained); a new publish recomputes.
+    @Volatile
+    private var movieKeysFor: java.lang.ref.WeakReference<
+        List<StreamItem>>? = null
+    @Volatile
+    private var movieKeysCache: Set<String> = emptySet()
+
+    private fun movieTitleKeys(
+        movies: List<StreamItem>,
+    ): Set<String> {
+        if (movieKeysFor?.get() === movies) return movieKeysCache
+        val keys = movies.asSequence()
+            .filter { it.type == ContentType.VOD }
+            .map { titleKey(it.name) }
+            .filter { it.isNotBlank() }
+            .toHashSet()
+        movieKeysCache = keys
+        movieKeysFor = java.lang.ref.WeakReference(movies)
+        return keys
+    }
+
     fun sanitizeSeriesDetail(
         detail: SeriesDetail,
         movies: List<StreamItem> = emptyList(),
     ): SeriesDetail =
-        if (isMovieFranchiseEpisodeList(
+        // Already quarantined / nothing to check: never rescan.
+        if (detail.episodes.isEmpty() ||
+            detail.episodesBlockedReason.isNotBlank()
+        ) {
+            detail
+        } else if (isMovieFranchiseEpisodeList(
                 detail.item, detail.episodes, movies,
             )
         ) {

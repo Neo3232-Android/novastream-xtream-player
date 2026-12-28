@@ -1,5 +1,6 @@
 package com.neo.novastream.ui
 
+
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -88,6 +89,18 @@ import com.neo.novastream.data.PlayRequest
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.RecordingRule
 import kotlinx.coroutines.launch
+
+@Composable
+private fun ReportGridScroll(name: String, state: androidx.compose.foundation.lazy.grid.LazyGridState) {
+    LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow {
+            state.isScrollInProgress
+        }.collect { ScrollGate.setSource(name, it) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { ScrollGate.setSource(name, false) }
+    }
+}
 
 @Composable
 private fun OverlayHeader(title: String, onBack: () -> Unit) {
@@ -209,7 +222,11 @@ fun ActorScreen(
         OverlayHeader(
             CatalogQuery.canonicalPersonName(person.name), onBack,
         )
+        val actorGridState = androidx.compose.foundation.lazy.grid
+            .rememberLazyGridState()
+        ReportGridScroll("actor", actorGridState)
         LazyVerticalGrid(
+            state = actorGridState,
             columns = GridCells.Fixed(
                 state.settings.gridColumns.coerceIn(2, 5),
             ),
@@ -719,7 +736,11 @@ fun MyListScreen(
             )
             return@Column
         }
+        val myListGridState = androidx.compose.foundation.lazy.grid
+            .rememberLazyGridState()
+        ReportGridScroll("mylist", myListGridState)
         LazyVerticalGrid(
+            state = myListGridState,
             columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
             contentPadding = PaddingValues(20.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1716,7 +1737,11 @@ fun KidsScreen(
             if (favorites.isEmpty()) {
                 EmptyState("No favorites yet. A grown-up can add favorites, then they will show here.")
             } else {
+                val kidsGridState = androidx.compose.foundation.lazy.grid
+                    .rememberLazyGridState()
+                ReportGridScroll("kids", kidsGridState)
                 LazyVerticalGrid(
+                    state = kidsGridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),

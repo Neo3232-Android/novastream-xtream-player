@@ -7,6 +7,7 @@ import com.neo.novastream.data.SeriesDetail
 import com.neo.novastream.data.StreamItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -168,6 +169,28 @@ class SeriesIntegrityTest {
             CatalogQuery.normalizeArtUrl(
                 " https://img.example/poster.jpg ",
             ),
+        )
+    }
+
+    @Test
+    fun `sanitize is idempotent and empty detail untouched`() {
+        // Polish v1.2.320: already-quarantined / empty details
+        // return the same instance (no catalog rescan).
+        val blocked = SeriesDetail(
+            item = series("Harry Potter"),
+            episodesBlockedReason =
+                CatalogQuery.EPISODES_BLOCKED_MOVIE_FRANCHISE,
+        )
+        assertSame(
+            blocked,
+            CatalogQuery.sanitizeSeriesDetail(
+                blocked, listOf(movie("Anything 2001", "m1")),
+            ),
+        )
+        val empty = SeriesDetail(item = series("Sherlock"))
+        assertSame(
+            empty,
+            CatalogQuery.sanitizeSeriesDetail(empty, emptyList()),
         )
     }
 }

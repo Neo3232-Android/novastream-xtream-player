@@ -788,7 +788,11 @@ private fun ArtDecisionImage(
                         }
                     }
                     val intrinsic = state.painter.intrinsicSize
-                    loadedCover = cropAllArt || cropWideArt ||
+                    // Polish v1.2.320: memory-warm cover already
+                    // shows; writing loadedCover only recomposed
+                    // every entering warm card once.
+                    if (!memoryWarmCover) loadedCover =
+                        cropAllArt || cropWideArt ||
                         (intrinsic.width > 0f &&
                             intrinsic.height > 0f &&
                             kotlin.math.abs(

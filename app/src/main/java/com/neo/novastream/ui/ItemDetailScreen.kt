@@ -1564,15 +1564,19 @@ fun ItemDetailScreen(
                         )
                     }
                 }
+                // Polish v1.2.320: hoisted above itemsIndexed
+                // (was per-row); callbacks resolve the fresh
+                // episode by id so enrichment never goes stale.
+                val detailState =
+                    androidx.compose.runtime.rememberUpdatedState(detail)
+                val episodesState =
+                    androidx.compose.runtime.rememberUpdatedState(sd.episodes)
                 itemsIndexed(
                     episodes,
                     key = { _, episode -> episode.id },
                     contentType = { _, _ -> "episode" },
                 ) { index, episode ->
-                    val detailState =
-                        androidx.compose.runtime.rememberUpdatedState(detail)
-                    val episodesState =
-                        androidx.compose.runtime.rememberUpdatedState(sd.episodes)
+                    val episodeId = episode.id
                     EpisodeRow(
                         episode = episode,
                         seriesItem = detail,
@@ -1581,7 +1585,11 @@ fun ItemDetailScreen(
                             {
                                 onPlayState.value(
                                     vm.playRequestForEpisode(
-                                        detailState.value, episode,
+                                        detailState.value,
+                                        episodesState.value
+                                            .firstOrNull {
+                                                it.id == episodeId
+                                            } ?: episode,
                                         episodesState.value,
                                     )
                                 )
@@ -1591,7 +1599,11 @@ fun ItemDetailScreen(
                             {
                                 val ok = vm.download(
                                     vm.playRequestForEpisode(
-                                        detailState.value, episode,
+                                        detailState.value,
+                                        episodesState.value
+                                            .firstOrNull {
+                                                it.id == episodeId
+                                            } ?: episode,
                                         episodesState.value,
                                     )
                                 )
