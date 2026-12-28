@@ -1036,7 +1036,7 @@ fun HomeScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                     shape = RoundedCornerShape(22.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = NovaColors.InkCard
@@ -1117,7 +1117,7 @@ fun HomeScreen(
                         ) {
                             DropdownMenu(
                                 shape = RoundedCornerShape(20.dp),
-                                containerColor = NovaColors.InkCard,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
                                 shadowElevation = 14.dp,
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false },
@@ -1320,7 +1320,7 @@ fun HomeScreen(
             item(key = "mylist_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader(L10n.t("My List")) }
-                    GlassButton(text = L10n.t("Groups"), small = true, compact = true, onClick = { showGroups = true })
+                    GlassButton(text = L10n.t("Groups"), small = true, compact = true, onClick = { showGroups = true }, modifier = Modifier.padding(end = 20.dp))
                 }
                 if (groups.isNotEmpty()) {
                     LazyRow(
@@ -1894,7 +1894,7 @@ fun HomeScreen(
             androidx.compose.material3.Snackbar(
                 snackbarData = data,
                 shape = RoundedCornerShape(20.dp),
-                containerColor = NovaColors.InkCard,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
                 contentColor = NovaColors.TextPrimary,
                 actionColor = NovaColors.Magenta,
             )
@@ -2477,8 +2477,18 @@ internal fun HomeQuickPill(
             modifier = Modifier
                 .height(38.dp)
                 .clip(shape)
-                .background(NovaColors.InkCard.copy(alpha = 0.72f))
-                .background(NovaColors.auroraButtonFill)
+                .background(
+                    if (LocalNovaDark.current) NovaColors.InkCard.copy(alpha = 0.72f)
+                    else NovaColors.lightSurface,
+                )
+                .background(
+                    if (LocalNovaDark.current) NovaColors.auroraButtonFill
+                    else Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent, Color.Transparent,
+                        ),
+                    ),
+                )
                 .border(
                     1.dp,
                     Brush.horizontalGradient(

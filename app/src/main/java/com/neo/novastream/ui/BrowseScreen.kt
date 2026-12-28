@@ -242,7 +242,7 @@ fun BrowseScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = (16 - insetDp).coerceAtLeast(0).dp, end = 4.dp, top = 12.dp),
+                .padding(start = (20 - insetDp).coerceAtLeast(0).dp, end = 4.dp, top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -1065,8 +1065,8 @@ fun BrowseScreen(
                     slice.settings.gridColumns.coerceIn(2, 6)
                 ),
                 contentPadding = PaddingValues(
-                    start = if (DesignPrefs.aurora) 14.dp else 20.dp,
-                    end = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    start = 20.dp,
+                    end = 20.dp,
                     top = 0.dp, bottom = 14.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
@@ -1076,7 +1076,7 @@ fun BrowseScreen(
                 item(
                     span = { GridItemSpan(maxLineSpan) },
                     key = "__browse_header", contentType = "header",
-                ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
+                ) { browseHeader(20) }
                 // ONE items() for both sources (v1.2.216):
                 // identical keys retain visible card
                 // compositions across the fallback->paging
@@ -1142,8 +1142,8 @@ fun BrowseScreen(
                 ),
                 columns = GridCells.Fixed(slice.settings.gridColumns.coerceIn(2, 6)),
                 contentPadding = PaddingValues(
-                    start = if (DesignPrefs.aurora) 14.dp else 20.dp,
-                    end = if (DesignPrefs.aurora) 14.dp else 20.dp,
+                    start = 20.dp,
+                    end = 20.dp,
                     top = 0.dp, bottom = 14.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(if (DesignPrefs.aurora) 10.dp else 12.dp),
@@ -1153,7 +1153,7 @@ fun BrowseScreen(
                 item(
                     span = { GridItemSpan(maxLineSpan) },
                     key = "__browse_header", contentType = "header",
-                ) { browseHeader(if (DesignPrefs.aurora) 14 else 20) }
+                ) { browseHeader(20) }
                 items(
                     count = windowed.size,
                     key = { index ->
@@ -1258,9 +1258,9 @@ fun BrowseScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(
                                         if (hidden) {
-                                            NovaColors.InkCardSoft.copy(alpha = 0.45f)
+                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f)
                                         } else {
-                                            NovaColors.InkHighest.copy(alpha = 0.8f)
+                                            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.8f)
                                         },
                                     )
                                     .border(

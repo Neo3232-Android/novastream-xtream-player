@@ -699,7 +699,7 @@ fun DetailHero(
                     modifier = if (wideBanner) {
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 20.dp)
                             .clip(RoundedCornerShape(18.dp))
                     } else {
                         Modifier
@@ -727,7 +727,7 @@ fun DetailHero(
             modifier = Modifier
                 .fillMaxWidth()
                 .bouncyEntrance(1)
-                .padding(start = 16.dp, end = 16.dp, top = 16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp),
         ) {
             Text(
                 displayName,

@@ -458,14 +458,19 @@ fun DangerButton(
 
 /** Styled glass text-field colors for dialog fields (no plain fields). */
 @Composable
-fun novaFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = NovaColors.Magenta,
-    unfocusedBorderColor = NovaColors.glassBorder,
-    focusedLabelColor = NovaColors.Magenta,
-    cursorColor = NovaColors.Magenta,
-    focusedContainerColor = NovaColors.InkCardSoft.copy(alpha = 0.55f),
-    unfocusedContainerColor = NovaColors.InkCardSoft.copy(alpha = 0.35f),
-)
+fun novaFieldColors(): androidx.compose.material3.TextFieldColors {
+    val dark = LocalNovaDark.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = NovaColors.Magenta,
+        unfocusedBorderColor = if (dark) NovaColors.glassBorder else NovaColors.lightOutlineVariant,
+        focusedLabelColor = NovaColors.Magenta,
+        cursorColor = NovaColors.Magenta,
+        focusedContainerColor = if (dark) NovaColors.InkCardSoft.copy(alpha = 0.55f) else NovaColors.lightSurface,
+        unfocusedContainerColor = if (dark) NovaColors.InkCardSoft.copy(alpha = 0.35f) else NovaColors.lightSurface,
+        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+    )
+}
 
 /**
  * Classic button surface (v1.2.16, restored at Mohammed's request):
@@ -939,13 +944,13 @@ private fun SectionPillButton(
             .clickable(interactionSource = interaction, indication = null) {
                 onClick()
             }
-            .padding(end = 16.dp),
+            .padding(end = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .clip(shape)
-                .background(NovaTokens.PillSurface.copy(alpha = NovaTokens.PillSurfaceAlpha))
+                .background(if (LocalNovaDark.current) NovaTokens.PillSurface.copy(alpha = NovaTokens.PillSurfaceAlpha) else NovaColors.lightSurfaceVariant)
                 .border(1.dp, NovaColors.auroraRim, shape)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
@@ -988,7 +993,7 @@ fun QualityPickerButton(
             .heightIn(min = NovaTokens.TouchTarget)
             .pressBounce(interaction, 0.97f)
             .clip(shape)
-            .background(NovaTokens.PillSurface.copy(alpha = NovaTokens.PillSurfaceAlpha))
+            .background(if (LocalNovaDark.current) NovaTokens.PillSurface.copy(alpha = NovaTokens.PillSurfaceAlpha) else NovaColors.lightSurfaceVariant)
             .border(1.dp, NovaColors.auroraRim, shape)
             .novaFocusRing(shape)
             .semantics(mergeDescendants = true) {

@@ -307,7 +307,7 @@ L10n.date(entry.createdAt)
         pressScale = 0.955f,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
     ) {
@@ -1071,7 +1071,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                             }
                     },
                     modifier = Modifier.padding(
-                        horizontal = 16.dp, vertical = 8.dp,
+                        horizontal = 20.dp, vertical = 8.dp,
                     ),
                 )
             }
@@ -1107,7 +1107,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1231,7 +1231,7 @@ fun DownloadsScreen(vm: AppViewModel, state: DownloadsSlice, filterType: Content
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                     cornerRadius = 20.dp,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1404,7 +1404,7 @@ L10n.date(entry.createdAt),
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 20.dp, vertical = 4.dp),
                     cornerRadius = 20.dp,
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1582,7 +1582,7 @@ L10n.date(entry.createdAt),
                     },
                     lowHeight = true,
                     modifier = Modifier.padding(
-                        horizontal = 16.dp, vertical = 4.dp,
+                        horizontal = 20.dp, vertical = 4.dp,
                     ),
                 )
             }

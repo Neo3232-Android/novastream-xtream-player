@@ -166,7 +166,7 @@ fun RecordingsScreen(
             return@Column
         }
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -249,6 +249,7 @@ fun RecordingsScreen(
                     SectionHeader(
                         L10n.t("Scheduled"),
                         topPadding = 6.dp,
+                        horizontalPadding = 0.dp,
                     )
                 }
                 items(
@@ -277,6 +278,7 @@ fun RecordingsScreen(
                     SectionHeader(
                         L10n.t("Recordings"),
                         topPadding = 6.dp,
+                        horizontalPadding = 0.dp,
                     )
                 }
                 items(

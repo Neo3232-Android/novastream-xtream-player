@@ -198,7 +198,7 @@ internal fun EpgRow(
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         cornerRadius = 18.dp,
         onClick = if (canCatchup) onCatchup else null,
         contentPadding = PaddingValues(14.dp),
@@ -282,7 +282,7 @@ internal fun SeasonPicker(
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 10.dp),
         cornerRadius = 20.dp,
         contentPadding = PaddingValues(0.dp),
     ) {
@@ -624,7 +624,7 @@ internal fun EpisodeRow(
         pressScale = 0.955f,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 20.dp, vertical = 4.dp)
             .bouncyEntrance(index, key = episode.id),
         cornerRadius = 18.dp,
         contentPadding = PaddingValues(10.dp),
@@ -910,7 +910,7 @@ fun ProfilesScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (canGoBack) {
@@ -935,7 +935,7 @@ fun ProfilesScreen(
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {

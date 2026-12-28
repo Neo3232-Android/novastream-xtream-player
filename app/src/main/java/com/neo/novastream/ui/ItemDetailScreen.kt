@@ -642,7 +642,7 @@ fun ItemDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .bouncyEntrance(2)
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(
@@ -814,7 +814,7 @@ fun ItemDetailScreen(
             item(key = "taste", contentType = "actions") {
                 Column(
                     modifier = Modifier.padding(
-                        start = 16.dp, end = 16.dp, top = 10.dp,
+                        start = 20.dp, end = 20.dp, top = 10.dp,
                     ),
                 ) {
                     TasteSignalRow(
@@ -921,13 +921,13 @@ fun ItemDetailScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 14.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 14.dp),
                         cornerRadius = 20.dp,
                     ) { plotContent() }
                 } else {
                     Box(
                         Modifier.padding(
-                            start = 16.dp, end = 16.dp, top = 14.dp,
+                            start = 20.dp, end = 20.dp, top = 14.dp,
                         )
                     ) { plotContent() }
                 }
@@ -938,7 +938,7 @@ fun ItemDetailScreen(
                 Row(
                     modifier = Modifier
                         .horizontalScroll(rememberScrollState())
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     remember(mergedGenre) {
@@ -1027,7 +1027,7 @@ fun ItemDetailScreen(
                     GlassCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                            .padding(start = 20.dp, end = 20.dp, top = 12.dp),
                         cornerRadius = 20.dp,
                         contentPadding = PaddingValues(0.dp),
                     ) {
@@ -1287,7 +1287,7 @@ fun ItemDetailScreen(
             }
             item(key = "castRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(castMembers, key = { CatalogQuery.personKey(it.name) }, contentType = { "cast" }) { member ->
@@ -1342,7 +1342,7 @@ fun ItemDetailScreen(
             }
             item(key = "directorRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(directors, key = { CatalogQuery.personKey(it) }, contentType = { "cast" }) { director ->
@@ -1428,7 +1428,7 @@ fun ItemDetailScreen(
                     Text(L10n.t("No programme guide available for this channel."),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                     )
                 }
             }
@@ -1451,13 +1451,13 @@ fun ItemDetailScreen(
                             fullEpg = null
                         }
                     },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
                 if (loadingGuide) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 20.dp)
                     )
                 }
             }
@@ -1465,7 +1465,7 @@ fun ItemDetailScreen(
                 if (guide.isEmpty()) {
                     item {
                         Text(L10n.t("The full guide is empty for this channel."),
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                     }
                 } else {
@@ -1493,7 +1493,7 @@ fun ItemDetailScreen(
         if (detail.type == ContentType.SERIES) {
             seriesError?.let { error ->
                 item {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
                         Text(error, color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -1505,7 +1505,7 @@ fun ItemDetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(
-                                    start = 16.dp, end = 16.dp,
+                                    start = 20.dp, end = 20.dp,
                                     top = 12.dp, bottom = 12.dp,
                                 ),
                             cornerRadius = 20.dp,
@@ -1557,7 +1557,7 @@ fun ItemDetailScreen(
                             onClick = { showDownloadPack = true },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                .padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
                         )
                     }
                 }
@@ -1567,7 +1567,7 @@ fun ItemDetailScreen(
                     item {
                         Text(
                             L10n.t("No episodes found for this season."),
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                     }
                 }
@@ -1637,7 +1637,7 @@ fun ItemDetailScreen(
             }
             item(key = "franchiseRow", contentType = "row") {
                 androidx.compose.foundation.lazy.LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(
@@ -1677,19 +1677,19 @@ fun ItemDetailScreen(
                     Box(Modifier.heightIn(min = 240.dp)) {
                         Text(L10n.t("Finding similar titles…"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
                 } else if (similarList.isEmpty()) {
                     Box(Modifier.heightIn(min = 240.dp)) {
                         Text(L10n.t("No similar titles found on your server."),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
                 } else {
                     androidx.compose.foundation.lazy.LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(similarList, key = { "sim_${it.item.type}_${it.item.id}" }, contentType = { "card" }) { explained ->

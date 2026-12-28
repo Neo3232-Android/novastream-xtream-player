@@ -942,7 +942,7 @@ fun TvGuideScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (ConnectionBudget.showMultiView(
@@ -974,13 +974,13 @@ fun TvGuideScreen(
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 20.dp),
             shape = RoundedCornerShape(18.dp),
             colors = novaFieldColors(),
         )
         Spacer(Modifier.height(10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -1049,7 +1049,7 @@ fun TvGuideScreen(
                     )
                 } else {
                     LazyColumn(
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                         verticalArrangement =
                             Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -1108,7 +1108,7 @@ fun TvGuideScreen(
                 }
             }
             else -> LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -1622,7 +1622,7 @@ fun FavGroupsDialog(
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(NovaColors.InkCardSoft.copy(alpha = 0.75f))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.75f))
                             .border(
                                 1.dp, NovaColors.glassBorderSoft,
                                 RoundedCornerShape(16.dp),

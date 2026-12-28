@@ -528,7 +528,7 @@ fun SettingsScreen(vm: AppViewModel, slice: SettingsSlice, onProfiles: () -> Uni
         // bottom nav, so bottom only needs the same 18.dp breathing
         // room as the other edges. The old 112.dp double-counted the
         // nav height and left a huge blank gap after About (v1.2.78).
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 18.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {

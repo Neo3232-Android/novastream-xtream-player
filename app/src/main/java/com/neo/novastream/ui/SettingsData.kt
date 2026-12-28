@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,7 +58,7 @@ internal fun SettingsDataGroup(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         1.dp, NovaColors.accentGradient,
                         RoundedCornerShape(50),
@@ -75,7 +76,7 @@ internal fun SettingsDataGroup(
                     ),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = NovaColors.Cyan,
+                    color = if (LocalNovaDark.current) NovaColors.Cyan else Color(0xFF0E7490),
                 )
             }
         }
@@ -95,7 +96,7 @@ internal fun SettingsDataGroup(
                     }
             }),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
@@ -148,7 +149,7 @@ internal fun SettingsDataGroup(
                     "touched by cache clears.",
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
@@ -204,7 +205,7 @@ internal fun SettingsDataGroup(
         Text(
             L10n.t("Tap to clear that list."),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
@@ -252,7 +253,7 @@ internal fun SettingsDataGroup(
                     "previews first.",
             ),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
@@ -323,7 +324,7 @@ internal fun SettingsDataGroup(
         Text(
             L10n.t("Export diagnostics for support"),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -332,7 +333,7 @@ internal fun SettingsDataGroup(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(NovaColors.InkCardSoft)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         1.dp,
                         NovaColors.Violet.copy(alpha = 0.35f),
@@ -347,7 +348,7 @@ internal fun SettingsDataGroup(
                         preview
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = NovaColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 14,
                     overflow = androidx.compose.ui.text.style
                         .TextOverflow.Ellipsis,

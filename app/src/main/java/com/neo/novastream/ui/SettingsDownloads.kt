@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -48,7 +49,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         1.dp, NovaColors.accentGradient,
                         RoundedCornerShape(50),
@@ -68,7 +69,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     ),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = NovaColors.Cyan,
+                    color = if (LocalNovaDark.current) NovaColors.Cyan else Color(0xFF0E7490),
                 )
             }
         }
@@ -83,7 +84,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     .fillMaxWidth()
                     .height(8.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
                 Box(
                     modifier = Modifier
@@ -114,7 +115,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                     }
             }),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         // Folder: one compact row, reset only when a
         // custom folder is actually chosen.
@@ -138,7 +139,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                         },
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = NovaColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
@@ -327,7 +328,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                         "${settings.downloadStorageLimitMb / 1024} GB"
                     },
                 style = MaterialTheme.typography.bodySmall,
-                color = NovaColors.TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         SettingsSwitch(
@@ -359,7 +360,7 @@ internal fun SettingsDownloadsGroup(vm: AppViewModel, settings: AppSettings, ref
                         } + " · " + DownloadStorage
                             .formatBytes(summary.orphanBytes)),
                     style = MaterialTheme.typography.bodySmall,
-                    color = NovaColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
                 GlassButton(

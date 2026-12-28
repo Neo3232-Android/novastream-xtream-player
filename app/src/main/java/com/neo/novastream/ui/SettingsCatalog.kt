@@ -78,7 +78,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(22.dp))
-                .background(NovaColors.InkCard)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .border(
                     1.dp,
                     NovaColors.Violet.copy(alpha = 0.30f),
@@ -112,14 +112,14 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                     Text(
                         L10n.t("On app open when due, never mid-session"),
                         style = MaterialTheme.typography.bodySmall,
-                        color = NovaColors.TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Text(
                     L10n.t(settings.autoRefresh),
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    color = NovaColors.Cyan,
+                    color = if (LocalNovaDark.current) NovaColors.Cyan else Color(0xFF0E7490),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
@@ -226,7 +226,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(
                         1.dp,
                         NovaColors.Violet.copy(alpha = 0.35f),
@@ -253,7 +253,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                         }),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = NovaColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
@@ -268,7 +268,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
             L10n.t("Live TV, then Movies, then Series"),
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         HorizontalDivider(
@@ -290,7 +290,7 @@ internal fun SettingsCatalogGroup(vm: AppViewModel, slice: SettingsSlice, settin
                             ?: "Ping server, check account",
                     ),
                     style = MaterialTheme.typography.bodySmall,
-                    color = NovaColors.TextSecondary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             GlassButton(

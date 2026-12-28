@@ -1506,7 +1506,7 @@ internal fun AppearanceLivePreview(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(NovaColors.InkCard)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .border(
                 1.dp,
                 NovaColors.Violet.copy(alpha = 0.30f),
@@ -1546,14 +1546,14 @@ internal fun AppearanceLivePreview(
                     .fillMaxWidth(0.72f)
                     .height(8.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.48f)
                     .height(8.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(NovaColors.InkCardSoft),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             )
             Box(
                 modifier = Modifier

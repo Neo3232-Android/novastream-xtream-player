@@ -1922,7 +1922,7 @@ internal fun HomeShimmerRows(dataSaver: Boolean) {
                     .height(22.dp)
                     .graphicsLayer { this.alpha = alphaState.value }
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.16f))
+                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f))
             )
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1933,7 +1933,7 @@ internal fun HomeShimmerRows(dataSaver: Boolean) {
                             .height(190.dp)
                             .graphicsLayer { this.alpha = alphaState.value }
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                     )
                 }
             }
@@ -2123,7 +2123,7 @@ private fun UpdateProgressSection(state: UpdateState) {
                 .fillMaxWidth()
                 .height(9.dp)
                 .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.12f))
+                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                 // TalkBack progress (audit2 #45): the bar
                 // was a plain Box with no range info.
                 .semantics {

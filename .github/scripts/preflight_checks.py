@@ -118,10 +118,37 @@ def lex_kotlin(path, src):
         if c == '"':
             start, buf, j = line, [], i + 1
             closed = False
+            template_depth = 0
             while j < n:
                 ch = src[j]
                 if ch == "\n":
+                    if template_depth:
+                        line += 1
+                        buf.append(ch)
+                        j += 1
+                        continue
                     break
+                if template_depth:
+                    # Inside ${...}: code, may span lines and contain
+                    # nested strings; only brace depth matters here.
+                    if ch == '"':
+                        j += 1
+                        while j < n and src[j] not in '"\n':
+                            j += 2 if src[j] == "\\" else 1
+                        j += 1
+                        continue
+                    if ch == "{":
+                        template_depth += 1
+                    elif ch == "}":
+                        template_depth -= 1
+                    buf.append(ch)
+                    j += 1
+                    continue
+                if ch == "$" and j + 1 < n and src[j + 1] == "{":
+                    template_depth = 1
+                    buf.append("${")
+                    j += 2
+                    continue
                 if ch == "\\":
                     nxt = src[j + 1] if j + 1 < n else ""
                     if nxt == "u":

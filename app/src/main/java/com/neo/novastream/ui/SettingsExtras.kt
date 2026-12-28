@@ -101,7 +101,7 @@ internal fun SettingsExtrasGroup(vm: AppViewModel, settings: AppSettings) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(NovaColors.InkCard)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
                 .border(
                     1.dp,
                     NovaColors.Violet.copy(alpha = 0.30f),

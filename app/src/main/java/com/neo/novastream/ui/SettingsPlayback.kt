@@ -44,7 +44,7 @@ internal fun SettingsPlaybackGroup(vm: AppViewModel, settings: AppSettings, refs
         Text(
             L10n.t("Higher buffer = fewer stalls, slower start."),
             style = MaterialTheme.typography.bodySmall,
-            color = NovaColors.TextTertiary,
+            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(stringResource(R.string.user_agent), style = MaterialTheme.typography.bodyLarge)
         FadeEdgeChipRow {
