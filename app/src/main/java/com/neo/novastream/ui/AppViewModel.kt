@@ -1124,7 +1124,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun cancelTrailerPreloads() {
+    internal fun cancelTrailerPreloads() {
         val jobs = synchronized(trailerPreloadInFlight) {
             trailerPreloadJobs.values.toList()
         }
@@ -4103,6 +4103,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val castIndexMutex = Mutex()
     internal val photoFetchInFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+    // v1.2.318: dwell-attempted series keys this session;
+    // back-return must not re-dwell same screenful (failed
+    // fetches have no cache entry to dedupe against).
+    internal val dwellAttempted =
+        java.util.Collections.synchronizedSet(HashSet<String>())
 
     // Coalesced person-photo persistence (v1.2.133 stutter fix):
     // cast photos resolve one by one during title entry and each

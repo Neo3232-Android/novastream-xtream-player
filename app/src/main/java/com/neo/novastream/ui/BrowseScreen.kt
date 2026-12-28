@@ -925,9 +925,12 @@ fun BrowseScreen(
             // Batch D: browse-ahead prefetch waits on metered
             // data while Data saver is on (queue gate also holds
             // anything already enqueued).
+            val aheadKey = "${System.identityHashCode(sorted)}_$visibleCount"
             if (type != ContentType.LIVE && visibleCount < sorted.size &&
+                uiState.lastAheadKey != aheadKey &&
                 vm.gateAllowed(com.neo.novastream.data.GateAction.PREFETCH)
             ) {
+                uiState.lastAheadKey = aheadKey
                 // Enqueue filtering itself is background work:
                 // while scrolling this effect keeps restarting,
                 // so only the settled window ever enqueues.

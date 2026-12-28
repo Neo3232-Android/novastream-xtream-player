@@ -257,6 +257,9 @@ class BrowseUiState(initialSort: SortMode) {
     var totalItems by mutableIntStateOf(0)
     var categoryCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var categoryCountsKey: String? = null
+    // v1.2.318: last browse-ahead enqueue marker; survives
+    // detail so back-return does not re-enqueue same window.
+    var lastAheadKey: String? = null
     // Access-ordered, capped (v1.2.227 audit B): every filter
     // combination kept its lazy states + window forever. The
     // cap evicts the least-recently-used combination only —
@@ -266,11 +269,19 @@ class BrowseUiState(initialSort: SortMode) {
     // would make titles unreachable / jump the scroll.)
     private val scrollByFilter =
         object : LinkedHashMap<String, BrowseScroll>(16, 0.75f, true) {}
+    // v1.2.318: snapshot-visible version so root snapshotFlow
+    // subscribes to scroll states created AFTER it started.
+    // Plain map creation was invisible: first Series/Movies
+    // visit + every new filter scrolled gate-blind, releasing
+    // background queues into the fling.
+    var scrollVersion by mutableIntStateOf(0)
+        private set
     fun scrollFor(filterKey: String): BrowseScroll {
         val existing = scrollByFilter[filterKey]
         if (existing != null) return existing
         val created = BrowseScroll()
         scrollByFilter[filterKey] = created
+        scrollVersion++
         while (scrollByFilter.size > MAX_SCROLL_STATES) {
             val eldest = scrollByFilter.keys.firstOrNull {
                 it != filterKey
@@ -1032,6 +1043,7 @@ fun NovaApp(vm: AppViewModel) {
             homeListState.isScrollInProgress ||
                 searchUiState.gridState.isScrollInProgress ||
                 browseStates.values.any { b ->
+                    b.scrollVersion // subscribe to late-created states
                     b.scrollByFilterSnapshot().any { sc ->
                         sc.gridState.isScrollInProgress ||
                             sc.listState.isScrollInProgress

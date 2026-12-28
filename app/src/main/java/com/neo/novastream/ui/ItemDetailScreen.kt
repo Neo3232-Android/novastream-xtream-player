@@ -400,11 +400,16 @@ fun ItemDetailScreen(
     // from inside LazyColumn items (effects there relaunched
     // every time the row scrolled back into composition).
     LaunchedEffect(castMembers) {
-        castMembers.filter { it.photoUrl.isBlank() }
+        // v1.2.318: cap + gate cast-photo herd; rest resolve
+        // on actor open / later titles. Ungated per-name
+        // launches + 300ms publishes recomposed whole detail.
+        ScrollGate.awaitSettled(600L)
+        castMembers.filter { it.photoUrl.isBlank() }.take(8)
             .forEach { vm.resolvePersonPhoto(it.name) }
     }
     LaunchedEffect(directors) {
-        directors.forEach { vm.resolvePersonPhoto(it) }
+        ScrollGate.awaitSettled(900L)
+        directors.take(4).forEach { vm.resolvePersonPhoto(it) }
     }
 
     // Plot text inputs memoized (audit v1.2.83): rtlSafe/isRtlText
@@ -490,6 +495,8 @@ fun ItemDetailScreen(
         if (cached != null) {
             franchise = cached
         } else {
+            // Below-fold row: never compete with entry scroll.
+            ScrollGate.awaitSettled(800L)
             franchise = vm.franchiseFor(detail)
         }
     }
@@ -505,7 +512,12 @@ fun ItemDetailScreen(
         }.collect { ScrollGate.setSource("detail", it) }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { ScrollGate.setSource("detail", false) }
+        onDispose {
+            ScrollGate.setSource("detail", false)
+            // v1.2.318: trailer warm (~4MiB) must not keep
+            // downloading through back-return Browse scroll.
+            vm.cancelTrailerPreloads()
+        }
     }
     LazyColumn(state = detailListState, modifier = Modifier.fillMaxSize()) {
         item(key = "hero", contentType = "hero") {

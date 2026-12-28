@@ -994,6 +994,8 @@ fun AppViewModel.prefetchEpisodes(item: StreamItem) {
     if (!gateAllowed(GateAction.PREFETCH)) return
     if (cachedSeriesDetail(item) != null) return
     val key = detailKey(item)
+    if (!dwellAttempted.add(key)) return
+    if (dwellAttempted.size > 400) dwellAttempted.clear()
     val inFlight = synchronized(seriesDetailInFlight) {
         key in seriesDetailInFlight
     }
