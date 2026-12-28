@@ -364,6 +364,10 @@ def check_guard_sync(diff, changed, test_files, relevant=None):
         return
     changed_set = set(changed)
     scope = [tf for tf, _ in relevant] if relevant else test_files
+    # Generic literals are not distinctive guard values:
+    # deleting code that mentioned 0.0/1.0/0.001 must not
+    # demand touching unrelated tests that use them.
+    removed -= {"0.0", "1.0", "0.001", "0.5", "2.0"}
     for old in sorted(removed):
         for tf in scope:
             if tf in changed_set:

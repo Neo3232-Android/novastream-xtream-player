@@ -707,6 +707,9 @@ private fun ArtDecisionImage(
     val sampledColorKey = remember(freezeKey, slot) {
         arrayOfNulls<String>(1)
     }
+    val sampledColorAttempts = remember(freezeKey, slot) {
+        intArrayOf(0)
+    }
     val request = remember(decision.cacheKey, decode) {
         if (decision.url.isBlank()) null else artImageRequest(
             context, decision, density,
@@ -772,9 +775,10 @@ private fun ArtDecisionImage(
                             coil3.BitmapImage)?.bitmap
                         val key = decision.cacheKey
                         if (bitmap != null &&
-                            sampledColorKey[0] != key
+                            sampledColorKey[0] != key &&
+                            sampledColorAttempts[0] < 3
                         ) {
-                            sampledColorKey[0] = key
+                            sampledColorAttempts[0]++
                             colorScope.launch {
                                 val color = withContext(
                                     Dispatchers.Default,
@@ -782,6 +786,11 @@ private fun ArtDecisionImage(
                                     featuredArtColor(key, bitmap)
                                 }
                                 if (color != null) {
+                                    // Mark only on success: a
+                                    // failed sample (hardware
+                                    // bitmap) must retry, not
+                                    // freeze the fallback colour.
+                                    sampledColorKey[0] = key
                                     onArtColor(color)
                                 }
                             }
@@ -868,7 +877,7 @@ internal fun featuredArtColor(
     key: String,
     bitmap: android.graphics.Bitmap,
 ): FeaturedPalette? {
-    featuredArtColors[key]?.let { return it }
+    featuredArtColors[key + "|dom2"]?.let { return it }
     val sampled = runCatching {
         // Batch 4 (audit #14): scale-draw straight into the
         // 48x27 sample instead of copying the full hardware
@@ -894,9 +903,14 @@ internal fun featuredArtColor(
             small.recycle()
             return out
         }
-        var pixels = sampleFrom(bitmap)
-        if (pixels.all { android.graphics.Color.alpha(it) == 0 } &&
-            bitmap.config == android.graphics.Bitmap.Config.HARDWARE
+        // Hardware bitmaps cannot be drawn into a software
+        // canvas on many devices (throws, swallowed by
+        // runCatching -> null palette -> invented fallback
+        // colour: Mohammed's red art / teal info). Copy to
+        // software FIRST, once per title, off-main.
+        var pixels: IntArray
+        if (bitmap.config ==
+            android.graphics.Bitmap.Config.HARDWARE
         ) {
             val software = bitmap.copy(
                 android.graphics.Bitmap.Config.ARGB_8888,
@@ -905,7 +919,11 @@ internal fun featuredArtColor(
             if (software != null) {
                 pixels = sampleFrom(software)
                 software.recycle()
+            } else {
+                pixels = sampleFrom(bitmap)
             }
+        } else {
+            pixels = sampleFrom(bitmap)
         }
         // 36 hue bands x 2 lightness bands: r,g,b,weight.
         val clusters = Array(72) { DoubleArray(4) }
@@ -937,20 +955,19 @@ internal fun featuredArtColor(
                 sat in 0.12..0.68 && max in 0.25..0.98 &&
                 (r - b) in 0.08..0.45
             if (skin) factor *= 0.06
-            // Brown: dark orange. Olive/yellow-green.
-            if (hue in 12.0..38.0 && max < 0.42) factor *= 0.08
-            if (hue in 62.0..95.0) factor *= 0.08
-            // Muted/desaturated areas barely count.
-            if (sat < 0.30) factor *= 0.15
-            else if (sat < 0.42) factor *= 0.45
-            // Usable brightness: very dark vivid pixels
-            // count less than mid-bright vivid fields.
-            val bright = 0.30 + 0.70 *
-                kotlin.math.sin(
-                    kotlin.math.PI *
-                        max.coerceIn(0.0, 1.0),
-                ).coerceAtLeast(0.0)
-            val weight = sat * sat * bright * factor
+            // Brown/olive are only softened, never erased:
+            // if they truly dominate the art they win, and
+            // the panel renders the nearest vivid shade of
+            // the SAME hue (Mohammed 2026-12-28).
+            if (hue in 12.0..38.0 && max < 0.42) factor *= 0.25
+            if (hue in 62.0..95.0) factor *= 0.25
+            if (sat < 0.30) factor *= 0.35
+            else if (sat < 0.42) factor *= 0.70
+            // Dominant means coverage first: the old
+            // sat^2 x brightness-sin score let a small
+            // vivid logo beat the art's real field and
+            // punished bright red walls.
+            val weight = (0.35 + 0.65 * sat) * factor
             val band = if (max < 0.5) 0 else 36
             val cluster = clusters[band + (hue / 10.0).toInt() % 36]
             cluster[0] += r * weight
@@ -1000,6 +1017,32 @@ internal fun featuredArtColor(
             val dist = minOf(d, 360.0 - d)
             dist >= 45.0 && c[3] >= best[3] * 0.18
         }
+        // Grey-dominant art (Law & Order: grey buildings,
+        // black coat, small red accent): the honest panel
+        // is warm charcoal travelling to the art's real
+        // vivid accent, not an invented green/plum. A
+        // strong vivid field (Proxies red wall) still wins
+        // over grey floor/tub pixels.
+        if (greyN > 0 && best[3] < greyN * 0.35) {
+            val charcoal = Color(
+                (greyR / greyN).toFloat(),
+                (greyG / greyN).toFloat(),
+                (greyB / greyN).toFloat(),
+            )
+            val vivid = ranked.take(4).map { c ->
+                FeaturedColorCandidate(
+                    clusterColor(c),
+                    (c[3] / (greyN * 0.35)).toFloat()
+                        .coerceIn(0.12f, 0.95f),
+                )
+            }
+            return@runCatching FeaturedPalette(
+                charcoal,
+                vivid.firstOrNull()?.color,
+                listOf(FeaturedColorCandidate(charcoal, 1f)) +
+                    vivid,
+            )
+        }
         // Ranked alternatives for sequence-aware neighbour
         // de-duplication: genuinely present in the art
         // (at least 12% of the primary cluster score),
@@ -1022,19 +1065,12 @@ internal fun featuredArtColor(
                 minOf(d, 360.0 - d) < 28.0
             }
             if (tooClose) continue
-            val color = clusterColor(c)
-            val max = maxOf(color.red, color.green, color.blue)
-            val min = minOf(color.red, color.green, color.blue)
-            val sat = if (max <= 0f) 0f else (max - min) / max
-            val skinTone = hue in 5.0..48.0 &&
-                color.red > color.green &&
-                color.green > color.blue &&
-                sat in 0.12f..0.68f
-            val banned = sat < 0.28f || skinTone ||
-                (hue in 12.0..38.0 && max < 0.42f) ||
-                hue in 62.0..95.0
-            if (banned) continue
-            candidates += FeaturedColorCandidate(color, ratio)
+            // Brown/olive/muted/skin alternatives stay:
+            // they are real art colours, rendered as the
+            // nearest vivid shade of the same hue.
+            candidates += FeaturedColorCandidate(
+                clusterColor(c), ratio,
+            )
             selectedHues += hue
         }
         FeaturedPalette(
@@ -1043,7 +1079,7 @@ internal fun featuredArtColor(
             candidates,
         )
     }.getOrNull()
-    if (sampled != null) featuredArtColors[key] = sampled
+    if (sampled != null) featuredArtColors[key + "|dom2"] = sampled
     return sampled
 }
 

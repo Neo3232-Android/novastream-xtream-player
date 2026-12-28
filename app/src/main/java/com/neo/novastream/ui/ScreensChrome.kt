@@ -568,7 +568,7 @@ fun GlassRail(
  * cyan / teal stay genuinely different per title), and
  * remap only banned tones — brown/olive/yellow-green/
  * muted (red-brown -> crimson, warm amber -> magenta,
- * yellow/gold -> violet, olive -> teal, grey -> plum).
+ * yellow/gold -> violet, olive -> teal, grey -> charcoal).
  * The gradient walks inside the family (~42 degrees,
  * never the old ~98-degree walk that made every card
  * end purple, and never far enough to land on another
@@ -596,23 +596,15 @@ private fun featuredHueSat(color: Color): Pair<Float, Float> {
 }
 
 /**
- * Anchor in the sampled family; remap banned tones only.
- * Brown is dark orange (hue 12-38 at low lightness in
- * art) and olive is 62-95: neither can survive — they
- * land crimson/magenta/teal instead.
+ * The art's own hue, unchanged (Mohammed 2026-12-28:
+ * extract the colour from the art; no invented family).
+ * Brown/olive/muted/skin keep their hue and are rendered
+ * as the nearest vivid shade of that same hue by
+ * [featuredAuroraColors]; grey keeps its (meaningless)
+ * hue and renders charcoal there.
  */
-private fun featuredRemappedHue(color: Color): Float {
-    val (h, sat) = featuredHueSat(color)
-    return when {
-        sat < 0.18f -> 285f
-        h < 12f || h >= 345f -> 350f
-        h in 12f..38f -> 332f
-        h in 38f..62f -> 272f
-        h in 62f..95f -> 172f
-        h in 95f..145f -> 158f
-        else -> h
-    }
-}
+internal fun featuredArtHue(color: Color): Float =
+    featuredHueSat(color).first
 
 private fun featuredHueDistance(a: Float, b: Float): Float {
     val d = kotlin.math.abs(a - b)
@@ -621,51 +613,33 @@ private fun featuredHueDistance(a: Float, b: Float): Float {
 
 /**
  * Whole-list unique Featured colour assignment
- * (Mohammed 2026-12-27: NO same-colour Featured poster
- * anywhere in the list, not only neighbours). Every
- * title first offers ranked colours from its OWN poster
- * art; a global search over all titles (every pair, not
- * just adjacent/3-window) prefers each poster's primary
- * and only spends a next-best art colour when needed to
- * keep every card a different family. If a poster's
- * real alternatives are exhausted and hues would still
- * repeat, the chosen hues are steered the least total
- * distance to the nearest allowed distinct hues
- * (emerald..crimson arc; brown/olive/yellow-green/
- * muted/skin can never re-enter because steering stays
- * inside the remapped allowed arc). Deterministic for
- * the list: swiping back never recolours a card.
- *
- * Returns chosen candidate index + final hue per title.
- * Final hues are pairwise separated by the target
- * (34 degrees for a typical six-title Featured list,
- * scaled only if a longer list cannot fit the allowed
- * arc), so no two posters share a dynamic colour.
+ * (Mohammed: NO same-colour Featured poster anywhere,
+ * and the colour comes from the art). Every title
+ * offers ranked colours from its OWN artwork; a global
+ * search prefers each poster's dominant colour and
+ * spends a next-best REAL art colour only to keep every
+ * card different. Hues are never steered or remapped:
+ * if alternatives are exhausted the honest art hue
+ * repeats and the caller separates shades of that hue.
+ * Deterministic for the list; swipe-back never recolours.
  */
 internal fun featuredUniqueAssignment(
     candidates: List<List<FeaturedColorCandidate>>,
 ): Pair<List<Int>, List<Float>> {
     val n = candidates.size
     if (n == 0) return emptyList<Int>() to emptyList()
-    // Allowed vivid arc after banned-tone remapping:
-    // emerald/teal/cyan/blue/violet/magenta/crimson.
-    val arcStart = 148f
-    val arcEnd = 344f
     val hues = candidates.map { options ->
-        options.map {
-            featuredRemappedHue(it.color).coerceIn(arcStart, arcEnd)
-        }
+        options.map { featuredArtHue(it.color) }
     }
     if (n == 1) return listOf(0) to listOf(hues[0][0])
-    val separation = minOf(34f, (arcEnd - arcStart) / (n - 1))
+    // Full circle now (red/orange/olive are real hues):
+    // 30 degrees separates a typical six-title list.
+    val separation = minOf(30f, 330f / n)
     fun rankCost(i: Int, choice: Int): Float {
         val weight = candidates[i][choice].weight.coerceIn(0f, 1f)
         return if (weight >= 0.99f) 0f
         else 14f + 42f * (1f - weight)
     }
-    // Global pairwise cost: a repeat anywhere in the
-    // list is prohibitively expensive, so real art
-    // alternatives are always spent before steering.
     fun pairCost(a: Float, b: Float): Float {
         val dist = featuredHueDistance(a, b)
         var cost = 0f
@@ -678,13 +652,6 @@ internal fun featuredUniqueAssignment(
     var bestChoices = List(n) { 0 }
     var bestCost = Float.MAX_VALUE
     val current = IntArray(n)
-    // Branch-and-bound over ranked art candidates.
-    // Featured is a handful of titles with at most five
-    // candidates each; pruning by the incumbent keeps
-    // this trivial, and the node cap guarantees the
-    // composition thread can never be held hostage by
-    // an unexpectedly long list (steering below still
-    // guarantees uniqueness from whatever was found).
     var nodes = 0
     fun search(i: Int, costSoFar: Float) {
         if (costSoFar >= bestCost || nodes > 250_000) return
@@ -694,8 +661,6 @@ internal fun featuredUniqueAssignment(
             bestChoices = current.toList()
             return
         }
-        // Try this poster's colours best-first so a good
-        // incumbent prunes the rest early.
         val order = candidates[i].indices.sortedBy { choice ->
             rankCost(i, choice) + (0 until i).sumOf { j ->
                 pairCost(hues[j][current[j]], hues[i][choice])
@@ -714,57 +679,9 @@ internal fun featuredUniqueAssignment(
         }
     }
     search(0, 0f)
-    val desired = bestChoices.mapIndexed { i, choice ->
+    return bestChoices to bestChoices.mapIndexed { i, choice ->
         hues[i][choice]
     }
-    val alreadyUnique = desired.indices.all { i ->
-        (i + 1 until n).all { j ->
-            featuredHueDistance(desired[i], desired[j]) >=
-                separation - 0.01f
-        }
-    }
-    if (alreadyUnique) return bestChoices to desired
-    // Alternatives exhausted: steer to the nearest set
-    // of distinct allowed hues. Sorting desired hues and
-    // projecting onto the separation constraints (pool
-    // adjacent violators on x_k - k*separation, bounded
-    // to the arc) moves the hues the least total
-    // distance while guaranteeing pairwise separation.
-    val sorted = desired.indices.sortedBy { desired[it] }
-    val target = sorted.mapIndexed { k, i ->
-        desired[i] - k * separation
-    }
-    val upper = arcEnd - (n - 1) * separation
-    // Isotonic regression (non-decreasing) via PAVA.
-    val blockValue = mutableListOf<Float>()
-    val blockCount = mutableListOf<Int>()
-    for (value in target) {
-        var v = value
-        var count = 1
-        while (blockValue.isNotEmpty() &&
-            blockValue.last() > v
-        ) {
-            val prevCount = blockCount.removeAt(blockCount.lastIndex)
-            val prevValue = blockValue.removeAt(blockValue.lastIndex)
-            v = (v * count + prevValue * prevCount) /
-                (count + prevCount)
-            count += prevCount
-        }
-        blockValue += v
-        blockCount += count
-    }
-    val projected = FloatArray(n)
-    var pos = 0
-    for (b in blockValue.indices) {
-        val y = blockValue[b].coerceIn(arcStart, upper)
-        repeat(blockCount[b]) {
-            projected[pos] = y + pos * separation
-            pos++
-        }
-    }
-    val finalHues = FloatArray(n)
-    sorted.forEachIndexed { k, i -> finalHues[i] = projected[k] }
-    return bestChoices to finalHues.toList()
 }
 
 /**
@@ -782,50 +699,69 @@ internal fun featuredSequencePalettes(
     sampled: Map<String, FeaturedPalette>,
 ): List<FeaturedPalette> {
     if (items.isEmpty()) return emptyList()
-    val fallbackHues = listOf(285f, 350f, 190f, 160f, 220f, 320f)
+    // Unsampled/Live: honest neutral charcoal until the
+    // real art colour lands. Never an invented hue
+    // (the old fallback list painted red art teal).
+    val charcoal = Color.hsl(0f, 0f, 0.13f)
     val candidates = items.map { item ->
         val palette = sampled["${item.type}_${item.id}"]
         if (palette != null && palette.candidates.isNotEmpty()) {
             palette.candidates
         } else {
-            fallbackHues.map { hue ->
-                FeaturedColorCandidate(
-                    Color.hsl(hue, 0.55f, 0.13f), 0.45f,
-                )
-            }
+            listOf(FeaturedColorCandidate(charcoal, 0.45f))
         }
     }
     val (choices, chosenHues) = featuredUniqueAssignment(candidates)
     return items.indices.map { i ->
         val chosen = candidates[i][choices[i]]
         val chosenHue = chosenHues[i]
-        val steered = featuredHueDistance(
-            featuredRemappedHue(chosen.color), chosenHue,
-        ) > 0.5f
-        // Preserve the poster's own saturation character;
-        // a steered hue keeps it, only the family moves
-        // to the nearest allowed distinct hue.
-        val primary = if (steered) {
+        val chosenSat = featuredHueSat(chosen.color).second
+        // Alternatives exhausted and this hue honestly
+        // repeats an earlier card: separate by SHADE of
+        // the same art hue, never by inventing a hue.
+        val duplicateIndex = (0 until i).count { j ->
+            featuredHueDistance(chosenHues[j], chosenHue) < 12f &&
+                featuredHueSat(candidates[j][choices[j]].color)
+                    .second >= 0.18f
+        }
+        val primary = if (duplicateIndex > 0 &&
+            chosenSat >= 0.18f
+        ) {
             Color.hsl(
                 chosenHue,
-                featuredHueSat(chosen.color).second
-                    .coerceIn(0.66f, 0.85f),
-                0.35f,
+                (chosenSat + duplicateIndex * 0.08f)
+                    .coerceIn(0.55f, 0.92f),
+                (0.30f + duplicateIndex * 0.07f)
+                    .coerceAtMost(0.52f),
             )
         } else {
             chosen.color
         }
-        val harmony = candidates[i]
-            .filterIndexed { index, _ -> index != choices[i] }
-            .filter { candidate ->
-                val hue = featuredRemappedHue(candidate.color)
-                featuredHueDistance(hue, chosenHue) in 40f..170f &&
-                    chosenHues.indices.all { j ->
-                        j == i ||
-                            featuredHueDistance(hue, chosenHues[j]) >= 28f
-                    }
-            }
-            .maxByOrNull { it.weight }
+        val harmony = if (chosenSat < 0.18f) {
+            // Charcoal primary: travel to the art's real
+            // vivid accent (Law & Order red).
+            candidates[i]
+                .filterIndexed { index, _ -> index != choices[i] }
+                .filter {
+                    featuredHueSat(it.color).second >= 0.30f
+                }
+                .maxByOrNull { it.weight }
+        } else {
+            candidates[i]
+                .filterIndexed { index, _ -> index != choices[i] }
+                .filter { candidate ->
+                    val hue = featuredArtHue(candidate.color)
+                    featuredHueDistance(hue, chosenHue) in
+                        40f..170f &&
+                        chosenHues.indices.all { j ->
+                            j == i ||
+                                featuredHueDistance(
+                                    hue, chosenHues[j],
+                                ) >= 28f
+                        }
+                }
+                .maxByOrNull { it.weight }
+        }
         FeaturedPalette(
             primary = primary,
             secondary = harmony?.color,
@@ -839,50 +775,75 @@ private fun featuredAuroraColors(
     secondary: Color? = null,
 ): Triple<List<Color>, Pair<Color, Color>, List<Color>> {
     val saturation = featuredHueSat(sampled).second
-    val hue = featuredRemappedHue(sampled)
-    // Harmonious secondary from the smart picker: if its
-    // remapped family is genuinely distinct (40..170
-    // degrees away), the gradient travels to it; else it
-    // walks inside the primary family.
+    val hue = featuredArtHue(sampled)
     val secondaryHue = secondary
-        ?.takeIf { featuredHueSat(it).second > 0.001f }
-        ?.let { featuredRemappedHue(it) }
+        ?.takeIf { featuredHueSat(it).second >= 0.30f }
+        ?.let { featuredArtHue(it) }
         ?.takeIf { sh ->
-        val d = kotlin.math.abs(sh - hue)
-        minOf(d, 360f - d) in 40f..170f
+            val d = kotlin.math.abs(sh - hue)
+            saturation < 0.18f || minOf(d, 360f - d) in 40f..170f
+        }
+    fun hueStop(h: Float, lightness: Float, sat: Float) =
+        Color.hsl((h + 360f) % 360f, sat, lightness)
+    if (saturation < 0.18f) {
+        // Grey-dominant art: warm charcoal panel travelling
+        // to the art's real vivid accent; no plum invention.
+        val warmSat = saturation.coerceIn(0.02f, 0.12f)
+        val infoStops = listOf(
+            hueStop(hue, 0.15f, warmSat),
+            hueStop(hue, 0.12f, warmSat),
+            if (secondaryHue != null) {
+                hueStop(secondaryHue, 0.16f, 0.72f)
+            } else {
+                hueStop(hue, 0.10f, warmSat)
+            },
+        )
+        val textAccents = hueStop(hue, 0.86f, warmSat) to
+            if (secondaryHue != null) {
+                hueStop(secondaryHue, 0.76f, 0.74f)
+            } else {
+                hueStop(hue, 0.78f, warmSat)
+            }
+        val outlineStops = listOf(
+            hueStop(hue, 0.28f, warmSat),
+            hueStop(hue, 0.24f, warmSat),
+            if (secondaryHue != null) {
+                hueStop(secondaryHue, 0.30f, 0.85f)
+            } else {
+                hueStop(hue, 0.30f, warmSat)
+            },
+        )
+        return Triple(infoStops, textAccents, outlineStops)
     }
+    // Vivid shade of the SAME art hue: brown/olive/muted/
+    // skin become vivid without changing family. Gradient
+    // travel stays inside the family (small shifts) or to
+    // the art's real secondary colour.
     val vividSat = saturation.coerceIn(0.66f, 0.85f)
     fun stop(shift: Float, lightness: Float, sat: Float = vividSat) =
         Color.hsl((hue + shift + 360f) % 360f, sat, lightness)
-    fun hueStop(h: Float, lightness: Float, sat: Float) =
-        Color.hsl((h + 360f) % 360f, sat, lightness)
     val infoStops = listOf(
-        stop(-18f, 0.21f),
-        stop(8f, 0.18f),
+        stop(-10f, 0.21f),
+        stop(4f, 0.18f),
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.16f, vividSat)
         } else {
-            stop(24f, 0.16f)
+            stop(12f, 0.16f)
         },
     )
-    // Gradient-text accents: vivid, luminance-capped,
-    // readable on the deep panel.
-    val textAccents = stop(-8f, 0.80f, 0.74f) to
+    val textAccents = stop(-6f, 0.80f, 0.74f) to
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.74f, 0.74f)
         } else {
-            stop(24f, 0.74f, 0.74f)
+            stop(12f, 0.74f, 0.74f)
         }
-    // Gradient outline: deep vivid stops of the same
-    // family behind the fill, so text reads on any
-    // panel without a black outline.
     val outlineStops = listOf(
-        stop(-24f, 0.30f, 0.88f),
-        stop(6f, 0.26f, 0.88f),
+        stop(-14f, 0.30f, 0.88f),
+        stop(2f, 0.26f, 0.88f),
         if (secondaryHue != null) {
             hueStop(secondaryHue, 0.32f, 0.88f)
         } else {
-            stop(26f, 0.32f, 0.88f)
+            stop(14f, 0.32f, 0.88f)
         },
     )
     return Triple(infoStops, textAccents, outlineStops)
@@ -1302,12 +1263,11 @@ fun HeroCarousel(
             // a fallback repaint. Fallbacks only for a
             // genuinely first entry with nothing sampled.
             colorCache.assigned?.takeIf { it.size == items.size }
-                ?: items.indices.map { i ->
+                ?: items.indices.map {
+                    // Neutral charcoal until real art colours
+                    // land; never an invented hue.
                     FeaturedPalette(
-                        primary = Color.hsl(
-                            listOf(285f, 350f, 190f, 160f, 220f, 320f)[i % 6],
-                            0.55f, 0.13f,
-                        ),
+                        primary = Color.hsl(0f, 0f, 0.13f),
                         secondary = null,
                     )
                 },

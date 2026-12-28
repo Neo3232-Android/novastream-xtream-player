@@ -248,8 +248,13 @@ class EffectsEngineTest {
         assertTrue(chrome.contains("featuredAuroraColors"))
         assertTrue(hero.contains("infoTextBrush"))
         assertTrue(hero.contains("metaTextBrush"))
-        assertTrue(chrome.contains("h in 12f..38f"))
-        assertTrue(chrome.contains("h in 62f..95f"))
+        // Dominant art colour (Mohammed 2026-12-28): raw
+        // art hue, no remapped families, no invented
+        // fallback hues, charcoal for grey-dominant art.
+        assertTrue(chrome.contains("featuredArtHue"))
+        assertTrue(!chrome.contains("featuredRemappedHue"))
+        assertTrue(!chrome.contains("fallbackHues"))
+        assertTrue(chrome.contains("warm charcoal"))
         assertTrue(chrome.contains("FeaturedGradientText"))
         assertTrue(hero.contains("outlineBrush"))
         // Smart palette picker: clusters, skin/banned
