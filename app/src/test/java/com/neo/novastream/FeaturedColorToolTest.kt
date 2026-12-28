@@ -27,8 +27,11 @@ class FeaturedColorToolTest {
     }
 
     @Test
-    fun `dune amber art never renders brown`() {
+    fun `dune amber art never renders brown or mustard`() {
         // Sampled dominant cluster from his Dune art.
+        // v1.2.347 lifted warm panel read mustard on his
+        // GT 6; Art Bleed Seam B: panel is deep plum
+        // companion, art hue lives in words/Play/seam.
         val duneAmber = hex(0xFFD0962B)
         assertTrue(
             FeaturedColorTool.isAllowedCandidate(duneAmber),
@@ -39,21 +42,44 @@ class FeaturedColorToolTest {
                 FeaturedTone.ALLOWED,
                 FeaturedColorTool.classify(stop),
             )
-            // Same hue: vivid burnt orange, not invented.
+            val hsl = FeaturedColorTool.hslOf(stop)
+            // Deep plum companion (~308), never the warm
+            // hue as a large fill at any lightness.
             assertTrue(
-                hueDistance(
-                    FeaturedColorTool.hslOf(stop).hue, 39f,
-                ) <= 3f,
+                hueDistance(hsl.hue, 308f) <= 4f,
             )
-            assertTrue(
-                FeaturedColorTool.hslOf(stop).lightness >=
-                    0.305f,
-            )
+            assertTrue(hsl.lightness <= 0.17f)
+            assertFalse(hsl.hue in 10f..58f)
         }
-        // The panel he actually saw classifies brown.
+        // Seam + bleed keep the real art hue vivid.
+        assertTrue(
+            hueDistance(
+                FeaturedColorTool.hslOf(
+                    FeaturedColorTool.seamColor(duneAmber),
+                ).hue,
+                39f,
+            ) <= 3f,
+        )
+        val bleed = FeaturedColorTool.bleedColors(duneAmber)
+        assertTrue(
+            hueDistance(
+                FeaturedColorTool.hslOf(bleed[0]).hue, 39f,
+            ) <= 3f,
+        )
+        assertTrue(
+            hueDistance(
+                FeaturedColorTool.hslOf(bleed[1]).hue, 308f,
+            ) <= 4f,
+        )
+        // The panels he actually saw classify banned /
+        // warm-fill: dark brown and lifted mustard.
         assertEquals(
             FeaturedTone.BROWN,
             FeaturedColorTool.classify(hex(0xFF403000)),
+        )
+        assertTrue(
+            FeaturedColorTool.hslOf(hex(0xFFB8860B)).hue
+                in 10f..58f,
         )
     }
 
@@ -185,9 +211,9 @@ class FeaturedColorToolTest {
         cases.forEach { art ->
             val buttons = FeaturedColorTool.buttonColors(art)
             val artHue = FeaturedColorTool.hslOf(art).hue
-            (buttons.play + buttons.deep).forEach { stop ->
+            buttons.play.forEach { stop ->
                 assertTrue(
-                    "hue drift $art -> $stop",
+                    "Play hue drift $art -> $stop",
                     hueDistance(
                         FeaturedColorTool.hslOf(stop).hue, artHue,
                     ) <= 3f,
@@ -195,6 +221,33 @@ class FeaturedColorToolTest {
                 assertEquals(
                     FeaturedTone.ALLOWED,
                     FeaturedColorTool.classify(stop),
+                )
+            }
+            buttons.deep.forEach { stop ->
+                // Warm art deep buttons are flat plum
+                // panel companion (Art Bleed Seam), never
+                // mustard/brown; other hues keep art hue.
+                val expected = if (artHue in 10f..58f) {
+                    FeaturedColorTool.warmPanelHue(artHue)
+                } else {
+                    artHue
+                }
+                assertTrue(
+                    "deep hue drift $art -> $stop",
+                    hueDistance(
+                        FeaturedColorTool.hslOf(stop).hue,
+                        expected,
+                    ) <= 3f,
+                )
+                assertEquals(
+                    FeaturedTone.ALLOWED,
+                    FeaturedColorTool.classify(stop),
+                )
+                assertFalse(
+                    FeaturedColorTool.hslOf(stop).hue
+                        in 10f..58f &&
+                        FeaturedColorTool.hslOf(stop)
+                            .lightness > 0.17f,
                 )
             }
             buttons.play.forEach { stop ->

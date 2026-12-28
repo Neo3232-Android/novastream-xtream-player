@@ -186,7 +186,7 @@ class EffectsEngineTest {
         val hero = chrome.substringAfter("fun HeroCarousel")
         val layerAt = hero.indexOf(".graphicsLayer {")
         val pressAt = hero.indexOf(".pressBounce(interaction, 0.98f)")
-        val glowAt = hero.indexOf(".featuredAmbientGlow {")
+        val glowAt = hero.indexOf(".featuredAmbientGlow(bleedColors)")
         val clipAt = hero.indexOf(".clip(RoundedCornerShape(36.dp))")
         assertTrue(layerAt >= 0 && pressAt > layerAt)
         assertTrue(glowAt > pressAt)
@@ -226,6 +226,12 @@ class EffectsEngineTest {
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
         assertTrue(hero.contains("aspectRatio(16f / 9f)") && hero.contains("buttonColors") && hero.contains("deepButtonBrush") && hero.contains("Info sits BELOW the art"))
+        // Art Bleed Seam B (Mohammed 2026-12-28): static
+        // bleed + fade + seam, Classic and Tilted.
+        assertTrue(hero.contains("Art Bleed Seam"))
+        assertTrue(hero.contains("bleedColors"))
+        assertTrue(hero.contains("seamBrush"))
+        assertTrue(hero.contains("featuredAmbientGlow(bleedColors)"))
         // Home-stutter fix v1.2.300: unique-colour search
         // off Main + coalesced, animated colour read only
         // in draw phase (never recomposes the page).
