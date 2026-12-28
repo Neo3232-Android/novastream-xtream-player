@@ -690,6 +690,35 @@ jobs:
           disable-animations: true
           script: ./gradlew :app:connectedDebugAndroidTest --stacktrace
 
+      # Diagnose in the log itself: the ship helper deletes
+      # artifacts to 0, so a failure that only lives in the
+      # uploaded report is undiagnosable afterwards (v1.2.337).
+      - name: Print instrumented failures
+        if: failure()
+        run: |
+          python3 - <<'PYEOF'
+          import glob, xml.etree.ElementTree as ET
+          found = False
+          for f in glob.glob(
+              "app/build/outputs/androidTest-results/**/*.xml",
+              recursive=True,
+          ):
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception:
+                  continue
+              for case in root.iter("testcase"):
+                  for tag in ("failure", "error"):
+                      for node in case.findall(tag):
+                          found = True
+                          print("FAILED:", case.get("classname"),
+                                case.get("name"))
+                          print((node.get("message") or "")[:500])
+                          print((node.text or "")[:2000])
+          if not found:
+              print("No XML test failures found; see report artifact.")
+          PYEOF
+
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -699,4 +728,4 @@ jobs:
             app/build/reports/androidTests/**
             app/build/outputs/androidTest-results/**
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 2

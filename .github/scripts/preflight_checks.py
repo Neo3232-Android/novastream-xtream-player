@@ -406,6 +406,57 @@ def relevant_tests(changed, test_files):
     return relevant
 
 
+
+# ---------------------------------------------------------------- registry
+def _kotlin_fields(src, class_name):
+    m = re.search(
+        rf"data class {class_name}\((.*?)^\)", src, re.S | re.M)
+    if not m:
+        return set()
+    return set(re.findall(r"^\s+val (\w+)", m.group(1), re.M))
+
+
+def _registry_set(src, name):
+    m = re.search(rf"val {name} = setOf\((.*?)\)", src, re.S)
+    if not m:
+        return set()
+    return set(re.findall(r'"(\w+)"', m.group(1)))
+
+
+def check_settings_registry(changed):
+    """v1.2.336 root cause: a ViewerSettings-only marker was put
+    in viewerFields, breaking the registry invariant that every
+    classified field is an AppSettings field. Catch it statically
+    in seconds instead of after a 4-minute CI unit-test job."""
+    names = {pathlib.Path(f).name for f in changed}
+    if not names & {"Models.kt", "ViewerProfiles.kt",
+                    "SettingsRegistry.kt"}:
+        return
+    def find(name):
+        hits = [q for q in ROOT.rglob(name)
+                if "src/main" in str(q)]
+        return hits[0].read_text(errors="ignore") if hits else ""
+    app_fields = _kotlin_fields(find("Models.kt"), "AppSettings")
+    viewer_fields = _kotlin_fields(
+        find("ViewerProfiles.kt"), "ViewerSettings")
+    registry = find("SettingsRegistry.kt")
+    if not app_fields or not registry:
+        return
+    viewer_only = _registry_set(registry, "viewerOnlyFields")
+    classified_viewer = _registry_set(registry, "viewerFields")
+    bad = classified_viewer - app_fields - viewer_only
+    if bad:
+        fail("settings registry: viewerFields entries are not "
+             f"AppSettings fields or viewerOnlyFields: {sorted(bad)}")
+    overlap = viewer_only & app_fields
+    if overlap:
+        fail("settings registry: viewerOnlyFields must not be "
+             f"AppSettings fields: {sorted(overlap)}")
+    unclassified = viewer_fields - classified_viewer - viewer_only
+    if unclassified:
+        fail("settings registry: ViewerSettings fields not "
+             f"classified: {sorted(unclassified)}")
+
 # ---------------------------------------------------------------- main audit
 def audit(changed, diff):
     kt_changed = [f for f in changed if f.endswith(".kt") and (ROOT / f).exists()]
@@ -423,6 +474,7 @@ def audit(changed, diff):
         check_imports_api(f, src, added)
     print(f"kotlin files parsed: {len(kt_changed)}, regexes compiled: {regex_count}")
 
+    check_settings_registry(changed)
     rel = relevant_tests(changed, test_files)
     check_guard_sync(diff, changed, test_files, rel)
     print("relevant tests touched/referencing changed code:")
@@ -580,6 +632,24 @@ def self_test():
         "self-test unit-suffix-not-stale: "
         f"{'OK' if unit_ok else 'FAILED'}"
     )
+
+    # 9. v1.2.336: viewer-only marker classified as a viewer
+    # field without viewerOnlyFields must be caught statically.
+    run_case(
+        "registry-viewer-only-marker",
+        {"core/src/main/java/com/neo/novastream/data/Models.kt":
+         "data class AppSettings(\n    val accent: String = \"x\",\n)\n",
+         "core/src/main/java/com/neo/novastream/data/ViewerProfiles.kt":
+         "data class ViewerSettings(\n"
+         "    val accent: String = \"x\",\n"
+         "    val accentDefaultVersion: Int = 0,\n)\n",
+         "core/src/main/java/com/neo/novastream/data/SettingsRegistry.kt":
+         "object SettingsRegistry {\n"
+         "    val viewerFields = setOf(\"accent\", "
+         "\"accentDefaultVersion\")\n}\n",
+         "app/build.gradle.kts": 'versionName = "1.2.338"\n'},
+        '+++ b/app/build.gradle.kts\n+versionName = "1.2.338"\n',
+        "settings registry")
 
     missed = [n for n, ok, _ in cases if not ok]
     if missed:
