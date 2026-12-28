@@ -617,6 +617,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # Emulator resilience (v1.2.339 boot timeout, tests
+          # never ran): longer boot budget, headless CI options,
+          # reuse the cached AVD instead of recreating it.
+          emulator-boot-timeout: 900
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: adb install -r app-release.apk && adb shell cmd locale set-app-locales com.neo.novastream --locales ar && adb shell cmd locale get-app-locales com.neo.novastream && bash .github/scripts/smoke.sh app-release.apk
 
       - name: Upload logcat and screenshot
@@ -628,7 +634,7 @@ jobs:
             logcat.txt
             smoke.png
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 2
 
   instrumented:
     name: Instrumented UI tests (smoke + Compose regressions)
@@ -688,6 +694,12 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
+          # Emulator resilience (v1.2.339 boot timeout, tests
+          # never ran): longer boot budget, headless CI options,
+          # reuse the cached AVD instead of recreating it.
+          emulator-boot-timeout: 900
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # On failure dump logcat into the job log: a process
           # crash (status -1, v1.2.337/338) otherwise leaves no
           # stack anywhere once artifacts are deleted to 0.
