@@ -30,8 +30,8 @@ class FeaturedColorToolTest {
     fun `dune amber art never renders brown or mustard`() {
         // Sampled dominant cluster from his Dune art.
         // v1.2.347 lifted warm panel read mustard on his
-        // GT 6; Art Bleed Seam B: panel is deep plum
-        // companion, art hue lives in words/Play/seam.
+        // GT 6; panel is deep plum companion, warm words
+        // keep art hue, Play/glow join plum family.
         val duneAmber = hex(0xFFD0962B)
         assertTrue(
             FeaturedColorTool.isAllowedCandidate(duneAmber),
@@ -43,15 +43,15 @@ class FeaturedColorToolTest {
                 FeaturedColorTool.classify(stop),
             )
             val hsl = FeaturedColorTool.hslOf(stop)
-            // Deep plum companion (~308), never the warm
-            // hue as a large fill at any lightness.
+            // A Plum Play panel #3D1030->#240818 derived
+            // from companion ~308 (offsets +9..+18).
             assertTrue(
-                hueDistance(hsl.hue, 308f) <= 4f,
+                hueDistance(hsl.hue, 317f) <= 10f,
             )
             assertTrue(hsl.lightness <= 0.17f)
             assertFalse(hsl.hue in 10f..58f)
         }
-        // Seam + glow keep the real art hue vivid.
+        // Words/seam helper keeps real art hue vivid.
         assertTrue(
             hueDistance(
                 FeaturedColorTool.hslOf(
@@ -61,14 +61,16 @@ class FeaturedColorToolTest {
             ) <= 3f,
         )
         val bleed = FeaturedColorTool.bleedColors(duneAmber)
+        assertEquals(3, bleed.size)
+        // A Plum Play glow #E58BB4->#7E1E4F plum family.
         assertTrue(
             hueDistance(
-                FeaturedColorTool.hslOf(bleed[0]).hue, 39f,
-            ) <= 3f,
+                FeaturedColorTool.hslOf(bleed[0]).hue, 333f,
+            ) <= 4f,
         )
         assertTrue(
             hueDistance(
-                FeaturedColorTool.hslOf(bleed[1]).hue, 308f,
+                FeaturedColorTool.hslOf(bleed[1]).hue, 329f,
             ) <= 4f,
         )
         // The panels he actually saw classify banned /
@@ -212,11 +214,19 @@ class FeaturedColorToolTest {
             val buttons = FeaturedColorTool.buttonColors(art)
             val artHue = FeaturedColorTool.hslOf(art).hue
             buttons.play.forEach { stop ->
+                // Warm Play joins plum family (A Plum Play),
+                // never orange clash; others keep art hue.
+                val expectedPlay = if (artHue in 10f..58f) {
+                    FeaturedColorTool.warmPanelHue(artHue) + 25f
+                } else {
+                    artHue
+                }
                 assertTrue(
                     "Play hue drift $art -> $stop",
                     hueDistance(
-                        FeaturedColorTool.hslOf(stop).hue, artHue,
-                    ) <= 3f,
+                        FeaturedColorTool.hslOf(stop).hue,
+                        expectedPlay,
+                    ) <= 6f,
                 )
                 assertEquals(
                     FeaturedTone.ALLOWED,
@@ -228,7 +238,7 @@ class FeaturedColorToolTest {
                 // panel companion (Art Bleed Seam), never
                 // mustard/brown; other hues keep art hue.
                 val expected = if (artHue in 10f..58f) {
-                    FeaturedColorTool.warmPanelHue(artHue)
+                    FeaturedColorTool.warmPanelHue(artHue) + 8f
                 } else {
                     artHue
                 }
@@ -274,6 +284,24 @@ class FeaturedColorToolTest {
                     .lightness >= 0.7f,
             )
         }
+        // A Plum Play exact preview relationships (Dune).
+        val duneButtons = FeaturedColorTool.buttonColors(
+            hex(0xFFD0962B),
+        )
+        assertTrue(
+            FeaturedColorTool.whiteContrast(
+                duneButtons.play[0],
+            ) >= 5.4f,
+        )
+        assertEquals(duneButtons.deep[0], duneButtons.deep[1])
+        assertTrue(
+            hueDistance(
+                FeaturedColorTool.hslOf(
+                    duneButtons.outline,
+                ).hue,
+                333f,
+            ) <= 4f,
+        )
         // Unsampled charcoal: neutral, never invented hue.
         val grey = FeaturedColorTool.buttonColors(
             Color.hsl(0f, 0f, 0.13f),

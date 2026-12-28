@@ -13,19 +13,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedGlowTest {
-    // v1.2.349/v1.2.352 emergency rollbacks: the 0.50 idle-alpha max and
-    // 0.45 dim-factor expectations below are glow-engine values,
-    // unrelated to the v1.2.348 coloured-shadow alphas (also
-    // 0.50/0.45) removed by the rollback. Expectations unchanged.
+    // B Strong Art Bleed (Mohammed 2026-12-29): alpha
+    // 0.90 peak. The 0.45 dim-factor expectation is a
+    // glow-engine value, unrelated to coloured-shadow
+    // alphas removed by earlier rollbacks.
     @Test
     fun `idle rays are balanced and lively - always present`() {
         // Mohammed: not so subtle, not overwhelming, always there.
-        assertEquals(0.40f, featuredGlowIdleAlpha(0f), 0.001f)
-        assertEquals(0.50f, featuredGlowIdleAlpha(1f), 0.001f)
-        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.40f..0.52f)
+        assertEquals(0.82f, featuredGlowIdleAlpha(0f), 0.001f)
+        assertEquals(0.90f, featuredGlowIdleAlpha(1f), 0.001f)
+        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.82f..0.90f)
         // Breathing clamps inside the balanced band.
-        assertEquals(0.40f, featuredGlowIdleAlpha(-1f), 0.001f)
-        assertEquals(0.50f, featuredGlowIdleAlpha(2f), 0.001f)
+        assertEquals(0.82f, featuredGlowIdleAlpha(-1f), 0.001f)
+        assertEquals(0.90f, featuredGlowIdleAlpha(2f), 0.001f)
     }
 
     @Test
@@ -67,8 +67,43 @@ class FeaturedGlowTest {
         assertFalse(source.contains("drawRoundRect"))
         assertFalse(source.contains("ScrollGate"))
         assertFalse(source.contains("Stroke("))
-        assertTrue(source.contains("EffectPresets.ambientRays"))
+        assertTrue(source.contains("EffectPresets.strongArtBleed"))
         assertTrue(source.contains("ambientEffect"))
+    }
+
+    @Test
+    fun `strong art bleed B params even all around`() {
+        val spec = com.neo.novastream.ui.effects.EffectPresets
+            .strongArtBleed(
+                listOf(
+                    androidx.compose.ui.graphics.Color.Gray,
+                    androidx.compose.ui.graphics.Color.DarkGray,
+                ),
+            )
+        assertEquals(0.90f, spec.idleAlphaMax, 0.001f)
+        assertEquals(22f, spec.spreadDp, 0.001f)
+        // Vertical reach equals sideways: all around.
+        assertEquals(
+            spec.spreadDp,
+            com.neo.novastream.ui.effects
+                .effectVerticalReachDp(spec, 0f),
+            0.001f,
+        )
+        assertEquals(0.8f, spec.innerPassAlphaFactor, 0.001f)
+        assertEquals(0.5f, spec.innerPassSpreadFactor, 0.001f)
+        assertEquals(1.1f, spec.falloffSharpness, 0.001f)
+        // Grey two-colour palette still padded to 3 stops.
+        assertEquals(3, spec.safeColors.size)
+        // Two-pass falloff: strong at edge, zero at reach.
+        val edge = com.neo.novastream.ui.effects
+            .effectCombinedFalloff(spec, 0f, 22f)
+        val mid = com.neo.novastream.ui.effects
+            .effectCombinedFalloff(spec, 11f, 22f)
+        val far = com.neo.novastream.ui.effects
+            .effectCombinedFalloff(spec, 22f, 22f)
+        assertTrue(edge > 0.95f)
+        assertTrue(mid in 0.3f..0.95f)
+        assertEquals(0f, far, 0.001f)
     }
 
     @Test

@@ -69,6 +69,8 @@ private val AMBIENT_AGSL = """
     uniform float uSheen;
     uniform float uLean;
     uniform float uRtl;
+    uniform float uInnerFactor;
+    uniform float uSharpness;
     uniform float3 uColor0;
     uniform float3 uColor1;
     uniform float3 uColor2;
@@ -114,18 +116,27 @@ private val AMBIENT_AGSL = """
         reach *= 1.0 + 0.45 * leanSide;
         reach = min(reach, uPad * 0.92);
         float u = clamp(max(dist, 0.0) / max(reach, 1.0), 0.0, 1.0);
-        float fall = exp(-2.2 * u * u)
+        float fallOuter = exp(-uSharpness * u * u)
             * (1.0 - smoothstep(0.0, 1.0, u));
+        // Strong Art Bleed inner pass: 0.8x alpha, half
+        // spread, quarter blur, composited alpha-over in
+        // this same draw (no second layer, no hard frame).
+        float uIn = clamp(max(dist, 0.0) / max(reach * 0.5, 1.0), 0.0, 1.0);
+        float fallInner = uInnerFactor * exp(-2.2 * uIn * uIn)
+            * (1.0 - smoothstep(0.0, 1.0, uIn));
+        float fall = 1.0 - (1.0 - fallOuter) * (1.0 - fallInner);
         if (dist <= 0.0) { fall = 1.0; }
 
-        // Neighbour protection: vertical light dies inside the
-        // gap; bounds fade guarantees zero at the layer edge.
+        // Even all around (B): no dimming inside the
+        // reach on any side; mask only guards beyond it,
+        // bounds fade guarantees zero at the layer edge.
         float neighbour = 1.0;
-        if (p.y < 0.0) {
-            neighbour = smoothstep(-uReachY * 1.25, 0.0, p.y);
+        if (p.y < -uReachY) {
+            neighbour = smoothstep(-uReachY * 1.6, -uReachY, p.y);
         }
-        if (p.y > uSize.y) {
-            neighbour = smoothstep(uSize.y + uReachY * 1.25, uSize.y, p.y);
+        if (p.y > uSize.y + uReachY) {
+            neighbour = smoothstep(
+                uSize.y + uReachY * 1.6, uSize.y + uReachY, p.y);
         }
         float edgeDist = min(
             min(p.x + uPad, uSize.x + uPad - p.x),
@@ -223,16 +234,17 @@ private fun ambientFallbackBitmap(
             val beam = effectBeam(angle, phase * 11.416f)
             val reach = effectReachDp(spec, 0f, dirX) *
                 effectBeamReachFactor(beam)
-            var alpha = effectFalloff(maxOf(dist, 0f), reach) *
-                effectBeamAlphaFactor(beam)
+            var alpha = effectCombinedFalloff(
+                spec, maxOf(dist, 0f), reach,
+            ) * effectBeamAlphaFactor(beam)
             // Neighbour + bounds masks: zero before any edge.
-            if (cardY < 0f) {
-                alpha *= ((cardY + spec.neighbourFadeDp * 1.25f) /
-                    (spec.neighbourFadeDp * 1.25f)).coerceIn(0f, 1f)
+            if (cardY < -spec.neighbourFadeDp) {
+                alpha *= ((cardY + spec.neighbourFadeDp * 1.6f) /
+                    (spec.neighbourFadeDp * 0.6f)).coerceIn(0f, 1f)
             }
-            if (cardY > cardHeightDp) {
-                alpha *= ((cardHeightDp + spec.neighbourFadeDp * 1.25f - cardY) /
-                    (spec.neighbourFadeDp * 1.25f)).coerceIn(0f, 1f)
+            if (cardY > cardHeightDp + spec.neighbourFadeDp) {
+                alpha *= ((cardHeightDp + spec.neighbourFadeDp * 1.6f - cardY) /
+                    (spec.neighbourFadeDp * 0.6f)).coerceIn(0f, 1f)
             }
             val edgeDist = minOf(
                 cardX + pad, cardWidthDp + pad - cardX,
@@ -372,6 +384,8 @@ private fun DrawScope.drawAmbientShader(
             effectSwipeReachFactor(pageDistance) * density,
     )
     shader.setFloatUniform("uLean", lean)
+    shader.setFloatUniform("uInnerFactor", spec.innerPassAlphaFactor)
+    shader.setFloatUniform("uSharpness", spec.falloffSharpness)
     shader.setFloatUniform(
         "uReachY", effectVerticalReachDp(spec, bloom) * density,
     )

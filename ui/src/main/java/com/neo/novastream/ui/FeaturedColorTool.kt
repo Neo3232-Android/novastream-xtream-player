@@ -40,15 +40,20 @@ object FeaturedColorTool {
     /** Panel lightness stops for ordinary hues. */
     val panelLightness = listOf(0.20f, 0.16f, 0.13f)
 
-    /** Deep plum companion panel for warm art. */
-    val warmPanelLightness = listOf(0.16f, 0.12f, 0.09f)
+    /** Deep plum companion panel for warm art.
+     * A Plum Play preview (Mohammed 2026-12-29):
+     * panel #3D1030 -> #240818 at companion hue ~308,
+     * expressed as hue/saturation/lightness offsets so
+     * every warm title derives from its own companion. */
+    val warmPanelLightness = listOf(0.151f, 0.12f, 0.086f)
 
     /**
      * Companion panel hue for warm art (10..58): deep
      * plum-magenta, varying with the art hue so Dune
      * amber (39) lands ~308, orange ~322, gold ~294.
-     * The art hue itself is never changed where it
-     * paints vivid: words, Play, seam, glow.
+     * Warm words keep the art hue; panel, Play, deep
+     * buttons and glow use this plum family so orange
+     * Play never clashes with the plum panel.
      */
     fun warmPanelHue(hue: Float): Float =
         (330f - (hue - 10f).coerceIn(0f, 48f) * 0.75f)
@@ -142,19 +147,20 @@ object FeaturedColorTool {
         val hsl = hslOf(color)
         val warm = isWarm(hsl.hue) &&
             hsl.saturation >= 0.07f
-        val hue = if (warm) warmPanelHue(hsl.hue) else hsl.hue
-        val sat = if (warm) {
-            0.58f
-        } else {
-            hsl.saturation.coerceIn(0.16f, 0.85f)
+        if (warm) {
+            val base = warmPanelHue(hsl.hue)
+            // Preview stops at base ~308:
+            // #3D1030 (h+9, s.584, l.151) ->
+            // #240818 (h+18, s.636, l.086).
+            return listOf(
+                Color.hsl(base + 9f, 0.584f, 0.151f),
+                Color.hsl(base + 14f, 0.61f, 0.12f),
+                Color.hsl(base + 18f, 0.636f, 0.086f),
+            )
         }
-        val lightness = if (warm) {
-            warmPanelLightness
-        } else {
-            panelLightness
-        }
-        return lightness.map { light ->
-            Color.hsl(hue, sat, light)
+        val sat = hsl.saturation.coerceIn(0.16f, 0.85f)
+        return panelLightness.map { light ->
+            Color.hsl(hsl.hue, sat, light)
         }
     }
 
@@ -195,6 +201,15 @@ object FeaturedColorTool {
                 Color.hsl(0f, 0f, 0.20f),
                 Color.hsl(0f, 0f, 0.35f),
             )
+        }
+        if (isWarm(hsl.hue)) {
+            // A Plum Play glow: #E58BB4 -> #7E1E4F at
+            // companion ~308 (h+25/s.634/l.722 ->
+            // h+21/s.615/l.306), three stops always.
+            val base = warmPanelHue(hsl.hue)
+            val light = Color.hsl(base + 25f, 0.634f, 0.722f)
+            val deep = Color.hsl(base + 21f, 0.615f, 0.306f)
+            return listOf(light, deep, light)
         }
         val vivid = Color.hsl(
             hsl.hue,
@@ -298,11 +313,10 @@ object FeaturedColorTool {
      * shade of the card family, Details/My List/heart
      * the deep shade, both with a light outline. Play
      * lightness is capped per hue so the white label
-     * stays >= 4.6:1. Warm art: Play keeps the vivid
-     * art hue (never below the no-brown floor), while
-     * Details/My List/heart are flat deep plum like the
-     * Art Bleed Seam panel (filled, never empty, never
-     * mustard). Unsampled charcoal stays neutral grey.
+     * stays >= 4.6:1. Warm art: A Plum Play joins the
+     * plum panel family (orange Play clashed), Details/
+     * My List/heart flat deep plum, filled never empty.
+     * Unsampled charcoal stays neutral grey.
      */
     data class ButtonColors(
         val play: List<Color>,
@@ -326,6 +340,34 @@ object FeaturedColorTool {
             )
         }
         val warm = isWarm(hsl.hue)
+        if (warm) {
+            // A Plum Play (Mohammed 2026-12-29): Play
+            // joins the plum family, brighter than panel
+            // but harmonized; no orange clash. Preview
+            // at companion ~308: Play #B83A6B ->
+            // #7E1E4F, deep flat #35102B, outline
+            // #E58BB4. Derived from companion hue.
+            val base = warmPanelHue(hsl.hue)
+            var playLight = 0.475f
+            while (playLight > 0.35f &&
+                whiteContrast(
+                    Color.hsl(base + 29f, 0.521f, playLight),
+                ) < 5.45f
+            ) {
+                playLight -= 0.005f
+            }
+            val flat = Color.hsl(base + 8f, 0.536f, 0.135f)
+            return ButtonColors(
+                play = listOf(
+                    Color.hsl(base + 29f, 0.521f, playLight),
+                    Color.hsl(base + 21f, 0.615f, 0.306f),
+                ),
+                deep = listOf(flat, flat),
+                outline = Color.hsl(
+                    base + 25f, 0.634f, 0.722f,
+                ),
+            )
+        }
         // Yellow-leaning warm hues cap saturation lower:
         // at the L=0.31 no-brown floor, vivid yellow
         // cannot reach 4.5:1 white contrast otherwise.

@@ -1421,7 +1421,7 @@ fun HeroCarousel(
             // 2026-12-29, static, no 3D/motion): glow
             // behind the card extracted from this
             // poster's art, art-bottom fade into the
-            // panel, thin art-colour seam. Coloured
+            // panel, no seam line. Coloured
             // shadow deliberately NOT in this piece
             // (main v1.2.348 crash suspect, returns last
             // alone). Classic and Tilted share it.
@@ -1429,17 +1429,6 @@ fun HeroCarousel(
                 FeaturedColorTool.bleedColors(
                     artPalette.primary,
                     artPalette.secondary,
-                )
-            }
-            val seamBrush = remember(artPalette) {
-                Brush.horizontalGradient(
-                    listOf(
-                        FeaturedColorTool
-                            .seamColor(artPalette.primary),
-                        bleedColors[1],
-                        FeaturedColorTool
-                            .seamColor(artPalette.primary),
-                    ),
                 )
             }
             val borderBrush = remember(
@@ -1698,18 +1687,13 @@ fun HeroCarousel(
                                 ),
                             ),
                     )
-                    // Thin art-colour seam at the join.
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(seamBrush),
-                    )
+                    // No seam line (Mohammed removed it
+                    // 2026-12-29): fade only, no visible
+                    // line at the art/info join.
                     }
                 // Info sits BELOW the art, never over it;
                 // dynamic colour lives in the panel, words,
-                // buttons, seam and glow (Art Bleed Seam).
+                // buttons and glow (Art Bleed).
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

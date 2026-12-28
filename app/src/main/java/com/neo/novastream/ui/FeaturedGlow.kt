@@ -21,11 +21,11 @@ import com.neo.novastream.ui.effects.effectTouchShift
 // capped vertical reach, lively idle rays, touch bloom, and
 // no scroll fade. Exact card design untouched.
 
-private fun featuredSpec() = EffectPresets.ambientRays(
+private fun featuredSpec() = EffectPresets.strongArtBleed(
     listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan),
 )
 
-/** Idle light strength: balanced, lively breathing band. */
+/** Idle light strength: B alpha 0.90 peak, breathing band. */
 internal fun featuredGlowIdleAlpha(breath: Float): Float =
     effectIdleAlpha(featuredSpec(), breath)
 
@@ -67,7 +67,7 @@ internal fun Modifier.featuredAmbientGlow(
     // Home-perf batch 3: remember the spec per colour set
     // instead of allocating spec+list per page recomposition.
     val spec = androidx.compose.runtime.remember(colors) {
-        EffectPresets.ambientRays(colors)
+        EffectPresets.strongArtBleed(colors)
     }
     return ambientEffect(
         spec = spec,

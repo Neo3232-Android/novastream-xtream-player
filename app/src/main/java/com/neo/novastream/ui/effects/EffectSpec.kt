@@ -44,6 +44,14 @@ data class EffectSpec(
     val idleAlphaMax: Float = 0.50f,
     val bloomAlpha: Float = 0.42f,
     val breathPeriodMs: Int = 2_600,
+    // Strong Art Bleed two-pass halo (Mohammed B,
+    // 2026-12-29): tighter inner pass composited in the
+    // same draw, 0.8x alpha at half spread. 0 = one pass.
+    val innerPassAlphaFactor: Float = 0f,
+    val innerPassSpreadFactor: Float = 0.5f,
+    // Gaussian falloff sharpness: lower = wider/softer
+    // blur (B blur 44dp over 22dp spread -> 1.1).
+    val falloffSharpness: Float = 2.2f,
     val driftPeriodMs: Int = 5_200,
     val sheenPeriodMs: Int = 7_000,
 ) {
@@ -69,6 +77,29 @@ object EffectPresets {
     /** Featured card: shorter lively rays, touch bloom. */
     fun ambientRays(colors: List<Color>): EffectSpec =
         EffectSpec(colors = normalizedEffectColors(colors))
+
+    /**
+     * Featured Strong Art Bleed (Mohammed chose B
+     * 2026-12-29): alpha 0.90, blur 44dp, spread 22dp,
+     * zero offset, even top/sides/bottom (vertical reach
+     * equals sideways, no neighbour cap below spread),
+     * plus inner pass 0.8x alpha / half spread / quarter
+     * blur. Cyan border kept; coloured shadow excluded.
+     */
+    fun strongArtBleed(colors: List<Color>): EffectSpec =
+        EffectSpec(
+            colors = normalizedEffectColors(colors),
+            cornerRadiusDp = 36f,
+            spreadDp = 22f,
+            bloomSpreadDp = 30f,
+            neighbourFadeDp = 22f,
+            layerPadDp = 48f,
+            idleAlphaMin = 0.82f,
+            idleAlphaMax = 0.90f,
+            innerPassAlphaFactor = 0.8f,
+            innerPassSpreadFactor = 0.5f,
+            falloffSharpness = 1.1f,
+        )
 
     /** Calmer halo for posters/buttons: shorter, softer. */
     fun nebulaGlow(colors: List<Color>): EffectSpec = EffectSpec(
@@ -203,7 +234,11 @@ internal fun roundedRectSdf(
  * beyond [reach]. Because reach < layer padding by spec, the
  * layer edge alpha is zero by construction.
  */
-internal fun effectFalloff(distance: Float, reach: Float): Float {
+internal fun effectFalloff(
+    distance: Float,
+    reach: Float,
+    sharpness: Float = 2.2f,
+): Float {
     if (reach <= 0f || distance >= reach) return 0f
     if (distance <= 0f) return 1f
     // Preview-exact (soft wide beams, 2026-12-25): gaussian
@@ -211,7 +246,7 @@ internal fun effectFalloff(distance: Float, reach: Float): Float {
     // at u = 1, where u = distance / reach.
     val u = distance / reach
     val window = 1f - u * u * (3f - 2f * u)
-    return kotlin.math.exp(-2.2f * u * u) * window
+    return kotlin.math.exp(-sharpness * u * u) * window
 }
 
 /**
@@ -264,4 +299,25 @@ internal fun effectPaletteColor(
     val index = scaled.toInt() % stops.size
     val next = (index + 1) % stops.size
     return lerp(stops[index], stops[next], scaled - scaled.toInt())
+}
+
+/**
+ * Two-pass halo falloff composited as alpha-over: outer
+ * soft pass plus tighter inner pass (B: 0.8x alpha, half
+ * spread, quarter blur = default sharpness). One draw,
+ * no extra layer; result stays 0..1 and exactly 0 at the
+ * outer reach on every side.
+ */
+internal fun effectCombinedFalloff(
+    spec: EffectSpec,
+    distance: Float,
+    reach: Float,
+): Float {
+    val outer = effectFalloff(distance, reach, spec.falloffSharpness)
+    if (spec.innerPassAlphaFactor <= 0f) return outer
+    val inner = effectFalloff(
+        distance,
+        reach * spec.innerPassSpreadFactor,
+    ) * spec.innerPassAlphaFactor
+    return 1f - (1f - outer) * (1f - inner)
 }

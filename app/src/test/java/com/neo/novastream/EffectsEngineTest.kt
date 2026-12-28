@@ -226,14 +226,15 @@ class EffectsEngineTest {
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
         assertTrue(hero.contains("aspectRatio(16f / 9f)") && hero.contains("buttonColors") && hero.contains("deepButtonBrush") && hero.contains("Info sits BELOW the art"))
-        // Art Bleed Seam (Mohammed 2026-12-28 B +
-        // 2026-12-29 glow from poster art): glow +
-        // fade + seam, Classic and Tilted. Coloured
+        // Art Bleed (Mohammed 2026-12-28 B +
+        // 2026-12-29 glow from poster art, seam line
+        // removed 2026-12-29): glow + fade only,
+        // Classic and Tilted. Coloured
         // shadow deliberately excluded (main v1.2.348
         // crash suspect, returns last alone).
         assertTrue(hero.contains("Art Bleed Seam"))
         assertTrue(hero.contains("bleedColors"))
-        assertTrue(hero.contains("seamBrush"))
+        assertFalse(hero.contains("seamBrush"))
         assertTrue(hero.contains("featuredAmbientGlow(bleedColors)"))
         assertFalse(hero.contains("ambientColor"))
         assertFalse(hero.contains("spotColor"))
@@ -347,7 +348,8 @@ class EffectsEngineTest {
         assertTrue(ambient.contains("angle * 3.0 + uTime * 0.55"))
         assertTrue(ambient.contains("0.92 + 0.13 * beam"))
         assertTrue(ambient.contains("0.86 + 0.20 * beam"))
-        assertTrue(ambient.contains("exp(-2.2 * u * u)"))
+        assertTrue(ambient.contains("exp(-uSharpness * u * u)"))
+        assertTrue(ambient.contains("uInnerFactor"))
         assertFalse(ambient.contains("uRayCount"))
         assertFalse(ambient.contains("pow(rayWave"))
         // Touch observed, never consumed: press bloom, drag
