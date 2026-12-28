@@ -223,7 +223,7 @@ object Diagnostics {
         // Ignore the old weak opt-in format (exception name
         // only); it is not the approved report.
         if (!text.startsWith(CRASH_HEADER)) return null
-        return redactCrashText(text).take(MAX_CRASH_CHARS)
+        return redactSavedCrashReport(text).take(MAX_CRASH_CHARS)
     }
 
     fun formatCrashReport(
@@ -235,11 +235,11 @@ object Diagnostics {
         androidVersion: String,
     ): String = buildString {
         appendLine(CRASH_HEADER)
-        appendLine("App version: ${redactCrashText(appVersion)}")
+        appendLine("App version: ${safeMetadata(appVersion)}")
         appendLine("Crash time: ${Instant.ofEpochMilli(atMs)}")
-        appendLine("Phone: ${redactCrashText(deviceModel)}")
-        appendLine("Android: ${redactCrashText(androidVersion)}")
-        appendLine("Thread: ${redactCrashText(threadName).take(120)}")
+        appendLine("Phone: ${safeMetadata(deviceModel)}")
+        appendLine("Android: ${safeMetadata(androidVersion)}")
+        appendLine("Thread: ${safeMetadata(threadName).take(120)}")
         appendLine()
         appendLine("Crash reason and code lines:")
         var current: Throwable? = error
@@ -299,6 +299,66 @@ object Diagnostics {
             .replace("[email]", "****")
             .replace("***", "****")
 
+
+    /** Metadata (version/phone/Android/thread) is app/device
+     *  facts, not user data: keep readable, strip anything
+     *  that is not plain label characters. Generic redaction
+     *  matched the "Phone:" label itself as a sensitive key
+     *  and hid the manufacturer (v1.2.351 report). */
+    fun safeMetadata(raw: String): String =
+        raw.replace(Regex("""[^A-Za-z0-9 .()+\-]"""), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+            .ifBlank { "unknown" }.take(120)
+
+    /** Re-redact a saved report line by line. The saved text
+     *  was already redacted at format time; whole-text
+     *  redaction here treated dotted class names as hostnames
+     *  and destroyed the exception class, first frame and
+     *  the "code lines" label (v1.2.351 report). Stack lines
+     *  and labels are preserved; only message/free text is
+     *  redacted again. */
+    fun redactSavedCrashReport(text: String): String =
+        text.lineSequence().joinToString("\n") { line ->
+            when {
+                line.startsWith("    at ") -> line
+                line.startsWith("    ...") -> line
+                line == CRASH_HEADER -> line
+                line.startsWith("Crash reason and code lines") -> line
+                line.startsWith("Caused by:") -> line
+                line.startsWith("Not included:") -> line
+                line.startsWith("Saved on this phone") -> line
+                line.startsWith("App version:") ||
+                    line.startsWith("Crash time:") ||
+                    line.startsWith("Phone:") ||
+                    line.startsWith("Android:") ||
+                    line.startsWith("Thread:") -> {
+                    val label = line.substringBefore(":")
+                    val value = line.substringAfter(":", "")
+                    if (label == "Crash time") line
+                    else "$label: ${safeMetadata(value)}"
+                }
+                line.contains(": ") &&
+                    line.substringBefore(":")
+                        .matches(Regex("""[\w$]+(?:\.[\w$]+)+""")) -> {
+                    // Exception line: keep the class, redact
+                    // only the message after it.
+                    line.substringBefore(":") + ": " +
+                        redactCrashText(line.substringAfter(": "))
+                }
+                line.startsWith("Suppressed: ") -> {
+                    val rest = line.removePrefix("Suppressed: ")
+                    if (rest.contains(": ")) {
+                        "Suppressed: " + rest.substringBefore(":") +
+                            ": " + redactCrashText(
+                                rest.substringAfter(": "),
+                            )
+                    } else line
+                }
+                line.isBlank() -> line
+                else -> redactCrashText(line)
+            }
+        }
+
     private fun pruneExpired() {
         crashFile?.takeIf { it.exists() && System.currentTimeMillis() - it.lastModified() >= RETENTION_MS }
             ?.let { runCatching { it.delete() } }
@@ -310,3 +370,4 @@ object Diagnostics {
         enabled = false
     }
 }
+

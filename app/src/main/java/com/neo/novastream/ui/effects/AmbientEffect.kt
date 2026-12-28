@@ -240,7 +240,7 @@ private fun ambientFallbackBitmap(
             )
             alpha *= (edgeDist / (pad * 0.6f)).coerceIn(0f, 1f)
             val travel = angle / (2f * PI.toFloat()) + phase
-            val color = effectPaletteColor(spec.colors, travel, rtl)
+            val color = effectPaletteColor(spec.safeColors, travel, rtl)
             val a = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
             pixels[y * bw + x] = color.copy(alpha = a / 255f).toArgb()
         }
@@ -385,15 +385,15 @@ private fun DrawScope.drawAmbientShader(
     // guard analysis loses the check inside lambdas.
     shader.setFloatUniform(
         "uColor0",
-        spec.colors[0].red, spec.colors[0].green, spec.colors[0].blue,
+        spec.safeColors[0].red, spec.safeColors[0].green, spec.safeColors[0].blue,
     )
     shader.setFloatUniform(
         "uColor1",
-        spec.colors[1].red, spec.colors[1].green, spec.colors[1].blue,
+        spec.safeColors[1].red, spec.safeColors[1].green, spec.safeColors[1].blue,
     )
     shader.setFloatUniform(
         "uColor2",
-        spec.colors[2].red, spec.colors[2].green, spec.colors[2].blue,
+        spec.safeColors[2].red, spec.safeColors[2].green, spec.safeColors[2].blue,
     )
     // Ring-only draw (home-perf batch 1): same shader, same
     // fragCoord space, only the pixels that can actually be
@@ -561,7 +561,7 @@ fun Modifier.ambientEffect(
                 val cardWDp = w / density
                 val cardHDp = h / density
                 val key = "${cardWDp.roundToInt()}x${cardHDp.roundToInt()}" +
-                    "-$rtl-${spec.colors.map { it.toArgb() }}"
+                    "-$rtl-${spec.safeColors.map { it.toArgb() }}"
                 if (cache.key != key) {
                     cache.key = key
                     cache.phaseA = ambientFallbackBitmap(
@@ -570,7 +570,7 @@ fun Modifier.ambientEffect(
                     cache.phaseB = ambientFallbackBitmap(
                         spec, cardWDp, cardHDp, 0.22f, rtl,
                     )
-                    cache.blob = ambientBlobBitmap(spec.colors[1])
+                    cache.blob = ambientBlobBitmap(spec.safeColors[1])
                 }
                 val dstOffset = IntOffset(-padPx.roundToInt(), -padPx.roundToInt())
                 val dstSize = IntSize(
@@ -599,9 +599,9 @@ fun Modifier.ambientEffect(
                 if (bloom > 0.01f) {
                     val shift = effectTouchShift(anim.touchX.value, rtl)
                     val touchColor = if (shift < 0.5f) {
-                        lerp(spec.colors[0], spec.colors[1], shift * 2f)
+                        lerp(spec.safeColors[0], spec.safeColors[1], shift * 2f)
                     } else {
-                        lerp(spec.colors[1], spec.colors[2], (shift - 0.5f) * 2f)
+                        lerp(spec.safeColors[1], spec.safeColors[2], (shift - 0.5f) * 2f)
                     }
                     val blobSize = (w * (0.85f + 0.45f * bloom)).roundToInt()
                     cache.blob?.let {

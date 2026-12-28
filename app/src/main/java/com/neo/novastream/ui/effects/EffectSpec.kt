@@ -46,16 +46,33 @@ data class EffectSpec(
     val breathPeriodMs: Int = 2_600,
     val driftPeriodMs: Int = 5_200,
     val sheenPeriodMs: Int = 7_000,
-)
+) {
+    /** Always at least three stops, whatever the caller
+     *  passed. The shader/fallback read stops 0, 1 and 2;
+     *  a two-colour grey-art palette crashed v1.2.351. */
+    val safeColors: List<Color> get() = normalizedEffectColors(colors)
+}
+
+/** Pad any palette to the three stops the engine reads:
+ *  empty -> neutral grey, one -> repeated, two -> first
+ *  repeated as third (cyclic travel A-B-A). */
+internal fun normalizedEffectColors(colors: List<Color>): List<Color> =
+    when {
+        colors.size >= 3 -> colors
+        colors.size == 2 -> listOf(colors[0], colors[1], colors[0])
+        colors.size == 1 -> listOf(colors[0], colors[0], colors[0])
+        else -> listOf(Color.Gray, Color.DarkGray, Color.Gray)
+    }
 
 /** Named presets: apply with one line, tune by copying. */
 object EffectPresets {
     /** Featured card: shorter lively rays, touch bloom. */
-    fun ambientRays(colors: List<Color>): EffectSpec = EffectSpec(colors = colors)
+    fun ambientRays(colors: List<Color>): EffectSpec =
+        EffectSpec(colors = normalizedEffectColors(colors))
 
     /** Calmer halo for posters/buttons: shorter, softer. */
     fun nebulaGlow(colors: List<Color>): EffectSpec = EffectSpec(
-        colors = colors,
+        colors = normalizedEffectColors(colors),
         spreadDp = 14f,
         bloomSpreadDp = 20f,
         neighbourFadeDp = 10f,
@@ -66,7 +83,7 @@ object EffectPresets {
 
     /** Touch-bloom emphasis variant of [ambientRays]. */
     fun touchBloom(colors: List<Color>): EffectSpec = EffectSpec(
-        colors = colors,
+        colors = normalizedEffectColors(colors),
         bloomAlpha = 0.55f,
         bloomSpreadDp = 32f,
     )
@@ -238,8 +255,8 @@ internal fun effectPaletteColor(
     t: Float,
     rtl: Boolean,
 ): Color {
-    require(colors.size >= 3) { "effect palette needs 3 colours" }
-    val stops = listOf(colors[0], colors[1], colors[2], colors[1])
+    val safe = normalizedEffectColors(colors)
+    val stops = listOf(safe[0], safe[1], safe[2], safe[1])
     var f = t % 1f
     if (f < 0f) f += 1f
     if (rtl) f = 1f - f

@@ -114,4 +114,48 @@ class CrashRecorderTest {
         )
         assertTrue(text.length <= 16_000)
     }
+
+    @Test fun savedReportReadKeepsClassFramesAndPhone() {
+        // v1.2.351 report: whole-text re-redaction hid the
+        // exception class, first frame, label and phone make.
+        val error = ArrayIndexOutOfBoundsException(
+            "length=2; index=2 password=<redacted>",
+        )
+        error.stackTrace = arrayOf(
+            StackTraceElement(
+                "com.neo.novastream.ui.effects.AmbientEffectKt",
+                "drawAmbientShader", "AmbientEffect.kt", 396,
+            ),
+        )
+        val dir = Files.createTempDirectory("crash-read").toFile()
+        try {
+            val file = File(dir, "diagnostics-last-crash.txt")
+            Diagnostics.writeCrashReport(
+                file,
+                Diagnostics.formatCrashReport(
+                    error, "main", 1_767_000_000_000L,
+                    "1.2.351 (366)", "realme RMX3851",
+                    "17 (API 37)",
+                ),
+            )
+            val read = Diagnostics.readCrashReport(
+                file, System.currentTimeMillis(),
+            )!!
+            assertTrue(read.contains("Phone: realme RMX3851"))
+            assertTrue(
+                read.contains("Crash reason and code lines:"),
+            )
+            assertTrue(
+                read.contains(
+                    "java.lang.ArrayIndexOutOfBoundsException",
+                ),
+            )
+            assertTrue(read.contains("length=2; index=2"))
+            assertTrue(read.contains("AmbientEffect.kt:396"))
+            assertFalse(read.contains("hunter2"))
+            assertFalse(read.contains("*****:"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
