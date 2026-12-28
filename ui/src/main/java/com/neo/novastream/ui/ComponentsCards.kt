@@ -710,7 +710,7 @@ fun SectionHeader(
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            title,
+            L10n.t(title),
             color = MaterialTheme.colorScheme.onSurface,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold,

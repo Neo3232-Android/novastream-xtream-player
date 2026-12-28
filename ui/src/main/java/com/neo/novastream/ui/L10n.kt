@@ -1062,6 +1062,35 @@ object L10n {
         "Western" to "غربي",
         "Music" to "موسيقى",
         "Adventure" to "مغامرات",
+        "Grouped" to "مجمّعة",
+        "Every copy" to "كل نسخة",
+        "Older" to "أقدم",
+        "No tag" to "بدون وسم",
+        "Unwatched" to "غير مشاهد",
+        "Like" to "يعجبني",
+        "Not for me" to "ليس لي",
+        "Hide" to "إخفاء",
+        "From" to "من",
+        "To" to "إلى",
+        "Recently added" to "أُضيف حديثًا",
+        "Name (A–Z)" to "الاسم (أ–ي)",
+        "Loading titles…" to "جارٍ تحميل العناوين…",
+        "Grouped shows one card per title; versions stay pickable on the title page." to "المجمّعة تعرض بطاقة واحدة لكل عنوان؛ ويمكن اختيار النسخة من صفحة العنوان.",
+        "Real IMDb/TMDB ratings — titles with no known rating yet hide while a minimum is set." to "تقييمات IMDb/TMDB حقيقية — العناوين بلا تقييم معروف تُخفى عند تعيين حد أدنى.",
+        "Intro skipped" to "تم تخطي المقدمة",
+        "Quality: Auto" to "الجودة: تلقائي",
+        "Sleep at end of episode" to "النوم عند نهاية الحلقة",
+        "Equalizer unavailable" to "المعادل غير متاح",
+        "Sending to TV…" to "جارٍ الإرسال إلى التلفاز…",
+        "Casting owns playback — stop it first" to "البث يتحكم بالتشغيل — أوقفه أولًا",
+        "Sleep timer: episode finished" to "مؤقت النوم: انتهت الحلقة",
+        "Sleep timer: paused" to "مؤقت النوم: تم الإيقاف المؤقت",
+        "Couldn't read that subtitle file" to "تعذّرت قراءة ملف الترجمة",
+        "Screenshot saved" to "تم حفظ لقطة الشاشة",
+        "Screenshot failed" to "فشل حفظ لقطة الشاشة",
+        "Host moved — switching to match…" to "انتقل المضيف — جارٍ التبديل للمطابقة…",
+        "Watch Together: scheduled pause" to "المشاهدة معًا: إيقاف مؤقت مجدول",
+        "Watch Together: paused, a member is buffering" to "المشاهدة معًا: متوقف مؤقتًا، أحد الأعضاء يُحمّل",
     )
 
     /**
@@ -1071,6 +1100,128 @@ object L10n {
      * through untouched inside the Arabic frame.
      */
     private fun template(text: String): String? {
+
+        // Browse counts / filters (polish C).
+        Regex("""^([\d,]+) titles · ([\d,]+) versions(?: · (\d+) filters on)?$""")
+            .matchEntire(text)?.let {
+                val g = it.groupValues
+                return "${digits(g[1])} عنوان · ${digits(g[2])} نسخة" +
+                    if (g[3].isNotEmpty()) " · ${digits(g[3])} عوامل تصفية مفعّلة" else ""
+            }
+        Regex("""^([\d,]+) items(?: · (\d+) filters on)?$""")
+            .matchEntire(text)?.let {
+                val g = it.groupValues
+                return "${digits(g[1])} عنصر" +
+                    if (g[2].isNotEmpty()) " · ${digits(g[2])} عوامل تصفية مفعّلة" else ""
+            }
+        Regex("""^(\d+) active$""").matchEntire(text)?.let {
+            return "${digits(it.groupValues[1])} مفعّل"
+        }
+        Regex("""^From (\d+)$""").matchEntire(text)?.let {
+            return "من ${digits(it.groupValues[1])}"
+        }
+        Regex("""^To (\d+)$""").matchEntire(text)?.let {
+            return "إلى ${digits(it.groupValues[1])}"
+        }
+        Regex("""^(\d{4})s$""").matchEntire(text)?.let {
+            return "عقد ${digits(it.groupValues[1])}"
+        }
+        Regex("""^(\d{4})–(\d{4})$""").matchEntire(text)?.let {
+            return "${digits(it.groupValues[1])}–${digits(it.groupValues[2])}"
+        }
+        // Player gesture hints with values.
+        Regex("""^Skipped (\d+)s$""").matchEntire(text)?.let {
+            return "تم تخطي ${digits(it.groupValues[1])} ث"
+        }
+        Regex("""^Sleep in (\d+)m$""").matchEntire(text)?.let {
+            return "النوم خلال ${digits(it.groupValues[1])} د"
+        }
+        Regex("""^Quality: (.+)$""").matchEntire(text)?.let {
+            return "الجودة: ${isolate(it.groupValues[1])}"
+        }
+        Regex("""^Audio delay (.+)$""").matchEntire(text)?.let {
+            return "تأخير الصوت ${it.groupValues[1]}"
+        }
+        Regex("""^Brightness (\d+)%$""").matchEntire(text)?.let {
+            return "السطوع ${digits(it.groupValues[1])}٪"
+        }
+        Regex("""^Volume (\d+)%$""").matchEntire(text)?.let {
+            return "الصوت ${digits(it.groupValues[1])}٪"
+        }
+        // Player errors (PlaybackRecovery headlines + suffixes).
+        // Detail suffix is sanitized upstream; carried isolated.
+        run {
+            val detailAt = text.indexOf("\nDetail: ")
+            val main = if (detailAt >= 0) text.substring(0, detailAt) else text
+            val detail = if (detailAt >= 0) text.substring(detailAt + 9) else ""
+            val tried = Regex("""^(.*) Automatic recovery tried (\d+) fix(?:es)?\.$""")
+                .matchEntire(main)
+            val head = tried?.groupValues?.get(1) ?: main
+            val ar = when {
+                head == "This downloaded file couldn't be played. " +
+                    "It may be incomplete — delete it and download again." ->
+                    "تعذّر تشغيل هذا الملف المنزّل. قد يكون غير مكتمل — احذفه ونزّله مجددًا."
+                Regex("""^The server refused this stream \(HTTP (\d+)\)\. Your account may have reached its connection limit, or the login expired — close other streams/devices, then Retry\.$""").matches(head) ->
+                    "رفض الخادم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])}). قد يكون حسابك بلغ حد الاتصال أو انتهى تسجيل الدخول — أغلق البثوث/الأجهزة الأخرى ثم أعد المحاولة."
+                head == "The server says this stream doesn't exist " +
+                    "(HTTP 404). It may have been removed or moved." ->
+                    "يقول الخادم إن هذا البث غير موجود (HTTP ٤٠٤). قد يكون حُذف أو نُقل."
+                head == "The server is rate-limiting this account " +
+                    "(HTTP 429). Wait a moment, then Retry." ->
+                    "الخادم يحدّ من طلبات هذا الحساب (HTTP ٤٢٩). انتظر قليلًا ثم أعد المحاولة."
+                Regex("""^The server failed while serving this stream \(HTTP (\d+)\)\. Try again shortly\.$""").matches(head) ->
+                    "فشل الخادم أثناء تقديم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])}). حاول مجددًا بعد قليل."
+                Regex("""^The server answered HTTP (\d+) for this stream\.$""").matches(head) ->
+                    "رد الخادم بـ HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])} لهذا البث."
+                head == "Couldn't reach the server — its address didn't " +
+                    "resolve. Check your connection/DNS, then Retry." ->
+                    "تعذّر الوصول إلى الخادم — لم يُحلّ عنوانه. تحقق من اتصالك/DNS ثم أعد المحاولة."
+                head == "The server took too long to respond. " +
+                    "Check your connection, then Retry." ->
+                    "استغرق الخادم وقتًا طويلًا للرد. تحقق من اتصالك ثم أعد المحاولة."
+                head == "Secure connection to the server failed " +
+                    "(certificate problem on the server side)." ->
+                    "فشل الاتصال الآمن بالخادم (مشكلة شهادة من جهة الخادم)."
+                head == "This device's decoder can't play this stream's " +
+                    "video/audio codec." ->
+                    "مفكك هذا الجهاز لا يستطيع تشغيل ترميز فيديو/صوت هذا البث."
+                head == "This stream's container/format isn't supported " +
+                    "by the player." ->
+                    "حاوية/صيغة هذا البث غير مدعومة في المشغّل."
+                head == "This live stream fell too far behind the live " +
+                    "edge. Retry to rejoin live." ->
+                    "تأخر هذا البث المباشر كثيرًا عن الحافة الحية. أعد المحاولة للانضمام مجددًا."
+                head == "Network connection to the server failed. " +
+                    "Check your connection, then Retry." ->
+                    "فشل اتصال الشبكة بالخادم. تحقق من اتصالك ثم أعد المحاولة."
+                head == "The server refused this stream (bad HTTP status). " +
+                    "Your account may have reached its connection limit." ->
+                    "رفض الخادم هذا البث (حالة HTTP سيئة). قد يكون حسابك بلغ حد الاتصال."
+                head == "The server says this stream doesn't exist." ->
+                    "يقول الخادم إن هذا البث غير موجود."
+                head == "Playback failed. The stream may be offline, or " +
+                    "your account may have reached its connection " +
+                    "limit (close other streams/devices, then Retry)." ->
+                    "فشل التشغيل. قد يكون البث غير متصل، أو بلغ حسابك حد الاتصال (أغلق البثوث/الأجهزة الأخرى ثم أعد المحاولة)."
+                else -> null
+            }
+            if (ar != null) {
+                return ar +
+                    if (tried != null) {
+                        " حاولت الاستعادة التلقائية ${digits(tried.groupValues[2])} إصلاح."
+                    } else {
+                        ""
+                    } +
+                    if (detail.isNotBlank()) "\nالتفاصيل: ${isolate(detail)}" else ""
+            }
+        }
+        Regex("""^This stream stalled — no playable data for (\d+)s(?: after (\d+) automatic fix(?:es)?)?\. The server may be overloaded, or your account may have reached its connection limit\.$""")
+            .matchEntire(text)?.let {
+                val g = it.groupValues
+                return "توقف هذا البث — لا بيانات قابلة للتشغيل منذ ${digits(g[1])} ث" +
+                    if (g[2].isNotEmpty()) " بعد ${digits(g[2])} إصلاح تلقائي" else "" +
+                    ". قد يكون الخادم مثقلًا، أو بلغ حسابك حد الاتصال."
+            }
         // Catalog status pill.
         Regex("""^Updated (.+) · Next (.+)$""").matchEntire(text)?.let {
             return "تم التحديث ${it.groupValues[1]} · التالي ${it.groupValues[2]}"

@@ -243,7 +243,7 @@ private fun TasteSegment(
             )
             Spacer(Modifier.width(6.dp))
             Text(
-                label,
+                L10n.t(label),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) {
                     FontWeight.Bold
@@ -401,7 +401,7 @@ private fun FilterSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                title,
+                L10n.t(title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -410,7 +410,7 @@ private fun FilterSection(
                 softWrap = false,
             )
             Text(
-                summary,
+                L10n.t(summary),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (active) {
                     FontWeight.Bold
@@ -508,7 +508,7 @@ private fun FilterChip(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label,
+            L10n.t(label),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) {
                 FontWeight.Bold
@@ -633,8 +633,10 @@ fun BrowseFilterDialog(
                 }
             }
             Text(
-                "Grouped shows one card per title; versions stay " +
-                    "pickable on the title page.",
+                L10n.t(
+                    "Grouped shows one card per title; versions stay " +
+                        "pickable on the title page.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
@@ -806,8 +808,10 @@ fun BrowseFilterDialog(
                 }
             }
             Text(
-                "Real IMDb/TMDB ratings — titles with no known " +
-                    "rating yet hide while a minimum is set.",
+                L10n.t(
+                    "Real IMDb/TMDB ratings — titles with no known " +
+                        "rating yet hide while a minimum is set.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 6.dp),
@@ -939,7 +943,7 @@ private fun YearStepper(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            label,
+            L10n.t(label),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -962,7 +966,7 @@ private fun YearStepper(
                 onYear(((year ?: fallback) - 1).coerceIn(1900, 2100))
             }
             Text(
-                year?.toString() ?: "Any",
+                year?.let { L10n.digits(it) } ?: L10n.t("Any"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,

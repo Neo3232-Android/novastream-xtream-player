@@ -159,7 +159,7 @@ fun BoxScope.PlayerErrorOverlay(refs: PlayerRefs) {
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(msg, color = Color.White)
+            Text(L10n.t(msg), color = Color.White)
             Spacer(Modifier.height(12.dp))
             Row {
                 TextButton(onClick = {

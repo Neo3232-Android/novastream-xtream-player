@@ -288,7 +288,7 @@ fun SheetOption(
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                label,
+                L10n.t(label),
                 fontWeight = if (selected) {
                     FontWeight.ExtraBold
                 } else {
@@ -343,7 +343,7 @@ fun SheetInfoRow(label: String, value: String) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            label,
+            L10n.t(label),
             style = MaterialTheme.typography.bodyMedium,
             color = NovaColors.TextSecondary,
             modifier = Modifier.weight(1f),
@@ -365,7 +365,7 @@ fun MoreGroup(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            label.uppercase(),
+            L10n.t(label).uppercase(L10n.locale()),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.ExtraBold,
             color = NovaColors.Cyan,
@@ -410,7 +410,7 @@ fun MoreRow(
         }
         Spacer(Modifier.width(12.dp))
         Text(
-            label,
+            L10n.t(label),
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f),
             maxLines = 1,

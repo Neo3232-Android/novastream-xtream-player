@@ -982,6 +982,7 @@ fun BrowseScreen(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
+            L10n.t(
             if (sorted.isEmpty() && (querying || slice.catalogLoading)) {
                 "Loading titles…"
             } else (if (type != ContentType.LIVE && filters.dedupe &&
@@ -1004,6 +1005,7 @@ fun BrowseScreen(
                 } else {
                     ""
                 },
+            ),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

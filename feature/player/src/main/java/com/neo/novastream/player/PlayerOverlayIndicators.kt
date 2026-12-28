@@ -273,7 +273,7 @@ fun BoxScope.PlayerGestureHint(refs: PlayerRefs) {
                     Icon(Icons.Filled.VolumeUp, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(hint, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(L10n.t(hint), color = Color.White, fontWeight = FontWeight.Bold)
             }
         }
     }
