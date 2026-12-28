@@ -457,7 +457,7 @@ private fun FeaturedStyleRow(
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
             )
             Text(
-                L10n.t(if (classic) "Old look" else "Current look"),
+                L10n.t(if (classic) "Cinematic card" else "Immersive angled card"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
