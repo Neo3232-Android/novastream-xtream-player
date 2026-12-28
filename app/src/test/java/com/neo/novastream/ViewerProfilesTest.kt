@@ -239,8 +239,12 @@ class ViewerProfilesTest {
         // Non-subset fields stay global.
         assertEquals("Aurora", effective.designTheme)
         assertTrue(effective.parentalEnabled)
-        // Capturing + stripping round-trips the global base.
-        assertEquals(viewerSettings, ViewerSettings.from(effective))
+        // Capturing marks the accent-default migration done;
+        // stripping round-trips the global base.
+        assertEquals(
+            viewerSettings.copy(accentDefaultVersion = 1),
+            ViewerSettings.from(effective),
+        )
         assertEquals(
             global, ViewerSettings.stripFrom(effective, global),
         )

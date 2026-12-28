@@ -94,8 +94,16 @@ class V227AuditATest {
             assertTrue(acc.intersect(set).isEmpty())
             acc + set
         }
-        // Exhaustive: every AppSettings field classified exactly once.
-        assertEquals(SettingsRegistry.appFieldNames(), union)
+        // Exhaustive: every AppSettings field classified exactly
+        // once; viewer-only migration markers are the only extra.
+        assertEquals(
+            SettingsRegistry.appFieldNames(),
+            union - SettingsRegistry.viewerOnlyFields,
+        )
+        assertTrue(
+            SettingsRegistry.viewerOnlyFields
+                .none { it in SettingsRegistry.appFieldNames() },
+        )
         assertTrue(SettingsRegistry.unclassified().isEmpty())
         assertEquals(
             SettingsRegistry.viewerFieldNames(),

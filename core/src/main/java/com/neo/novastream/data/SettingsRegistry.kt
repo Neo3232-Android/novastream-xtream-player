@@ -6,10 +6,12 @@ import kotlinx.serialization.descriptors.elementNames
 /**
  * Single registry describing every AppSettings field's sync class.
  *
- * Exhaustive by construction (audit v1.2.226): every field is in
- * exactly one of [globalFields], [viewerFields], [secretFields] or
- * [deviceLocalFields] — the consistency test fails when a new
- * AppSettings field is not classified. A field that is not
+ * Exhaustive by construction (audit v1.2.226): every AppSettings
+ * field is in exactly one of [globalFields], [viewerFields],
+ * [secretFields] or [deviceLocalFields] — the consistency test
+ * fails when a new AppSettings field is not classified.
+ * [viewerOnlyFields] are ViewerSettings-only migration markers:
+ * classified VIEWER for sync, but not AppSettings fields. A field that is not
  * classified (e.g. added tomorrow, possibly secret-shaped) is
  * DEVICE_LOCAL, never GLOBAL: unknown fields must not sync until
  * a human explicitly classifies them here.
@@ -35,15 +37,17 @@ object SettingsRegistry {
         "autoDeleteWatchedDownloads",
     )
 
+    /** ViewerSettings-only fields (no AppSettings counterpart). */
+    val viewerOnlyFields = setOf("accentDefaultVersion")
+
     val viewerFields = setOf(
-        "accent", "accentDefaultVersion", "gridColumns",
-        "startSection", "autoNextEpisode",
+        "accent", "gridColumns", "startSection", "autoNextEpisode",
         "subtitleSizeSp", "subtitleColor", "subtitleBackground",
         "subtitleBold", "subtitleOutline", "preferredAudioLanguage",
         "preferredSubtitleLanguage", "myListSort", "myListFilter",
         "myListPinnedKeys", "homeHiddenRows", "liveNowDismissedKeys",
         "homeRowOrder", "followedActors",
-    )
+    ) + viewerOnlyFields
 
     val secretFields = setOf(
         "parentalPinHash", "parentalPinFailCount",
@@ -71,8 +75,8 @@ object SettingsRegistry {
      * device-local, and anything not yet classified.
      */
     val excludedFromGlobalSync: Set<String>
-        get() = viewerFields + secretFields + deviceLocalFields +
-            unclassified()
+        get() = (viewerFields - viewerOnlyFields) + secretFields +
+            deviceLocalFields + unclassified()
 
     @OptIn(ExperimentalSerializationApi::class)
     fun appFieldNames(): Set<String> =
