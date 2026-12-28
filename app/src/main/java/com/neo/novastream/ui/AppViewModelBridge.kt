@@ -100,6 +100,7 @@ import com.neo.novastream.data.Updater
 import com.neo.novastream.data.WatchTogether
 import com.neo.novastream.data.DownloadGroups
 import com.neo.novastream.data.XtreamApi
+import com.neo.novastream.player.DlnaRelay
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.Taste
 import com.neo.novastream.data.TasteEntry
@@ -321,6 +322,140 @@ fun AppViewModel.diagnosticsExport(): String {
         cacheBytes = cacheSizeBytes(),
         nowMs = System.currentTimeMillis(),
     ) + if (s.diagnosticsEnabled) "\n" + Diagnostics.snapshotText() else "\nDiagnostics collection is off (opt-in)."
+}
+
+/** Approved local-only report preview. The sheet and the
+ *  shared/copied text are built from these same fields, so
+ *  Mohammed checks exactly what would leave the phone. */
+internal data class DiagnosticsReportPreview(
+    val text: String,
+    val collectionEnabled: Boolean,
+    val frameTotal: Int,
+    val frameJanky: Int,
+    val frameP95Ms: Long,
+    val recentFrameMs: List<Long>,
+    val updaterLines: List<String>,
+    val castLines: List<String>,
+)
+
+/** Re-redact relay diagnostics for the report. Relay events
+ *  are already URL-free, but exception text / LAN addresses
+ *  can appear; nothing address-like survives this pass. */
+internal fun redactCastDiagnostics(raw: String): List<String> =
+    raw.lines()
+        .map { line ->
+            AppLog.redact(line)
+                .replace("[url]", "****")
+                .replace("[host]", "****")
+                .replace("[token]", "****")
+                .replace("[credentials]", "****")
+                .replace("[email]", "****")
+                .replace(
+                    Regex("""\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b"""),
+                    "****",
+                )
+                .trim()
+        }
+        .filter { it.isNotBlank() }
+        .takeLast(8)
+
+suspend fun AppViewModel.diagnosticsReportPreview():
+    DiagnosticsReportPreview {
+    val context = getApplication<Application>()
+    val enabled = _state.value.settings.diagnosticsEnabled
+    val frames = if (enabled) {
+        Diagnostics.frameStats()
+    } else {
+        Diagnostics.FrameStats(0, 0, 0L, emptyList())
+    }
+    val lastCheckMs = runCatching {
+        store.updateLastCheck.first()
+    }.getOrDefault(0L)
+    val update = _updateState.value
+    val installerPresent = withContext(Dispatchers.IO) {
+        Updater.installerPresent(context)
+    }
+    val updaterLines = listOf(
+        "Installed version: ${installedVersion().ifBlank { "unknown" }}",
+        "Last update check: " + if (lastCheckMs > 0L) {
+            java.util.Date(lastCheckMs).toString()
+        } else {
+            "never"
+        },
+        when {
+            update.updateChecking -> "Update check: running"
+            update.availableUpdates.isNotEmpty() ->
+                "Update available: " +
+                    update.availableUpdates.first().versionName
+            else -> "Update available: none known"
+        },
+        "Installer file: " + if (installerPresent) {
+            "present"
+        } else {
+            "not present / cleaned after update"
+        },
+    )
+    val castLines = if (enabled) {
+        redactCastDiagnostics(DlnaRelay.diagnostics())
+    } else {
+        emptyList()
+    }
+    val jankPercent = if (frames.total > 0) {
+        frames.janky * 100.0 / frames.total
+    } else {
+        0.0
+    }
+    val text = buildString {
+        append(diagnosticsExport())
+        appendLine()
+        appendLine("Jank frames")
+        if (!enabled) {
+            appendLine(
+                "Diagnostics collection is off; no frame " +
+                    "or cast samples were recorded.",
+            )
+        } else if (frames.total == 0) {
+            appendLine(
+                "No frame samples yet. Scroll Home or " +
+                    "Series, then create the report again.",
+            )
+        } else {
+            appendLine(
+                "${frames.total} frames · ${frames.janky} " +
+                    "janky over 16 ms (" +
+                    String.format(
+                        java.util.Locale.US, "%.1f", jankPercent,
+                    ) + "%) · p95 frame ${frames.p95Ms} ms",
+            )
+        }
+        appendLine()
+        appendLine("Updater state")
+        updaterLines.forEach { appendLine(it) }
+        appendLine()
+        appendLine("Cast log (redacted)")
+        if (castLines.isEmpty()) {
+            appendLine("No cast relay events recorded.")
+        } else {
+            castLines.forEach { appendLine(it) }
+        }
+        appendLine()
+        appendLine(
+            "Not included: passwords, server address, history.",
+        )
+        append(
+            "Local only. Nothing was sent automatically.",
+        )
+    }
+    return DiagnosticsReportPreview(
+        text = text,
+        collectionEnabled = enabled,
+        frameTotal = frames.total,
+        frameJanky = frames.janky,
+        frameP95Ms = frames.p95Ms,
+        recentFrameMs = frames.recentMs,
+        updaterLines = updaterLines,
+        castLines = castLines,
+    )
 }
 
 fun AppViewModel.clearDiagnostics() = Diagnostics.clear()

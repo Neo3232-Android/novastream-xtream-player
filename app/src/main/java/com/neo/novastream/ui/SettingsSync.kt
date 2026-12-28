@@ -784,7 +784,7 @@ internal val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
     "downloads" to "Downloads & storage Folder • Wi-Fi only • schedule • speed download folder storage wifi wi-fi only schedule hours night speed limit kbps mbps pause resume share export orphan cleanup free space total metered data saver التنزيلات التخزين الترجمة العربية الحد حذف المشاهدة الحزمة الحلقات",
     "extras" to "Player extras Subtitles • audio • Skip Intro auto play next episode skip intro playback stats overlay resume last live channel arabic subtitles samsung tv dlna caption subtitle size color background preferred audio language preferred subtitle language الترجمة الصوت تخطي المقدمة العربية",
     "security" to "Security & kids PIN • parental • kids mode app lock pin fingerprint face kids mode parental control adult categories hide unlock الأمان الأطفال القفل الرقم السري",
-    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics support log البيانات النسخ الاحتياطي التشخيصات السجل الخصوصية",
+    "data" to "Data & backup Cache • history • export / import clear catalog cache watch history favorites continue watching export backup import restore passwords encrypted passphrase preview complete download downloads diagnostics report jank frames updater cast support log البيانات النسخ الاحتياطي التشخيصات تقرير التشخيصات التقطيع الإطارات المحدّث البث للتلفاز السجل الخصوصية",
     "about" to "About Version • check for updates update available check updates version streamora iptv player xtream m3u licenses ffmpeg open source lgpl"
 ).mapValues { it.value.lowercase() }
 

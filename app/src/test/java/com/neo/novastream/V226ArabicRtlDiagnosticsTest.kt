@@ -6,6 +6,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.Diagnostics
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.player.PlayerSession
+import com.neo.novastream.ui.redactCastDiagnostics
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -289,5 +290,40 @@ class V226ArabicRtlDiagnosticsTest {
         assertEquals(-1, PlayerSession.matchTrackLanguage(tracks, "und"))
         assertEquals("ar", PlayerSession.primarySubtag("ara"))
         assertEquals("en", PlayerSession.primarySubtag("ENG"))
+    }
+
+    // ---- Approved local-only report (frame stats + cast) ----
+
+    @Test fun frameStatsAreOptInBoundedAndCountJank() {
+        Diagnostics.clearForTest()
+        // Off: nothing is recorded.
+        Diagnostics.recordFrame(40)
+        assertEquals(0, Diagnostics.frameStats().total)
+        Diagnostics.setEnabled(true)
+        listOf(8L, 16L, 17L, 33L, -5L).forEach {
+            Diagnostics.recordFrame(it)
+        }
+        val stats = Diagnostics.frameStats()
+        assertEquals(4, stats.total)
+        assertEquals(2, stats.janky)
+        assertEquals(33L, stats.p95Ms)
+        assertEquals(listOf(8L, 16L, 17L, 33L), stats.recentMs)
+        // Opting out / clearing drops the samples.
+        Diagnostics.setEnabled(false)
+        assertEquals(0, Diagnostics.frameStats().total)
+    }
+
+    @Test fun castDiagnosticsRedactionHidesAddresses() {
+        val lines = redactCastDiagnostics(
+            "relay http://192.168.1.5:8080/live/user/pass " +
+                "failed for user@example.com token=abc123\n" +
+                "tv 10.0.0.9:49152 answered",
+        )
+        val joined = lines.joinToString("\n")
+        assertFalse(joined.contains("192.168"))
+        assertFalse(joined.contains("10.0.0.9"))
+        assertFalse(joined.contains("example.com"))
+        assertFalse(joined.contains("abc123"))
+        assertTrue(joined.contains("****"))
     }
 }

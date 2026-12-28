@@ -55,6 +55,21 @@ class MainActivity : AppCompatActivity() {
     private var castInitDone = false
     private var updateCheckForwardedAtMs = 0L
 
+    // Approved diagnostics report: frame durations are sampled
+    // off-main and stored only while Mohammed's opt-in is on.
+    private var frameMetricsThread: android.os.HandlerThread? = null
+    private val frameMetricsListener =
+        android.view.Window.OnFrameMetricsAvailableListener {
+                _, frameMetrics, _ ->
+            if (Diagnostics.enabled) {
+                Diagnostics.recordFrame(
+                    frameMetrics.getMetric(
+                        android.view.FrameMetrics.TOTAL_DURATION,
+                    ) / 1_000_000L,
+                )
+            }
+        }
+
     private fun runWhenIdle(fallbackMs: Long, block: () -> Unit) {
         var ran = false
         fun runOnce() {
@@ -105,6 +120,16 @@ class MainActivity : AppCompatActivity() {
         com.neo.novastream.data.ArtRecordResolver.preload(this)
         AppLog.init(this)
         Diagnostics.init(this)
+        runCatching {
+            val thread = android.os.HandlerThread(
+                "streamora-frame-metrics",
+            ).apply { start() }
+            frameMetricsThread = thread
+            window.addOnFrameMetricsAvailableListener(
+                frameMetricsListener,
+                android.os.Handler(thread.looper),
+            )
+        }
         PlaybackTuning.memoryClassMb = memoryClassMb(this)
         // Launcher shortcut / notification deep link (Batch D).
         vm.onDeepLink(DeepLink.fromIntent(intent))
@@ -172,6 +197,17 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            window.removeOnFrameMetricsAvailableListener(
+                frameMetricsListener,
+            )
+        }
+        frameMetricsThread?.quitSafely()
+        frameMetricsThread = null
+        super.onDestroy()
     }
 
     override fun onUserLeaveHint() {

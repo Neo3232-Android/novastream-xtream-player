@@ -631,6 +631,26 @@ object L10n {
         "Exact resume" to "استئناف دقيق",
         "Opt-in diagnostics" to "تشخيصات اختيارية",
         "No credentials or URLs" to "بدون بيانات دخول أو روابط",
+        "● Local only · No telemetry · Nothing sent automatically" to "● محلي فقط · بدون تتبع · لا يُرسل شيء تلقائيًا",
+        "Diagnostics report" to "تقرير التشخيصات",
+        "You check it before sharing" to "تراجعه قبل المشاركة",
+        "Create report" to "إنشاء التقرير",
+        "Creating…" to "جارٍ الإنشاء…",
+        "Report preview" to "معاينة التقرير",
+        "Check everything before you share it" to "راجع كل شيء قبل مشاركته",
+        "Jank frames" to "إطارات التقطيع",
+        "Diagnostics collection is off. Turn it on, scroll Home or Series, then create again." to "جمع التشخيصات متوقف. شغّله، مرّر في الرئيسية أو المسلسلات، ثم أنشئ التقرير مجددًا.",
+        "No frame samples yet. Scroll Home or Series, then create the report again." to "لا توجد عينات إطارات بعد. مرّر في الرئيسية أو المسلسلات، ثم أنشئ التقرير مجددًا.",
+        "pink = slow" to "الوردي = بطيء",
+        "Updater state" to "حالة المحدّث",
+        "Cast log (redacted)" to "سجل البث للتلفاز (منقّح)",
+        "No cast relay events recorded." to "لا توجد أحداث بث للتلفاز مسجلة.",
+        "Not included: passwords · server address · history" to "غير مشمول: كلمات المرور · عنوان الخادم · السجل",
+        "Share report…" to "مشاركة التقرير…",
+        "Copy report" to "نسخ التقرير",
+        "Report copied" to "تم نسخ التقرير",
+        "Not now" to "ليس الآن",
+        "Not now — you choose if/when it leaves your phone" to "ليس الآن — أنت تختار إن ومتى يغادر هاتفك",
         // ---- audit subset D: Settings groups & rows ----
         "About" to "حول التطبيق",
         "Version • check for updates" to "الإصدار • التحقق من التحديثات",
@@ -1108,6 +1128,39 @@ object L10n {
      */
     private fun template(text: String): String? {
 
+        // Diagnostics report dynamic lines.
+        Regex("""^Installed version: (.+)$""").matchEntire(text)?.let {
+            return "الإصدار المثبت: ${isolate(it.groupValues[1])}"
+        }
+        Regex("""^Last update check: (.+)$""").matchEntire(text)?.let {
+            val v = it.groupValues[1]
+            return "آخر تحقق من التحديث: " +
+                if (v == "never") "أبدًا" else isolate(v)
+        }
+        Regex("""^Update available: (.+)$""").matchEntire(text)?.let {
+            val v = it.groupValues[1]
+            return "التحديث المتاح: " +
+                if (v == "none known") "لا يوجد معروف" else isolate(v)
+        }
+        if (text == "Update check: running") {
+            return "التحقق من التحديث: جارٍ"
+        }
+        Regex("""^Installer file: (.+)$""").matchEntire(text)?.let {
+            return "ملف التثبيت: " + if (
+                it.groupValues[1] == "present"
+            ) "موجود" else "غير موجود / حُذف بعد التحديث"
+        }
+        Regex(
+            """^([\d,٠-٩]+) frames · ([\d,٠-٩]+) janky \(([\d.]+)%\)$""",
+        ).matchEntire(text)?.let {
+            val g = it.groupValues
+            return "${digits(g[1])} إطار · ${digits(g[2])} متقطع " +
+                "(${digits(g[3])}٪)"
+        }
+        Regex("""^p95 frame ([\d,٠-٩]+) ms$""")
+            .matchEntire(text)?.let {
+                return "إطار p95 ‏${digits(it.groupValues[1])} مللي ثانية"
+            }
         // Browse counts / filters (polish C).
         Regex("""^([\d,]+) titles · ([\d,]+) versions(?: · (\d+) filters on)?$""")
             .matchEntire(text)?.let {

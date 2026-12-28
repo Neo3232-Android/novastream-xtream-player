@@ -8,9 +8,22 @@ import java.util.ArrayDeque
  * never stores URLs, credentials, hosts, titles or pairing codes. */
 object Diagnostics {
     data class Entry(val atMs: Long, val level: String, val tag: String, val message: String)
+
+    /** Bounded local frame sample for the approved report.
+     *  [janky] counts frames over the 60 fps budget (16 ms);
+     *  [recentMs] is only the newest bars shown in preview. */
+    data class FrameStats(
+        val total: Int,
+        val janky: Int,
+        val p95Ms: Long,
+        val recentMs: List<Long>,
+    )
+
     private const val MAX = 300
+    private const val MAX_FRAMES = 1_200
     private const val RETENTION_MS = 7L * 24 * 60 * 60 * 1000
     private val entries = ArrayDeque<Entry>()
+    private val frameDurationsMs = ArrayDeque<Long>()
     @Volatile private var crashFile: File? = null
     @Volatile var enabled: Boolean = false
         private set
@@ -44,7 +57,37 @@ object Diagnostics {
         // disabled (snapshotText gates on [enabled]), expires
         // after RETENTION_MS, and clear() deletes it explicitly
         // (the settings toggle-off path calls clear()).
-        if (!value) synchronized(this) { entries.clear() }
+        if (!value) synchronized(this) {
+            entries.clear()
+            frameDurationsMs.clear()
+        }
+    }
+
+    /** Record one rendered frame. Opt-in only; bounded ring,
+     *  no screen/title/content data. Called off the main
+     *  thread by MainActivity's FrameMetrics listener. */
+    @Synchronized
+    fun recordFrame(durationMs: Long) {
+        if (!enabled || durationMs < 0L) return
+        frameDurationsMs.addLast(durationMs.coerceAtMost(10_000L))
+        while (frameDurationsMs.size > MAX_FRAMES) {
+            frameDurationsMs.removeFirst()
+        }
+    }
+
+    @Synchronized
+    fun frameStats(): FrameStats {
+        val frames = frameDurationsMs.toList()
+        if (frames.isEmpty()) return FrameStats(0, 0, 0L, emptyList())
+        val sorted = frames.sorted()
+        val p95Index = ((sorted.size * 95 + 99) / 100 - 1)
+            .coerceIn(0, sorted.lastIndex)
+        return FrameStats(
+            total = frames.size,
+            janky = frames.count { it > 16L },
+            p95Ms = sorted[p95Index],
+            recentMs = frames.takeLast(10),
+        )
     }
 
     @Synchronized
@@ -84,6 +127,13 @@ object Diagnostics {
     fun snapshotText(includePreviousCrash: Boolean = true): String = buildString {
         appendLine("Streamora diagnostics (opt-in, local, redacted)")
         appendLine("enabled=$enabled entries=${snapshot().size}")
+        if (enabled) {
+            val frames = frameStats()
+            appendLine(
+                "frames=${frames.total} jankyOver16ms=" +
+                    "${frames.janky} p95Ms=${frames.p95Ms}",
+            )
+        }
         snapshot().forEach { appendLine("${it.atMs} ${it.level}/${it.tag} ${it.message}") }
         // Previous crash is opt-in data too: never surface it
         // while collection is off, even if the file still exists.
@@ -97,7 +147,10 @@ object Diagnostics {
     }
 
     fun clear() {
-        synchronized(this) { entries.clear() }
+        synchronized(this) {
+            entries.clear()
+            frameDurationsMs.clear()
+        }
         runCatching { crashFile?.delete() }
     }
 

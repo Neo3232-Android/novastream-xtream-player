@@ -1310,6 +1310,56 @@ object Updater {
         }
     }
 
+    /**
+     * Read-only diagnostics state: is a Streamora installer
+     * APK still present (Downloads/Streamora owned by this
+     * package, or the verified-download cache)? Never deletes
+     * or changes updater state.
+     */
+    fun installerPresent(context: Context): Boolean {
+        val cache = File(context.cacheDir, "updates")
+        if (cache.listFiles()?.any {
+                it.isFile && it.name.startsWith("Streamora-") &&
+                    it.name.endsWith(".apk")
+            } == true
+        ) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return false
+        }
+        return runCatching {
+            val collection =
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(
+                MediaStore.Downloads.DISPLAY_NAME,
+                MediaStore.Downloads.RELATIVE_PATH,
+                MediaStore.Downloads.OWNER_PACKAGE_NAME,
+            )
+            context.contentResolver.query(
+                collection, projection,
+                "${MediaStore.Downloads.OWNER_PACKAGE_NAME}=?",
+                arrayOf(context.packageName), null,
+            )?.use { cursor ->
+                val nameCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Downloads.DISPLAY_NAME,
+                )
+                val pathCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Downloads.RELATIVE_PATH,
+                )
+                var found = false
+                while (!found && cursor.moveToNext()) {
+                    val name = cursor.getString(nameCol).orEmpty()
+                    val path = cursor.getString(pathCol).orEmpty()
+                    found = name.startsWith("Streamora-") &&
+                        name.endsWith(".apk") &&
+                        path.trimEnd('/') ==
+                        Environment.DIRECTORY_DOWNLOADS +
+                        "/Streamora"
+                }
+                found
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     /** Legacy sealed-session recovery (pre-239 sessions). */
     fun openPendingInstall(context: Context): Boolean =
         runCatching {

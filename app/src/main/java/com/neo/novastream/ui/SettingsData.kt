@@ -1,5 +1,11 @@
 package com.neo.novastream.ui
 
+import android.content.Intent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,12 +13,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,7 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -261,40 +279,108 @@ internal fun SettingsDataGroup(
         // Diagnostics (v1.2.226): opt-in only, local and
         // redacted. Turning it off clears what was kept
         // (AppViewModel.updateSettings -> Diagnostics.clear).
-        var diagnosticsPreview by remember {
-            mutableStateOf<String?>(null)
+        var diagnosticsReport by remember {
+            mutableStateOf<DiagnosticsReportPreview?>(null)
+        }
+        var diagnosticsCreating by remember {
+            mutableStateOf(false)
         }
         SettingsSwitch(
             title = L10n.t("Opt-in diagnostics"),
             subtitle = L10n.t("No credentials or URLs"),
             checked = slice.settings.diagnosticsEnabled,
             onChecked = { v ->
-                if (!v) diagnosticsPreview = null
+                if (!v) diagnosticsReport = null
                 vm.updateSettings {
                     it.copy(diagnosticsEnabled = v)
                 }
             },
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassButton(
-                text = L10n.t("Preview"),
-                small = true,
-                compact = true,
-                modifier = Modifier.weight(1f),
-                onClick = {
-                    if (diagnosticsPreview != null) {
-                        diagnosticsPreview = null
+        // Approved preview (2026-12-28): local-only pill,
+        // report card, then a check-before-sharing sheet.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF063B35).copy(alpha = 0.55f))
+                .border(
+                    1.dp, Color(0xFF2DD4BF).copy(alpha = 0.75f),
+                    RoundedCornerShape(50),
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                L10n.t(
+                    "● Local only · No telemetry · " +
+                        "Nothing sent automatically",
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (LocalNovaDark.current) {
+                    Color(0xFF5EEAD4)
+                } else {
+                    Color(0xFF0F766E)
+                },
+                textAlign = TextAlign.Center,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                .border(
+                    1.dp,
+                    NovaColors.Violet.copy(alpha = 0.35f),
+                    RoundedCornerShape(20.dp),
+                )
+                .padding(14.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        L10n.t("Diagnostics report"),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                    )
+                    Text(
+                        L10n.t("You check it before sharing"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+                GradientButton(
+                    text = if (diagnosticsCreating) {
+                        "Creating…"
                     } else {
+                        "Create report"
+                    },
+                    compact = true,
+                    fitText = true,
+                    minHeight = 44.dp,
+                    enabled = !diagnosticsCreating,
+                    onClick = {
+                        diagnosticsCreating = true
                         refs.settingsScope.launch {
-                            diagnosticsPreview = withContext(
+                            diagnosticsReport = withContext(
                                 Dispatchers.Default,
                             ) {
-                                vm.diagnosticsExport()
+                                vm.diagnosticsReportPreview()
                             }
+                            diagnosticsCreating = false
                         }
-                    }
-                },
-            )
+                    },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassButton(
                 text = L10n.t("Clear"),
                 small = true,
@@ -302,7 +388,7 @@ internal fun SettingsDataGroup(
                 modifier = Modifier.weight(1f),
                 onClick = {
                     Diagnostics.clear()
-                    diagnosticsPreview = null
+                    diagnosticsReport = null
                     NovaToast.makeText(
                         refs.context, "Diagnostics cleared",
                         NovaToast.LENGTH_SHORT,
@@ -321,39 +407,327 @@ internal fun SettingsDataGroup(
                 },
             )
         }
-        Text(
-            L10n.t("Export diagnostics for support"),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (LocalNovaDark.current) NovaColors.TextTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        diagnosticsPreview?.let { preview ->
+        diagnosticsReport?.let { report ->
+            DiagnosticsReportSheet(
+                report = report,
+                onDismiss = { diagnosticsReport = null },
+            )
+        }
+    }
+}
+
+/** Approved report-preview sheet: Mohammed sees the exact
+ *  sections first; Share/Copy are his tap only, Not now
+ *  leaves everything on the phone. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DiagnosticsReportSheet(
+    report: DiagnosticsReportPreview,
+    onDismiss: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+        ),
+        shape = RoundedCornerShape(
+            topStart = 28.dp, topEnd = 28.dp,
+        ),
+        containerColor = MaterialTheme.colorScheme
+            .surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 2.dp)
+                    .size(width = 44.dp, height = 5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(NovaColors.accentGradient),
+            )
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 760.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                L10n.t("Report preview"),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                L10n.t("Check everything before you share it"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DiagnosticsReportSection(
+                icon = Icons.Filled.BarChart,
+                title = "Jank frames",
+            ) {
+                if (!report.collectionEnabled) {
+                    Text(
+                        L10n.t(
+                            "Diagnostics collection is off. " +
+                                "Turn it on, scroll Home or " +
+                                "Series, then create again.",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                } else if (report.frameTotal == 0) {
+                    Text(
+                        L10n.t(
+                            "No frame samples yet. Scroll " +
+                                "Home or Series, then create " +
+                                "the report again.",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                } else {
+                    val percent = report.frameJanky * 100.0 /
+                        report.frameTotal
+                    Text(
+                        L10n.t(
+                            "${L10n.number(report.frameTotal.toLong())} " +
+                                "frames · " +
+                                "${L10n.number(report.frameJanky.toLong())} " +
+                                "janky (" +
+                                String.format(
+                                    java.util.Locale.US,
+                                    "%.1f", percent,
+                                ) + "%)",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    Text(
+                        L10n.t(
+                            "p95 frame " +
+                                "${L10n.number(report.frameP95Ms)} ms",
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(top = 6.dp),
+                    ) {
+                        report.recentFrameMs.forEach { ms ->
+                            Box(
+                                modifier = Modifier
+                                    .width(18.dp)
+                                    .height(
+                                        (8 + ms.coerceAtMost(40) / 2)
+                                            .dp,
+                                    )
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(
+                                        if (ms > 16L) {
+                                            Color(0xFFFF2E7E)
+                                        } else {
+                                            Color(0xFF2DD4BF)
+                                        },
+                                    ),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            L10n.t("pink = slow"),
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            DiagnosticsReportSection(
+                icon = Icons.Filled.Refresh,
+                title = "Updater state",
+            ) {
+                report.updaterLines.forEach { line ->
+                    Text(
+                        L10n.t(line),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                }
+            }
+            HorizontalDivider(
+                color = NovaColors.Violet.copy(alpha = 0.22f),
+            )
+            DiagnosticsReportSection(
+                icon = Icons.Filled.Tv,
+                title = "Cast log (redacted)",
+            ) {
+                if (report.castLines.isEmpty()) {
+                    Text(
+                        L10n.t("No cast relay events recorded."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                } else {
+                    report.castLines.forEach { line ->
+                        Text(
+                            line,
+                            style = MaterialTheme.typography
+                                .bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Color(0xFF063B35).copy(alpha = 0.55f),
+                    )
                     .border(
                         1.dp,
-                        NovaColors.Violet.copy(alpha = 0.35f),
-                        RoundedCornerShape(14.dp),
+                        Color(0xFF2DD4BF).copy(alpha = 0.75f),
+                        RoundedCornerShape(16.dp),
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    if (preview.length > 1600) {
-                        preview.take(1600) + "\n\u2026"
+                    L10n.t(
+                        "Not included: passwords · " +
+                            "server address · history",
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (LocalNovaDark.current) {
+                        Color(0xFF5EEAD4)
                     } else {
-                        preview
+                        Color(0xFF0F766E)
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 14,
-                    overflow = androidx.compose.ui.text.style
-                        .TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
             }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                GradientButton(
+                    text = "Share report…",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val intent = Intent(Intent.ACTION_SEND)
+                            .apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_SUBJECT,
+                                    "Streamora diagnostics report",
+                                )
+                                putExtra(
+                                    Intent.EXTRA_TEXT, report.text,
+                                )
+                            }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(
+                                    intent,
+                                    L10n.t("Share report…"),
+                                ),
+                            )
+                        }
+                    },
+                )
+                GlassButton(
+                    text = "Copy report",
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        clipboard.setText(
+                            AnnotatedString(report.text),
+                        )
+                        NovaToast.makeText(
+                            context, "Report copied",
+                            NovaToast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+            GlassButton(
+                text = "Not now",
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onDismiss,
+            )
+            Text(
+                L10n.t(
+                    "Not now — you choose if/when it " +
+                        "leaves your phone",
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsReportSection(
+    icon: ImageVector,
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFFFF2E7E)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                L10n.t(title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+            )
+            content()
         }
     }
 }
