@@ -313,7 +313,9 @@ class EffectsEngineTest {
         // No strokes, no scroll dimming anywhere in the engine.
         assertFalse(ambient.contains("drawRoundRect"))
         assertFalse(ambient.contains("ScrollGate"))
-        assertFalse(animation.contains("ScrollGate"))
+        // v1.2.317: clock freezes while scrolling (no
+        // fade/dim — alpha maths untouched, phase resumes).
+        assertTrue(animation.contains("ScrollGate.scrolling"))
         // Soft wide beams preview-exact, no spiky rays return.
         assertTrue(ambient.contains("angle * 3.0 + uTime * 0.55"))
         assertTrue(ambient.contains("0.92 + 0.13 * beam"))

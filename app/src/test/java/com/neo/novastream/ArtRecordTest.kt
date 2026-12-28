@@ -666,7 +666,7 @@ class ArtRecordTest {
                 "ComponentsPoster.kt",
         )
         assertTrue(poster.contains(") 120 else 0"))
-        assertTrue(poster.contains("diskCacheKey(decision.pictureKey)"))
+        assertTrue(poster.contains("tmdbSizeSegment(decision.url)"))
         assertTrue(
             poster.contains("decision.placeholderCacheKey"),
         )
