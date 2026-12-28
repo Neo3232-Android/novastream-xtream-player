@@ -16,11 +16,14 @@ import kotlin.math.abs
  * are allowed.
  *
  * Banned, no exceptions: brown, olive, yellow-green,
- * muted, skin, charcoal. Colours come from the art;
- * the only transformation ever applied is the nearest
- * vivid shade of the SAME hue (warm amber renders as
- * vivid burnt orange instead of brown). No invented
- * family, no random, no steering.
+ * muted, skin, charcoal. Colours come from the art.
+ * Warm amber/gold cannot be a large panel fill at any
+ * lightness Mohammed accepts: dark is brown, lifted
+ * is mustard (his Dune screenshot, v1.2.347). Approved
+ * Art Bleed Seam (2026-12-28): warm art hue lives in
+ * the words, Play, seam and glow; the large panel is
+ * its deep plum companion. No random, no steering of
+ * the art hue itself.
  */
 enum class FeaturedTone {
     ALLOWED, BROWN, OLIVE, YELLOW_GREEN, MUTED, SKIN,
@@ -37,12 +40,23 @@ object FeaturedColorTool {
     /** Panel lightness stops for ordinary hues. */
     val panelLightness = listOf(0.20f, 0.16f, 0.13f)
 
+    /** Deep plum companion panel for warm art. */
+    val warmPanelLightness = listOf(0.16f, 0.12f, 0.09f)
+
     /**
-     * Warm hues (orange/amber/gold) render brown at
-     * ordinary panel lightness, so they render at the
-     * nearest vivid shade of the same hue instead.
+     * Companion panel hue for warm art (10..58): deep
+     * plum-magenta, varying with the art hue so Dune
+     * amber (39) lands ~308, orange ~322, gold ~294.
+     * The art hue itself is never changed where it
+     * paints vivid: words, Play, seam, glow.
      */
-    val warmPanelLightness = listOf(0.38f, 0.34f, 0.31f)
+    fun warmPanelHue(hue: Float): Float =
+        (330f - (hue - 10f).coerceIn(0f, 48f) * 0.75f)
+            .coerceIn(285f, 330f)
+
+    fun isWarmArt(color: Color): Boolean =
+        isWarm(hslOf(color).hue) &&
+            hslOf(color).saturation >= 0.07f
 
     fun hslOf(color: Color): FeaturedHsl {
         val r = color.red
@@ -119,16 +133,18 @@ object FeaturedColorTool {
     /**
      * Rendered panel stops for an art colour: same hue,
      * saturation preserved (slate stays slate, red stays
-     * red), except warm hues lift to vivid same-hue
-     * lightness so they can never render brown, and a
-     * muted-but-real colour lifts saturation only to
-     * the allowed floor, hue untouched.
+     * red), except warm hues use the deep plum companion
+     * (dark warm = brown, lifted warm = mustard; both
+     * banned by Mohammed). A muted-but-real colour lifts
+     * saturation only to the allowed floor, hue untouched.
      */
     fun panelStops(color: Color): List<Color> {
         val hsl = hslOf(color)
-        val warm = isWarm(hsl.hue)
+        val warm = isWarm(hsl.hue) &&
+            hsl.saturation >= 0.07f
+        val hue = if (warm) warmPanelHue(hsl.hue) else hsl.hue
         val sat = if (warm) {
-            hsl.saturation.coerceIn(0.72f, 0.88f)
+            0.58f
         } else {
             hsl.saturation.coerceIn(0.16f, 0.85f)
         }
@@ -138,8 +154,53 @@ object FeaturedColorTool {
             panelLightness
         }
         return lightness.map { light ->
-            Color.hsl(hsl.hue, sat, light)
+            Color.hsl(hue, sat, light)
         }
+    }
+
+    /**
+     * Art Bleed Seam (Mohammed chose B 2026-12-28,
+     * glow behind card from poster art 2026-12-29):
+     * vivid art hue for the thin seam and the ambient
+     * glow behind the card, panel companion as second
+     * glow colour. Static only: no 3D, no card motion.
+     * Coloured shadow still excluded (crash suspect).
+     */
+    fun seamColor(color: Color): Color {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) {
+            return Color.White.copy(alpha = 0.55f)
+        }
+        return Color.hsl(
+            hsl.hue,
+            hsl.saturation.coerceIn(0.55f, 0.90f),
+            0.52f,
+        )
+    }
+
+
+
+    fun bleedColors(
+        color: Color,
+        secondary: Color? = null,
+    ): List<Color> {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) {
+            return listOf(
+                Color.hsl(0f, 0f, 0.35f),
+                Color.hsl(0f, 0f, 0.20f),
+            )
+        }
+        val vivid = Color.hsl(
+            hsl.hue,
+            hsl.saturation.coerceIn(0.55f, 0.90f),
+            0.42f,
+        )
+        val companion = secondary?.takeIf {
+            isAllowedCandidate(it)
+        }?.let { seamColor(it) }
+            ?: panelStops(color).first()
+        return listOf(vivid, companion, vivid)
     }
 
     /** Every rendered stop must classify ALLOWED. */
@@ -230,11 +291,13 @@ object FeaturedColorTool {
      * as the card (Mohammed approved preview
      * 2026-12-28, Classic + Tilted): Play is a brighter
      * shade of the card family, Details/My List/heart
-     * the deep shade, both with a light same-family
-     * outline. Play lightness is capped per hue so the
-     * white label stays >= 4.6:1, but warm hues never
-     * drop below L=0.31 (below that is brown, banned).
-     * Unsampled charcoal stays neutral grey.
+     * the deep shade, both with a light outline. Play
+     * lightness is capped per hue so the white label
+     * stays >= 4.6:1. Warm art: Play keeps the vivid
+     * art hue (never below the no-brown floor), while
+     * Details/My List/heart are flat deep plum like the
+     * Art Bleed Seam panel (filled, never empty, never
+     * mustard). Unsampled charcoal stays neutral grey.
      */
     data class ButtonColors(
         val play: List<Color>,
@@ -279,9 +342,10 @@ object FeaturedColorTool {
         }
         val playEnd = maxOf(floor, playLight - 0.07f)
         val deep = if (warm) {
+            val plum = warmPanelHue(hsl.hue)
             listOf(
-                Color.hsl(hsl.hue, sat, 0.32f),
-                Color.hsl(hsl.hue, sat, 0.31f),
+                Color.hsl(plum, 0.50f, 0.19f),
+                Color.hsl(plum, 0.50f, 0.14f),
             )
         } else {
             listOf(
@@ -295,11 +359,17 @@ object FeaturedColorTool {
                 Color.hsl(hsl.hue, sat, playEnd),
             ),
             deep = deep,
-            outline = Color.hsl(
-                hsl.hue,
-                hsl.saturation.coerceIn(0.35f, 0.65f),
-                0.80f,
-            ),
+            outline = if (warm) {
+                Color.hsl(
+                    warmPanelHue(hsl.hue), 0.65f, 0.72f,
+                )
+            } else {
+                Color.hsl(
+                    hsl.hue,
+                    hsl.saturation.coerceIn(0.35f, 0.65f),
+                    0.80f,
+                )
+            },
         )
     }
 
