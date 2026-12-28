@@ -34,8 +34,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 340
-        versionName = "1.2.325"
+        versionCode = 341
+        versionName = "1.2.326"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Audit2 #48: the app ships English + Arabic only
         // (locales_config.xml); without this, ~80 library locales

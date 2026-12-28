@@ -928,14 +928,11 @@ fun SearchScreen(
             mutableStateOf<Set<String>>(emptySet())
         }
         LaunchedEffect(uiState.gridState) {
+            // Key SET, not index range: an in-window
+            // insertion keeps first/last indices identical
+            // and would starve the new card's entrance gate.
             snapshotFlow {
-                val info = uiState.gridState.layoutInfo
-                    .visibleItemsInfo
-                (info.firstOrNull()?.index ?: -1) to
-                    (info.lastOrNull()?.index ?: -1)
-            }.collect {
-                searchVisibleKeys.value = uiState.gridState
-                    .layoutInfo.visibleItemsInfo
+                uiState.gridState.layoutInfo.visibleItemsInfo
                     .mapNotNull { it.key as? String }
                     .map { key ->
                         when {
@@ -949,7 +946,7 @@ fun SearchScreen(
                             else -> key
                         }
                     }.toSet()
-            }
+            }.collect { searchVisibleKeys.value = it }
         }
         androidx.compose.runtime.CompositionLocalProvider(
             com.neo.novastream.ui.LocalEntranceVisibleKeys

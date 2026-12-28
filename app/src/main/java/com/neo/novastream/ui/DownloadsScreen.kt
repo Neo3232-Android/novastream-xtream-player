@@ -1598,18 +1598,14 @@ L10n.date(entry.createdAt),
                     mutableStateOf<Set<String>>(emptySet())
                 }
                 LaunchedEffect(downloadsGridState) {
+                    // Key SET, not index range (in-window
+                    // insertion would starve entrance gate).
                     androidx.compose.runtime.snapshotFlow {
-                        val info = downloadsGridState
-                            .layoutInfo.visibleItemsInfo
-                        (info.firstOrNull()?.index ?: -1) to
-                            (info.lastOrNull()?.index ?: -1)
-                    }.collect {
-                        downloadsVisibleKeys.value =
-                            downloadsGridState.layoutInfo
-                                .visibleItemsInfo
-                                .mapNotNull { it.key as? String }
-                                .toSet()
-                    }
+                        downloadsGridState.layoutInfo
+                            .visibleItemsInfo
+                            .mapNotNull { it.key as? String }
+                            .toSet()
+                    }.collect { downloadsVisibleKeys.value = it }
                 }
                 CompositionLocalProvider(
                     com.neo.novastream.ui

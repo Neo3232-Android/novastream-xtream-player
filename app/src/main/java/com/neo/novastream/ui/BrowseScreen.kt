@@ -1042,17 +1042,16 @@ fun BrowseScreen(
             }
             val staggeredVisibleKeys = scroll.visibleKeys
             LaunchedEffect(staggeredState) {
-                // Publish only when visible index range
-                // changes, not every layout frame (120Hz).
+                // Emit the key SET, not the index range:
+                // a catalog refresh inserting a title into
+                // the visible window keeps first/last indices
+                // identical, so a range-only flow never
+                // republishes and the new card's entrance
+                // gate starves frozen-tilted until timeout.
                 snapshotFlow {
-                    val info = staggeredState.layoutInfo.visibleItemsInfo
-                    (info.firstOrNull()?.index ?: -1) to
-                        (info.lastOrNull()?.index ?: -1)
-                }.collect {
-                    staggeredVisibleKeys.value = staggeredState.layoutInfo
-                        .visibleItemsInfo
+                    staggeredState.layoutInfo.visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }
+                }.collect { staggeredVisibleKeys.value = it }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
@@ -1121,17 +1120,16 @@ fun BrowseScreen(
             }
             val gridVisibleKeys = scroll.visibleKeys
             LaunchedEffect(gridState) {
-                // Publish only when visible index range
-                // changes, not every layout frame (120Hz).
+                // Emit the key SET, not the index range:
+                // a catalog refresh inserting a title into
+                // the visible window keeps first/last indices
+                // identical, so a range-only flow never
+                // republishes and the new card's entrance
+                // gate starves frozen-tilted until timeout.
                 snapshotFlow {
-                    val info = gridState.layoutInfo.visibleItemsInfo
-                    (info.firstOrNull()?.index ?: -1) to
-                        (info.lastOrNull()?.index ?: -1)
-                }.collect {
-                    gridVisibleKeys.value = gridState.layoutInfo
-                        .visibleItemsInfo
+                    gridState.layoutInfo.visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }
+                }.collect { gridVisibleKeys.value = it }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
@@ -1185,17 +1183,16 @@ fun BrowseScreen(
             }
             val listVisibleKeys = scroll.visibleKeys
             LaunchedEffect(listState) {
-                // Publish only when visible index range
-                // changes, not every layout frame (120Hz).
+                // Emit the key SET, not the index range:
+                // a catalog refresh inserting a title into
+                // the visible window keeps first/last indices
+                // identical, so a range-only flow never
+                // republishes and the new card's entrance
+                // gate starves frozen-tilted until timeout.
                 snapshotFlow {
-                    val info = listState.layoutInfo.visibleItemsInfo
-                    (info.firstOrNull()?.index ?: -1) to
-                        (info.lastOrNull()?.index ?: -1)
-                }.collect {
-                    listVisibleKeys.value = listState.layoutInfo
-                        .visibleItemsInfo
+                    listState.layoutInfo.visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
-                }
+                }.collect { listVisibleKeys.value = it }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides

@@ -39,4 +39,23 @@ class V231VisibleEntryAnimationTest {
         assertTrue(browse.contains("visibleItemsInfo"))
         assertTrue(browse.contains("LocalEntranceVisibleKeys provides"))
     }
+
+    @Test
+    fun publishersEmitKeySetsNotIndexRanges() {
+        // v1.2.326: refresh inserting a title into the
+        // visible window keeps first/last indices identical;
+        // an index-range flow never republishes and the new
+        // card froze tilted until the 3s gate timeout.
+        for (path in listOf(
+            "app/src/main/java/com/neo/novastream/ui/BrowseScreen.kt",
+            "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+            "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+        )) {
+            val s = src(path)
+            assertFalse(
+                path,
+                s.contains("firstOrNull()?.index ?: -1) to"),
+            )
+        }
+    }
 }
