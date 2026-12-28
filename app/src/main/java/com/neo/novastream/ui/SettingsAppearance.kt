@@ -385,8 +385,9 @@ private fun FeaturedStyleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Mini preview matching approved preview: Classic dark
-        // full-width panel; Tilted ghost sides + sampled colour.
+        // Mini preview: Classic full-width, Tilted ghost
+        // sides; both sampled art colour (Mohammed
+        // 2026-12-28 Classic info/words/buttons like Tilted).
         Box(
             modifier = Modifier
                 .width(100.dp)
@@ -415,19 +416,15 @@ private fun FeaturedStyleRow(
                     .align(Alignment.Center)
                     .width(if (classic) 92.dp else 68.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        if (classic) Color(0xFF0B1020)
-                        else Color(0xFF991B1B),
-                    ),
+                    .background(Color(0xFF7F1D1D)),
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(31.dp).background(
                         Brush.linearGradient(
-                            if (classic) {
-                                listOf(Color(0xFFD6B48C), Color(0xFF6B4A2F))
-                            } else {
-                                listOf(Color(0xFFDC2626), Color(0xFF450A0A))
-                            },
+                            listOf(
+                                Color(0xFFDC2626),
+                                Color(0xFF450A0A),
+                            ),
                         ),
                     ),
                 )
@@ -435,7 +432,7 @@ private fun FeaturedStyleRow(
                     Box(
                         Modifier.width(46.dp).height(6.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color.White),
+                            .background(Color(0xFFFECDD3)),
                     )
                     SpacerHeight(5.dp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -444,8 +441,11 @@ private fun FeaturedStyleRow(
                                 Modifier.width(20.dp).height(10.dp)
                                     .clip(RoundedCornerShape(50))
                                     .background(
-                                        if (it == 0) NovaColors.Magenta
-                                        else Color.White.copy(alpha = 0.28f),
+                                        if (it == 0) {
+                                            Color(0xFFDC2626)
+                                        } else {
+                                            Color(0xFF450A0A)
+                                        },
                                     ),
                             )
                         }

@@ -212,6 +212,97 @@ object FeaturedColorTool {
         return listOfNotNull(vivid)
     }
 
+    /** WCAG contrast of white text on [color]. */
+    fun whiteContrast(color: Color): Float {
+        fun lin(c: Float): Float =
+            if (c <= 0.03928f) c / 12.92f
+            else Math.pow(
+                ((c + 0.055f) / 1.055f).toDouble(), 2.4,
+            ).toFloat()
+        val lum = 0.2126f * lin(color.red) +
+            0.7152f * lin(color.green) +
+            0.0722f * lin(color.blue)
+        return 1.05f / (lum + 0.05f)
+    }
+
+    /**
+     * Featured button colours from the same art colour
+     * as the card (Mohammed approved preview
+     * 2026-12-28, Classic + Tilted): Play is a brighter
+     * shade of the card family, Details/My List/heart
+     * the deep shade, both with a light same-family
+     * outline. Play lightness is capped per hue so the
+     * white label stays >= 4.6:1, but warm hues never
+     * drop below L=0.31 (below that is brown, banned).
+     * Unsampled charcoal stays neutral grey.
+     */
+    data class ButtonColors(
+        val play: List<Color>,
+        val deep: List<Color>,
+        val outline: Color,
+    )
+
+    fun buttonColors(color: Color): ButtonColors {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) {
+            return ButtonColors(
+                play = listOf(
+                    Color.hsl(0f, 0f, 0.30f),
+                    Color.hsl(0f, 0f, 0.22f),
+                ),
+                deep = listOf(
+                    Color.hsl(0f, 0f, 0.15f),
+                    Color.hsl(0f, 0f, 0.11f),
+                ),
+                outline = Color.White.copy(alpha = 0.55f),
+            )
+        }
+        val warm = isWarm(hsl.hue)
+        // Yellow-leaning warm hues cap saturation lower:
+        // at the L=0.31 no-brown floor, vivid yellow
+        // cannot reach 4.5:1 white contrast otherwise.
+        val sat = if (warm && hsl.hue >= 48f) {
+            hsl.saturation.coerceIn(0.40f, 0.50f)
+        } else if (warm) {
+            hsl.saturation.coerceIn(0.55f, 0.72f)
+        } else {
+            hsl.saturation.coerceIn(0.35f, 0.85f)
+        }
+        val floor = if (warm) 0.31f else 0.20f
+        var playLight = 0.46f
+        while (playLight > floor &&
+            whiteContrast(
+                Color.hsl(hsl.hue, sat, playLight),
+            ) < 4.6f
+        ) {
+            playLight -= 0.01f
+        }
+        val playEnd = maxOf(floor, playLight - 0.07f)
+        val deep = if (warm) {
+            listOf(
+                Color.hsl(hsl.hue, sat, 0.32f),
+                Color.hsl(hsl.hue, sat, 0.31f),
+            )
+        } else {
+            listOf(
+                Color.hsl(hsl.hue, sat, 0.15f),
+                Color.hsl(hsl.hue, sat, 0.11f),
+            )
+        }
+        return ButtonColors(
+            play = listOf(
+                Color.hsl(hsl.hue, sat, playLight),
+                Color.hsl(hsl.hue, sat, playEnd),
+            ),
+            deep = deep,
+            outline = Color.hsl(
+                hsl.hue,
+                hsl.saturation.coerceIn(0.35f, 0.65f),
+                0.80f,
+            ),
+        )
+    }
+
     /** 30-degree family bucket; duplicates are family
      * repeats, not just identical hues. */
     fun familyOf(color: Color): Int =

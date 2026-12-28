@@ -169,6 +169,70 @@ class FeaturedColorToolTest {
     }
 
     @Test
+    fun `buttons match card colour readable never brown`() {
+        // Mohammed approved preview 2026-12-28: Classic +
+        // Tilted Play brighter card shade, Details/My
+        // List deep shade + light outline, white label.
+        val cases = listOf(
+            hex(0xFFA81014), // Proxies red
+            hex(0xFFD0962B), // Dune amber
+            hex(0xFF475B6E), // slate
+            Color.hsl(160f, 0.7f, 0.4f),
+            Color.hsl(220f, 0.7f, 0.4f),
+            Color.hsl(285f, 0.7f, 0.4f),
+            Color.hsl(55f, 0.85f, 0.45f), // hard warm yellow
+        )
+        cases.forEach { art ->
+            val buttons = FeaturedColorTool.buttonColors(art)
+            val artHue = FeaturedColorTool.hslOf(art).hue
+            (buttons.play + buttons.deep).forEach { stop ->
+                assertTrue(
+                    "hue drift $art -> $stop",
+                    hueDistance(
+                        FeaturedColorTool.hslOf(stop).hue, artHue,
+                    ) <= 3f,
+                )
+                assertEquals(
+                    FeaturedTone.ALLOWED,
+                    FeaturedColorTool.classify(stop),
+                )
+            }
+            buttons.play.forEach { stop ->
+                assertTrue(
+                    "white on Play $stop contrast " +
+                        FeaturedColorTool.whiteContrast(stop),
+                    FeaturedColorTool.whiteContrast(stop) >= 4.5f,
+                )
+            }
+            buttons.deep.forEach { stop ->
+                assertTrue(
+                    FeaturedColorTool.whiteContrast(stop) >= 4.5f,
+                )
+            }
+            // Play brighter than deep, outline light.
+            assertTrue(
+                FeaturedColorTool.hslOf(buttons.play[0])
+                    .lightness >
+                    FeaturedColorTool.hslOf(buttons.deep[0])
+                        .lightness,
+            )
+            assertTrue(
+                FeaturedColorTool.hslOf(buttons.outline)
+                    .lightness >= 0.7f,
+            )
+        }
+        // Unsampled charcoal: neutral, never invented hue.
+        val grey = FeaturedColorTool.buttonColors(
+            Color.hsl(0f, 0f, 0.13f),
+        )
+        (grey.play + grey.deep).forEach {
+            assertTrue(
+                FeaturedColorTool.hslOf(it).saturation < 0.07f,
+            )
+        }
+    }
+
+    @Test
     fun `whole list unique families from real colours`() {
         // Dune amber, Proxies red, Law & Order red-glow
         // dominant with slate next, plus blue/violet.

@@ -225,7 +225,7 @@ class EffectsEngineTest {
         // Infinite loop + shorter card + fitted Play.
         assertTrue(hero.contains("loopCycles"))
         assertTrue(hero.contains("Math.floorMod(page, items.size)"))
-        assertTrue(hero.contains("aspectRatio(16f / 9f)") && hero.contains("richMid") && hero.contains("Info sits BELOW the art"))
+        assertTrue(hero.contains("aspectRatio(16f / 9f)") && hero.contains("buttonColors") && hero.contains("deepButtonBrush") && hero.contains("Info sits BELOW the art"))
         // Home-stutter fix v1.2.300: unique-colour search
         // off Main + coalesced, animated colour read only
         // in draw phase (never recomposes the page).

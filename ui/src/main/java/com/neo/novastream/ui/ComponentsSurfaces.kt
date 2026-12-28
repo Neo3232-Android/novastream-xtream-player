@@ -631,17 +631,42 @@ fun GradientButton(
     // Downloads approved low pill (v1.2.169): 36dp there,
     // default 50dp everywhere else unchanged.
     minHeight: Dp = 50.dp,
+    // Featured art-colour buttons (Mohammed 2026-12-28):
+    // null = exact current accent fill, no outline.
+    fillBrush: Brush? = null,
+    borderBrush: Brush? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
+    val fill = fillBrush
+    val border = borderBrush
     val label = L10n.t(text)
     val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
             .then(
-                if (enabled) Modifier.classicButton(shape, primary = true, deepPrimary = deepGradient)
-                else Modifier.clip(shape).background(Color.DarkGray)
+                when {
+                    !enabled -> Modifier.clip(shape)
+                        .background(Color.DarkGray)
+                    fill != null -> Modifier
+                        .shadow(4.dp, shape, clip = false)
+                        .clip(shape)
+                        .background(fill)
+                        .then(
+                            if (border != null) {
+                                Modifier.border(
+                                    1.dp, border, shape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                    else -> Modifier.classicButton(
+                        shape, primary = true,
+                        deepPrimary = deepGradient,
+                    )
+                }
             )
             .novaFocusRing(shape)
             .semantics(mergeDescendants = true) {
@@ -856,15 +881,40 @@ fun GlassButton(
     // (default token height made Details taller than its
     // neighbours, breaking the row spacing).
     minHeight: Dp = NovaTokens.ButtonMinHeight,
+    // Featured art-colour buttons (Mohammed 2026-12-28):
+    // null = exact current glass fill/outline/text.
+    fillBrush: Brush? = null,
+    borderBrush: Brush? = null,
+    contentColor: Color? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(50)
+    val fill = fillBrush
+    val border = borderBrush
     val dark = LocalNovaDark.current
     val largeFont = rememberLargeFont()
     Box(
         modifier = modifier
             .pressBounce(interaction, 0.96f)
-            .classicButton(shape, dark, neonGlow = neonGlow)
+            .then(
+                if (fill != null) {
+                    Modifier.clip(shape)
+                        .background(fill)
+                        .then(
+                            if (border != null) {
+                                Modifier.border(
+                                    1.dp, border, shape,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                } else {
+                    Modifier.classicButton(
+                        shape, dark, neonGlow = neonGlow,
+                    )
+                }
+            )
             .novaFocusRing(shape)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -883,12 +933,13 @@ fun GlassButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(if (small) 17.dp else 20.dp))
+                Icon(icon, contentDescription = null, tint = contentColor ?: MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(if (small) 17.dp else 20.dp))
                 Spacer(Modifier.width(if (compact) 4.dp else if (small) 6.dp else 8.dp))
             }
             Text(
                 L10n.t(text),
-                color = MaterialTheme.colorScheme.onSurface.copy(
+                color = (contentColor
+                    ?: MaterialTheme.colorScheme.onSurface).copy(
                     alpha = if (enabled) 1f else 0.45f,
                 ),
                 style = (if (small) {

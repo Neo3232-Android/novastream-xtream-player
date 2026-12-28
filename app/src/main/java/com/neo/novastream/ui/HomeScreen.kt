@@ -1014,7 +1014,7 @@ fun HomeScreen(
                                                         .FeaturedCardStyle
                                                         .CLASSIC
                                                 ) {
-                                                    116f + 50f * fontScale
+                                                    102f + 66f * fontScale
                                                 } else {
                                                     90f + 62f * fontScale
                                                 }

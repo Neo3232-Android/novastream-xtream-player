@@ -1253,8 +1253,10 @@ fun HeroCarousel(
                 },
         )
     }
-    LaunchedEffect(itemsKey, classic) {
-        if (classic) return@LaunchedEffect
+    // Classic samples too (Mohammed 2026-12-28): its
+    // info background, words and buttons now extract
+    // the art colour exactly like Tilted.
+    LaunchedEffect(itemsKey) {
         snapshotFlow { sampledPalettes.toMap() }
             .collectLatest { sampled ->
                 if (sampled.isEmpty()) return@collectLatest
@@ -1343,44 +1345,47 @@ fun HeroCarousel(
                 )
             }
             val (auroraStops, auroraText, auroraOutline) = aurora
-            val richMid = auroraStops[1]
-            val infoTextBrush = remember(auroraText, classic) {
-                if (classic) {
-                    Brush.linearGradient(
-                        listOf(Color.White, Color.White),
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White,
-                            auroraText.first,
-                            auroraText.second,
-                        ),
-                    )
-                }
+            // Words extract the art colour in BOTH styles
+            // (Mohammed approved preview 2026-12-28:
+            // Classic words like Tilted).
+            val infoTextBrush = remember(auroraText) {
+                Brush.linearGradient(
+                    listOf(
+                        Color.White,
+                        auroraText.first,
+                        auroraText.second,
+                    ),
+                )
             }
-            val metaTextBrush = remember(auroraText, classic) {
-                if (classic) {
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.88f),
-                            Color.White.copy(alpha = 0.88f),
-                        ),
-                    )
-                } else {
-                    Brush.linearGradient(
-                        listOf(auroraText.first, auroraText.second),
-                    )
-                }
+            val metaTextBrush = remember(auroraText) {
+                Brush.linearGradient(
+                    listOf(auroraText.first, auroraText.second),
+                )
             }
-            val outlineBrush = remember(auroraOutline, classic) {
-                if (classic) {
-                    Brush.linearGradient(
-                        listOf(Color.Transparent, Color.Transparent),
-                    )
-                } else {
-                    Brush.linearGradient(auroraOutline)
-                }
+            val outlineBrush = remember(auroraOutline) {
+                Brush.linearGradient(auroraOutline)
+            }
+            // Buttons match the title card colour in both
+            // styles: Play brighter shade, Details/My
+            // List/heart deep shade + light outline.
+            val buttonColors = remember(artPalette) {
+                FeaturedColorTool.buttonColors(
+                    artPalette.primary,
+                )
+            }
+            val playButtonBrush = remember(buttonColors) {
+                Brush.horizontalGradient(buttonColors.play)
+            }
+            val deepButtonBrush = remember(buttonColors) {
+                Brush.horizontalGradient(buttonColors.deep)
+            }
+            val buttonBorderBrush = remember(buttonColors) {
+                Brush.horizontalGradient(
+                    listOf(
+                        buttonColors.outline,
+                        buttonColors.outline,
+                    ),
+                )
             }
             val borderBrush = remember(
                 NovaColors.Magenta, NovaColors.Violet,
@@ -1405,16 +1410,10 @@ fun HeroCarousel(
                     var brush: Brush? = null
                 }
             }
-            val classicPanelBrush = remember {
-                Brush.linearGradient(
-                    listOf(
-                        Color(0xFF11162B),
-                        Color(0xFF070B18),
-                    ),
-                )
-            }
             fun panelBrush(): Brush {
-                if (classic) return classicPanelBrush
+                // Classic info background extracts the art
+                // colour like Tilted (Mohammed 2026-12-28);
+                // the old fixed navy panel is gone.
                 val primary = infoColorState.value
                 val secondary = artPalette.secondary
                 val cached = panelBrushCache.brush
@@ -1600,10 +1599,7 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
-                                onArtColor = if (classic) {
-                                    null
-                                } else {
-                                    { palette ->
+                                onArtColor = { palette ->
                                     val key = "${item.type}_${item.id}"
                                     if (sampledPalettes[key] != palette) {
                                         sampledPalettes[key] = palette
@@ -1611,7 +1607,6 @@ fun HeroCarousel(
                                         // before assignment lands
                                         // still keeps the sample.
                                         colorCache.sampled[key] = palette
-                                    }
                                     }
                                 },
                             )
@@ -1650,12 +1645,11 @@ fun HeroCarousel(
                         .fillMaxWidth()
                         .padding(
                             start = 20.dp, end = 20.dp,
-                            top = if (classic) 18.dp else 12.dp,
+                            top = 12.dp,
                             bottom = if (classic) 20.dp else 16.dp,
                         ),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        if (!classic) {
                         FeaturedGradientText(
                             L10n.t(
                                 when (item.type) {
@@ -1671,7 +1665,6 @@ fun HeroCarousel(
                             letterSpacing = if (L10n.arabic) 0.sp else 1.2.sp,
                         )
                         Spacer(Modifier.height(2.dp))
-                        }
                         // One-line smaller title (Mohammed:
                         // no reserved second line): shrink-to-
                         // fit, never wraps, card stays short.
@@ -1701,7 +1694,7 @@ fun HeroCarousel(
                             outlineBrush = outlineBrush,
                             outlineWidth = 4f,
                         )
-                        Spacer(Modifier.height(if (classic) 10.dp else 4.dp))
+                        Spacer(Modifier.height(if (classic) 6.dp else 4.dp))
                         Row(
                             modifier = Modifier.heightIn(min = 22.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1738,7 +1731,7 @@ fun HeroCarousel(
                                 .joinToString(
                                     if (classic) " / " else " · ",
                                 ) {
-                                    if (classic) it else it.uppercase()
+                                    it.uppercase()
                                 }
                             if (genres.isNotBlank()) {
                                 OneRowShrinkText(
@@ -1749,7 +1742,7 @@ fun HeroCarousel(
                                             fontWeight =
                                                 FontWeight.Bold,
                                             letterSpacing =
-                                                if (classic || L10n.arabic) {
+                                                if (L10n.arabic) {
                                                     0.sp
                                                 } else {
                                                     0.4.sp
@@ -1762,7 +1755,7 @@ fun HeroCarousel(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(if (classic) 16.dp else 8.dp))
+                        Spacer(Modifier.height(if (classic) 10.dp else 8.dp))
                         // Equal spacing + equal heights:
                         // Play/Details share weight, heart is
                         // the same 48dp height, 10dp gaps.
@@ -1789,6 +1782,8 @@ fun HeroCarousel(
                                 glowingIcon = true,
                                 glowingIconScale = 0.56f,
                                 minHeight = if (classic) 52.dp else 48.dp,
+                                fillBrush = playButtonBrush,
+                                borderBrush = buttonBorderBrush,
                             )
                             GlassButton(
                                 text = L10n.t("Details"),
@@ -1801,6 +1796,9 @@ fun HeroCarousel(
                                 modifier = Modifier.weight(1f),
                                 compact = true,
                                 minHeight = if (classic) 52.dp else 48.dp,
+                                fillBrush = deepButtonBrush,
+                                borderBrush = buttonBorderBrush,
+                                contentColor = Color.White,
                             )
                             if (classic) {
                                 GlassButton(
@@ -1814,16 +1812,19 @@ fun HeroCarousel(
                                     modifier = Modifier.weight(1.15f),
                                     compact = true,
                                     minHeight = 52.dp,
+                                    fillBrush = deepButtonBrush,
+                                    borderBrush = buttonBorderBrush,
+                                    contentColor = Color.White,
                                 )
                             } else {
                             Box(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(richMid)
+                                    .background(deepButtonBrush)
                                     .border(
-                                        1.2.dp,
-                                        NovaColors.Magenta,
+                                        1.dp,
+                                        buttonBorderBrush,
                                         CircleShape,
                                     )
                                     .semantics {
@@ -1841,7 +1842,7 @@ fun HeroCarousel(
                                     },
                                     contentDescription = null,
                                     tint = if (isInMyList(item)) {
-                                        NovaColors.Magenta
+                                        buttonColors.outline
                                     } else {
                                         Color.White
                                     },
