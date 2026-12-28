@@ -457,6 +457,19 @@ def check_settings_registry(changed):
         fail("settings registry: ViewerSettings fields not "
              f"classified: {sorted(unclassified)}")
 
+
+def check_workflow_scripts():
+    """emulator-runner script: is sh -c single-line; a YAML
+    block scalar truncates to its first line (v1.2.339/340)."""
+    wf = ROOT / ".github" / "workflows" / "android.yml"
+    if not wf.exists():
+        return
+    for i, line in enumerate(
+            wf.read_text(errors="ignore").splitlines(), 1):
+        if re.match(r"\s+script:\s*[|>]", line):
+            fail(f"workflow android.yml:{i} emulator script must "
+                 "be one line, not a block scalar")
+
 # ---------------------------------------------------------------- main audit
 def audit(changed, diff):
     kt_changed = [f for f in changed if f.endswith(".kt") and (ROOT / f).exists()]
@@ -475,6 +488,7 @@ def audit(changed, diff):
     print(f"kotlin files parsed: {len(kt_changed)}, regexes compiled: {regex_count}")
 
     check_settings_registry(changed)
+    check_workflow_scripts()
     rel = relevant_tests(changed, test_files)
     check_guard_sync(diff, changed, test_files, rel)
     print("relevant tests touched/referencing changed code:")

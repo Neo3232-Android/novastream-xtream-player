@@ -703,12 +703,9 @@ jobs:
           # On failure dump logcat into the job log: a process
           # crash (status -1, v1.2.337/338) otherwise leaves no
           # stack anywhere once artifacts are deleted to 0.
-          script: |
-            ./gradlew :app:connectedDebugAndroidTest --stacktrace || {
-              echo "=== adb logcat (crash diagnosis) ==="
-              adb logcat -d -t 800 || true
-              exit 1
-            }
+          # emulator-runner runs script via sh -c ONE line:
+          # a multiline block silently truncates (v1.2.339/340).
+          script: ./gradlew :app:connectedDebugAndroidTest --stacktrace || (adb logcat -d -t 800; exit 1)
 
       # Diagnose in the log itself: the ship helper deletes
       # artifacts to 0, so a failure that only lives in the
