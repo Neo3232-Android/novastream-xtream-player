@@ -287,7 +287,7 @@ class BridgeTest {
                 continueWatching = listOf(remoteContinue),
                 downloads = listOf(remoteDownload),
                 settings = AppSettings(themePack = "Aurora", parentalPinHash = "remote-pin"),
-                viewerSettings = ViewerSettings(accent = "cyan"),
+                viewerSettings = ViewerSettings(accent = "teal"),
                 deviceId = "device-b",
             ),
             BridgeLocalState(enabled = true, deviceId = "device-b"),
@@ -314,7 +314,7 @@ class BridgeTest {
         assertEquals(1, applied.continueWatching.size)
         assertEquals(2_000_000L, applied.continueWatching.single().positionMs)
         assertEquals("Aurora", applied.globalSettings.themePack)
-        assertEquals("cyan", applied.viewers.single().settings.accent)
+        assertEquals("teal", applied.viewers.single().settings.accent)
         assertEquals("local-pin", applied.globalSettings.parentalPinHash)
         // Downloads are local-only and byte-for-byte untouched.
         assertEquals(listOf(localDownload), applied.downloads)

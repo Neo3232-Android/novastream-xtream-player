@@ -256,7 +256,7 @@ class V227AuditATest {
             id = "remote-kid", serverProfileId = "remote-profile",
             name = "Kid", maturity = ViewerMaturity.KIDS,
             isDefault = false,
-            settings = ViewerSettings(accent = "cyan"),
+            settings = ViewerSettings(accent = "teal"),
             syncId = "11111111-1111-1111-1111-111111111111",
         )
         val remote = BridgeSync.prepareLocal(
@@ -286,7 +286,7 @@ class V227AuditATest {
         assertEquals("profile-1", kid.serverProfileId)
         assertEquals(ViewerMaturity.KIDS, kid.maturity)
         assertEquals(remoteViewer.syncId, kid.syncId)
-        assertEquals("cyan", kid.settings.accent)
+        assertEquals("teal", kid.settings.accent)
         // The kid's favorite lands on the kid, not the default.
         assertEquals(kid.id, applied.favorites.single().viewerId)
         // Default viewer untouched.
