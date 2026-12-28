@@ -567,13 +567,21 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: novastream-release-apk
-          # Mapping rides along so the ship script can keep
-          # it locally for deobfuscating crash stacks; the
-          # artifact is deleted right after shipping.
-          path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/mapping/release/mapping.txt
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+          retention-days: 1
+
+      # Separate artifact: adding mapping.txt to the APK
+      # artifact changed its internal paths and broke the
+      # emulator smoke install (v1.2.353 first CI run).
+      # Ship script keeps it locally for deobfuscating
+      # crash stacks; artifacts are deleted after shipping.
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: novastream-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: ignore
           retention-days: 1
 
       # Audit1 #10: never leave the decoded keystore on the runner.
