@@ -73,19 +73,19 @@ class FeaturedSequencePickerTest {
     fun `duplicate spends next real art colour`() {
         val (choices, hues) = featuredUniqueAssignment(
             listOf(
-                listOf(candidate(350f, 1f), candidate(190f, 0.45f)),
+                listOf(candidate(350f, 1f), candidate(80f, 0.45f)),
                 listOf(candidate(210f, 1f), candidate(285f, 0.45f)),
                 listOf(candidate(160f, 1f), candidate(320f, 0.4f)),
-                listOf(candidate(350f, 1f), candidate(230f, 0.45f)),
-                listOf(candidate(210f, 1f), candidate(285f, 0.4f)),
+                listOf(candidate(350f, 1f), candidate(45f, 0.45f)),
+                listOf(candidate(210f, 1f), candidate(120f, 0.4f)),
                 listOf(candidate(285f, 1f), candidate(190f, 0.4f)),
             ),
         )
         // Every chosen hue is a hue that poster offered.
         val offered = listOf(
-            listOf(350f, 190f), listOf(210f, 285f),
-            listOf(160f, 320f), listOf(350f, 230f),
-            listOf(210f, 285f), listOf(285f, 190f),
+            listOf(350f, 80f), listOf(210f, 285f),
+            listOf(160f, 320f), listOf(350f, 45f),
+            listOf(210f, 120f), listOf(285f, 190f),
         )
         hues.forEachIndexed { i, hue ->
             assertTrue(offered[i].any { distance(it, hue) <= 6f })
@@ -131,7 +131,7 @@ class FeaturedSequencePickerTest {
             listOf(candidate(358f, 1f), candidate(190f, 0.4f)),
             listOf(candidate(25f, 0.80f, 0.45f, 1f)),
             listOf(candidate(120f, 0.60f, 0.35f, 1f)),
-            listOf(candidate(175f, 1f)),
+            listOf(candidate(150f, 1f)),
             listOf(candidate(220f, 1f)),
             listOf(candidate(285f, 1f)),
         )

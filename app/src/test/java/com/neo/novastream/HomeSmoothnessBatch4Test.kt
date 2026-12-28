@@ -60,12 +60,11 @@ class HomeSmoothnessBatch4Test {
         )
         assertTrue(poster.contains("fun sampleFrom("))
         assertTrue(poster.contains("canvas.drawBitmap("))
-        // Full copy only behind the empty-sample fallback.
-        assertTrue(
-            poster.contains(
-                "pixels.all { android.graphics.Color.alpha(it) == 0 }",
-            ),
-        )
+        // Hardware bitmaps copy to software first: drawing
+        // them into a software canvas throws on many
+        // devices and silently lost the art colour.
+        assertTrue(poster.contains("Bitmap.Config.HARDWARE"))
+        assertTrue(poster.contains("sampledColorInFlight"))
         assertFalse(poster.contains("createScaledBitmap(\n            software"))
     }
 
