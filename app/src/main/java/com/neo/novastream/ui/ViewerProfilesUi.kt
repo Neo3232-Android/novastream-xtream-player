@@ -50,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -78,39 +77,6 @@ import com.neo.novastream.data.ViewerProfiles
  * bounce every button already has.
  */
 
-private fun avatarGradient(avatar: String): Brush = when (avatar) {
-    "bolt" -> Brush.linearGradient(
-        listOf(Color(0xFFF59E0B), Color(0xFFEC4899)),
-    )
-    "heart" -> Brush.linearGradient(
-        listOf(Color(0xFFF43F5E), Color(0xFF8B5CF6)),
-    )
-    "movie" -> Brush.linearGradient(
-        listOf(Color(0xFF6366F1), Color(0xFF06B6D4)),
-    )
-    "tv" -> Brush.linearGradient(
-        listOf(Color(0xFF0EA5E9), Color(0xFF22C55E)),
-    )
-    "music" -> Brush.linearGradient(
-        listOf(Color(0xFFA855F7), Color(0xFFEC4899)),
-    )
-    "sport" -> Brush.linearGradient(
-        listOf(Color(0xFF22C55E), Color(0xFF84CC16)),
-    )
-    "moon" -> Brush.linearGradient(
-        listOf(Color(0xFF312E81), Color(0xFF7C3AED)),
-    )
-    "kids" -> Brush.linearGradient(
-        listOf(Color(0xFFFBBF24), Color(0xFFFB7185)),
-    )
-    "play" -> Brush.linearGradient(
-        listOf(Color(0xFF06B6D4), Color(0xFF3B82F6)),
-    )
-    else -> Brush.linearGradient(
-        listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE)),
-    )
-}
-
 private fun avatarIcon(avatar: String): ImageVector = when (avatar) {
     "bolt" -> Icons.Filled.Bolt
     "heart" -> Icons.Filled.Favorite
@@ -130,7 +96,9 @@ fun maturityLabel(maturity: ViewerMaturity): String = when (maturity) {
     ViewerMaturity.ADULT -> "Adult"
 }
 
-/** Gradient avatar disc with the viewer's symbol. */
+/** Accent-gradient avatar disc (Mohammed option B
+ * 2026-12-28: every avatar follows the accent, only
+ * the icon differs per viewer). */
 @Composable
 fun ViewerAvatar(
     viewer: ViewerProfile?,
@@ -150,7 +118,7 @@ fun ViewerAvatar(
                 },
             )
             .clip(CircleShape)
-            .background(avatarGradient(viewer?.avatar ?: ViewerAvatars.DEFAULT)),
+            .background(NovaColors.accentGradientContrastSafe),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -324,7 +292,7 @@ fun ViewerSwitcherDialog(
                                     modifier = Modifier
                                         .size(24.dp)
                                         .clip(CircleShape)
-                                        .background(NovaColors.accentGradient),
+                                        .background(NovaColors.accentGradientContrastSafe),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
