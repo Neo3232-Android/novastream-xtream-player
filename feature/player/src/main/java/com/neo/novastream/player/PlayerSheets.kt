@@ -1,6 +1,7 @@
 package com.neo.novastream.player
 
 import com.neo.novastream.ui.L10n
+import com.neo.novastream.ui.LocalEffectiveFontScale
 
 import android.app.Activity
 import android.app.PictureInPictureParams
@@ -309,7 +310,9 @@ fun SheetOption(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = NovaColors.TextSecondary,
-                    maxLines = 1,
+                    maxLines = if (
+                        LocalEffectiveFontScale.current >= 1.3f
+                    ) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -970,9 +973,15 @@ fun PlayerSheet(
             modifier = Modifier
                 .popEntrance(50L)
                 .fillMaxWidth()
+                .heightIn(
+                    max = (
+                        androidx.compose.ui.platform
+                            .LocalConfiguration.current
+                            .screenHeightDp * 0.92f
+                        ).dp,
+                )
                 .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 10.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(horizontal = 22.dp, vertical = 10.dp),
         ) {
             Box {
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -985,7 +994,13 @@ fun PlayerSheet(
                 ) { title() }
             }
             Spacer(Modifier.height(10.dp))
-            text()
+            // D fitting: only the body scrolls; title and the
+            // confirm row stay pinned on-screen.
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) { text() }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,

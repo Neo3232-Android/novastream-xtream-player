@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -277,6 +280,8 @@ fun NovaDialog(
 ) {
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(30.dp)
+    val screenHeightDp = androidx.compose.ui.platform
+        .LocalConfiguration.current.screenHeightDp
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = DialogProperties(
@@ -292,6 +297,8 @@ fun NovaDialog(
             modifier = Modifier
                 .popEntrance()
                 .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .heightIn(max = (screenHeightDp * 0.92f).dp)
                 .padding(horizontal = 22.dp)
                 .shadow(20.dp, shape, clip = false)
                 .clip(shape)
@@ -363,7 +370,15 @@ fun NovaDialog(
                         .background(NovaColors.accentGradient),
                 )
                 Spacer(Modifier.height(14.dp))
-                content()
+                // D fitting: content scrolls inside the capped
+                // shell; header + buttons stay pinned on-screen
+                // at 160% font / landscape. Inner bounded
+                // scrollers (heightIn max) nest safely.
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                ) { content() }
                 Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
