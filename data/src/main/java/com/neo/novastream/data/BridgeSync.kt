@@ -488,7 +488,9 @@ object BridgeSync {
         }
         // Old peer record: indigo with no marker is the old
         // default, not an explicit choice — migrate it instead
-        // of inheriting this device's marker=1.
+        // of inheriting this device's marker. A removed
+        // Midnight accent is not in ACCENTS, so it falls back
+        // to Deep Ocean below; explicit others are preserved.
         val remoteAccent = (data["accent"] as? JsonPrimitive)
             ?.contentOrNull
         val migratedAccent = when {
@@ -501,7 +503,7 @@ object BridgeSync {
         return decoded.copy(
             accent = migratedAccent,
             accentDefaultVersion =
-                decoded.accentDefaultVersion.coerceAtLeast(1),
+                decoded.accentDefaultVersion.coerceAtLeast(2),
             gridColumns = decoded.gridColumns.coerceIn(2, 6),
             subtitleSizeSp = decoded.subtitleSizeSp.coerceIn(12, 32),
             myListPinnedKeys = sanitizePinnedKeys(decoded.myListPinnedKeys)

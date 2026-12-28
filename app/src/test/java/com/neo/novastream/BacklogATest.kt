@@ -324,24 +324,41 @@ class BacklogATest {
             """{"gridColumns":"not-a-number","accent":"rose"}""",
         )
         assertEquals("rose", settings.accent)
-        // Schema <3: old default indigo migrates to Midnight
-        // Aurora; explicit accents and schema 3 indigo stick.
+        // Schema <3: old default indigo migrates to Deep Ocean
+        // Glow; explicit accents and schema 3 indigo stick.
         val migrated = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo","schemaVersion":2}""",
         )
-        assertEquals("midnight", migrated.accent)
-        assertEquals(3, migrated.schemaVersion)
+        assertEquals("deepocean", migrated.accent)
+        assertEquals(4, migrated.schemaVersion)
         // Real old installs omit schemaVersion entirely
         // (encodeDefaults=false, 2 was the default).
         val legacy = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo"}""",
         )
-        assertEquals("midnight", legacy.accent)
-        assertEquals(3, legacy.schemaVersion)
+        assertEquals("deepocean", legacy.accent)
+        assertEquals(4, legacy.schemaVersion)
         val explicit = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo","schemaVersion":3}""",
         )
         assertEquals("indigo", explicit.accent)
+        assertEquals(4, explicit.schemaVersion)
+        // Removed Midnight default migrates once; explicit
+        // other accents, dynamic colour and unknown fallback.
+        val midnight = StoreRecovery.salvageSettings(
+            json,
+            """{"accent":"midnight","schemaVersion":3,"dynamicColor":true}""",
+        )
+        assertEquals("deepocean", midnight.accent)
+        assertEquals(true, midnight.dynamicColor)
+        val rose = StoreRecovery.salvageSettings(
+            json, """{"accent":"rose","schemaVersion":3}""",
+        )
+        assertEquals("rose", rose.accent)
+        val unknown = StoreRecovery.salvageSettings(
+            json, """{"accent":"bogus","schemaVersion":4}""",
+        )
+        assertEquals("deepocean", unknown.accent)
 
         val map = StoreRecovery.salvageStringMap(
             json, """{"a":"1","b":2,"c":"3"}""",

@@ -263,26 +263,31 @@ object StoreRecovery {
     }
 
     /**
-     * Schema 3: Midnight Aurora replaces indigo as the default
-     * accent. Only the old default migrates; every other stored
-     * accent is an explicit choice and is preserved. Per-viewer
-     * indigo is handled by ViewerProfiles.sanitized, whose
-     * accentDefaultVersion marker lets a later explicit indigo
-     * choice stick.
+     * Schema 4: Deep Ocean Glow replaces the removed Midnight
+     * Aurora as the default accent. Midnight (schema <= 3) and
+     * the older indigo default (schema < 3) migrate once; an
+     * explicit schema-3 indigo and every other stored accent
+     * are preserved, as is dynamic colour. Unknown values fall
+     * back to Deep Ocean at any schema. Per-viewer accents are
+     * handled by ViewerProfiles.sanitized, whose
+     * accentDefaultVersion marker lets a later explicit choice
+     * stick.
      */
     private fun migrateSettings(settings: AppSettings): AppSettings =
-        if (settings.schemaVersion >= 3) {
-            settings
-        } else {
-            settings.copy(
-                accent = if (settings.accent == "indigo") {
+        settings.copy(
+            accent = when {
+                settings.schemaVersion < 4 &&
+                    settings.accent == "midnight" ->
                     AppSettings.DEFAULT_ACCENT
-                } else {
+                settings.schemaVersion < 3 &&
+                    settings.accent == "indigo" ->
+                    AppSettings.DEFAULT_ACCENT
+                settings.accent in AppSettings.ACCENTS ->
                     settings.accent
-                },
-                schemaVersion = 3,
-            )
-        }
+                else -> AppSettings.DEFAULT_ACCENT
+            },
+            schemaVersion = settings.schemaVersion.coerceAtLeast(4),
+        )
 
     fun salvageStringMap(json: Json, raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()

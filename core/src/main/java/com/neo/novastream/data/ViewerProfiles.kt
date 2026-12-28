@@ -35,9 +35,10 @@ enum class ViewerMaturity { KIDS, TEEN, ADULT }
  */
 @Serializable
 data class ViewerSettings(
-    val accent: String = "midnight",
-    /** 0 = pre-Midnight stored viewer; 1 = default-accent
-     *  migration has run, so an explicit indigo choice sticks. */
+    val accent: String = "deepocean",
+    /** 0 = pre-Midnight stored viewer; 1 = Midnight migration
+     *  ran; 2 = Deep Ocean migration ran, so an explicit choice
+     *  made after it (including indigo) sticks. */
     val accentDefaultVersion: Int = 0,
     val gridColumns: Int = 3,
     val startSection: StartSection = StartSection.HOME,
@@ -86,7 +87,7 @@ data class ViewerSettings(
         /** Capture the subset from effective (overlaid) settings. */
         fun from(settings: AppSettings): ViewerSettings = ViewerSettings(
             accent = settings.accent,
-            accentDefaultVersion = 1,
+            accentDefaultVersion = 2,
             gridColumns = settings.gridColumns,
             startSection = settings.startSection,
             autoNextEpisode = settings.autoNextEpisode,
@@ -411,6 +412,12 @@ object ViewerProfiles {
             avatar = ViewerAvatars.sanitize(viewer.avatar),
             settings = s.copy(
                 accent = when {
+                    // Removed Midnight default and the older
+                    // indigo default move to Deep Ocean once;
+                    // explicit other accents are preserved.
+                    s.accentDefaultVersion < 2 &&
+                        s.accent == "midnight" ->
+                        AppSettings.DEFAULT_ACCENT
                     s.accentDefaultVersion < 1 &&
                         s.accent == "indigo" ->
                         AppSettings.DEFAULT_ACCENT
@@ -418,7 +425,7 @@ object ViewerProfiles {
                     else -> AppSettings.DEFAULT_ACCENT
                 },
                 accentDefaultVersion =
-                    s.accentDefaultVersion.coerceAtLeast(1),
+                    s.accentDefaultVersion.coerceAtLeast(2),
                 gridColumns = s.gridColumns.coerceIn(2, 6),
                 subtitleSizeSp = s.subtitleSizeSp.coerceIn(12, 32),
                 subtitleColor = s.subtitleColor

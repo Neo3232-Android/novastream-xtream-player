@@ -242,7 +242,7 @@ class ViewerProfilesTest {
         // Capturing marks the accent-default migration done;
         // stripping round-trips the global base.
         assertEquals(
-            viewerSettings.copy(accentDefaultVersion = 1),
+            viewerSettings.copy(accentDefaultVersion = 2),
             ViewerSettings.from(effective),
         )
         assertEquals(
@@ -341,12 +341,12 @@ class ViewerProfilesTest {
         )!!
         assertEquals("Kid", clean.name)
         assertEquals("nebula", clean.avatar)
-        assertEquals("midnight", clean.settings.accent)
+        assertEquals("deepocean", clean.settings.accent)
         assertEquals(6, clean.settings.gridColumns)
     }
 
     @Test
-    fun midnightDefaultMigrationOnlyMovesOldDefaultIndigo() {
+    fun deepOceanMigrationOnlyMovesRemovedAndOldDefaults() {
         fun clean(settings: ViewerSettings) = ViewerProfiles.sanitized(
             ViewerProfile(
                 id = "123e4567-e89b-12d3-a456-426614174002",
@@ -356,26 +356,38 @@ class ViewerProfilesTest {
             ),
         )!!.settings
         // Stored pre-Midnight viewer JSON has no marker field:
-        // it must decode as 0 and move to Midnight Aurora once.
+        // it must decode as 0 and move to Deep Ocean Glow once.
         val stored = JsonUtil.json.decodeFromString(
             ViewerSettings.serializer(),
             """{"accent":"indigo"}""",
         )
         assertEquals(0, stored.accentDefaultVersion)
         val migrated = clean(stored)
-        assertEquals("midnight", migrated.accent)
-        assertEquals(1, migrated.accentDefaultVersion)
-        // Explicit indigo after migration sticks.
+        assertEquals("deepocean", migrated.accent)
+        assertEquals(2, migrated.accentDefaultVersion)
+        // Removed Midnight default (marker 1) moves once.
+        val midnight = clean(
+            ViewerSettings(accent = "midnight", accentDefaultVersion = 1),
+        )
+        assertEquals("deepocean", midnight.accent)
+        assertEquals(2, midnight.accentDefaultVersion)
+        // Explicit indigo after the Midnight migration sticks.
         val explicit = clean(
             ViewerSettings(accent = "indigo", accentDefaultVersion = 1),
         )
         assertEquals("indigo", explicit.accent)
+        assertEquals(2, explicit.accentDefaultVersion)
+        // Explicit choice after Deep Ocean migration sticks.
+        val after = clean(
+            ViewerSettings(accent = "teal", accentDefaultVersion = 2),
+        )
+        assertEquals("teal", after.accent)
         // Other explicit accents never move.
         val rose = clean(
             ViewerSettings(accent = "rose", accentDefaultVersion = 0),
         )
         assertEquals("rose", rose.accent)
-        assertEquals(1, rose.accentDefaultVersion)
+        assertEquals(2, rose.accentDefaultVersion)
     }
 
     // ---- backup ----

@@ -16,37 +16,40 @@ class AccentColorTest {
 
     @After
     fun restoreSignature() {
-        NovaColors.applyTheme("midnight", "Nova")
+        NovaColors.applyTheme("deepocean", "Nova")
     }
 
     @Test
-    fun midnightAuroraIsFirstDefaultWithExactPreviewStops() {
-        assertEquals("midnight", AppSettings.ACCENTS.first())
-        val palette = NovaColors.accentPalette("midnight")
+    fun deepOceanGlowIsFirstDefaultWithExactPreviewStops() {
+        assertEquals("deepocean", AppSettings.ACCENTS.first())
+        assertEquals("deepocean", AppSettings.DEFAULT_ACCENT)
+        assertTrue("midnight" !in AppSettings.ACCENTS)
+        val palette = NovaColors.accentPalette("deepocean")
         assertEquals(
             listOf(
-                Color(0xFF06142E), Color(0xFF2438A6),
-                Color(0xFF6D28D9), Color(0xFF0D7A68),
+                Color(0xFF061E3A), Color(0xFF075985),
+                Color(0xFF0369A1), Color(0xFF0E7490),
             ),
             palette.stops,
         )
         // Dark single-color roles brighten for readability;
         // gradient stops above stay exact.
-        assertEquals(Color(0xFF8B7CF6), palette.startRole)
-        assertEquals(Color(0xFFA855F7), palette.midRole)
-        assertEquals(Color(0xFF2DD4BF), palette.endRole)
-        // Mint is edge/glow only, never a filled gradient stop.
-        assertEquals(Color(0xFF3EE6B0), palette.glow)
-        val light = NovaColors.accentPalette("midnight", dark = false)
+        assertEquals(Color(0xFF38BDF8), palette.startRole)
+        assertEquals(Color(0xFF22D3EE), palette.midRole)
+        assertEquals(Color(0xFF0EA5E9), palette.endRole)
+        // Bright cyan is edge/glow only, never a filled stop.
+        assertEquals(Color(0xFF67E8F9), palette.glow)
+        val light = NovaColors.accentPalette("deepocean", dark = false)
         assertEquals(palette.stops, light.stops)
-        assertEquals(Color(0xFF2438A6), light.startRole)
-        assertEquals(Color(0xFF6D28D9), light.midRole)
-        assertEquals(Color(0xFF0D7A68), light.endRole)
-        assertEquals(Color(0xFF0D7A68), light.glow)
-        assertTrue(Color(0xFF3EE6B0) !in palette.stops)
-        // Unknown stored values land on the new default.
+        assertEquals(Color(0xFF075985), light.startRole)
+        assertEquals(Color(0xFF0369A1), light.midRole)
+        assertEquals(Color(0xFF0E7490), light.endRole)
+        assertEquals(Color(0xFF0E7490), light.glow)
+        assertTrue(Color(0xFF67E8F9) !in palette.stops)
+        // Unknown and removed-Midnight values land on Deep Ocean.
         assertEquals(palette, NovaColors.accentPalette("bogus"))
-        NovaColors.applyAccent("midnight")
+        assertEquals(palette, NovaColors.accentPalette("midnight"))
+        NovaColors.applyAccent("deepocean")
         assertEquals(palette.stops, NovaColors.accentColors)
         assertEquals(palette.glow, NovaColors.auroraGlowColor)
     }
@@ -135,14 +138,14 @@ class AccentColorTest {
 
     @Test
     fun nebulaDefaultAndStoredChoicesPreserved() {
-        // Defaults: Nebula Silk design, Nova pack, Midnight Aurora.
+        // Defaults: Nebula Silk design, Nova pack, Deep Ocean Glow.
         val defaults = AppSettings()
         assertEquals("Nebula Silk", defaults.designTheme)
         assertEquals("Nova", defaults.themePack)
-        assertEquals("midnight", defaults.accent)
+        assertEquals("deepocean", defaults.accent)
         // Legacy-decode sentinel (see Models.kt): missing
         // schemaVersion in old JSON decodes as 2 so the
-        // migration fires; Store writes explicit 3.
+        // migration fires; Store writes explicit 4.
         assertEquals(2, defaults.schemaVersion)
     }
 

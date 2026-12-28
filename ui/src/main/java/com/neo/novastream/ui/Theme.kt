@@ -195,10 +195,10 @@ object NovaColors {
     // Snapshot state so every highlight reading these tokens
     // recomposes the moment the choice changes.
     // Role tokens (legacy names): start / middle / end accent
-    // roles. Initial values are Midnight Aurora, the default.
-    var Violet by mutableStateOf(Color(0xFF8B7CF6))
-    var Magenta by mutableStateOf(Color(0xFFA855F7))
-    var Cyan by mutableStateOf(Color(0xFF2DD4BF))
+    // roles. Initial values are Deep Ocean Glow, the default.
+    var Violet by mutableStateOf(Color(0xFF38BDF8))
+    var Magenta by mutableStateOf(Color(0xFF22D3EE))
+    var Cyan by mutableStateOf(Color(0xFF0EA5E9))
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFDC2626) // white LIVE text 4.83:1 (was EF4444, 3.76:1)
     val HeartPink = Color(0xFFF43F5E)
@@ -210,8 +210,8 @@ object NovaColors {
     /** Signature accent gradient (accent highlights / dynamic). */
     var accentColors: List<Color> by mutableStateOf(
         listOf(
-            Color(0xFF06142E), Color(0xFF2438A6),
-            Color(0xFF6D28D9), Color(0xFF0D7A68),
+            Color(0xFF061E3A), Color(0xFF075985),
+            Color(0xFF0369A1), Color(0xFF0E7490),
         ),
     )
     var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors))
@@ -277,7 +277,7 @@ object NovaColors {
      * One accent highlight: exact gradient [stops] plus the
      * start/middle/end role colors single-color surfaces read
      * (Violet/Magenta/Cyan tokens) and the [glow] edge color.
-     * Midnight Aurora is 4 stops with a mint edge/glow only;
+     * Deep Ocean Glow is 4 stops with a cyan edge/glow only;
      * every older accent is its exact previous trio.
      */
     data class AccentPalette(
@@ -420,12 +420,13 @@ object NovaColors {
         packPalette(pack).mood[0].blend(Color.White, fraction)
 
     /**
-     * Gradient stops for an accent-color choice. Midnight
-     * Aurora (default, Mohammed-approved preview) is the exact
-     * 4-stop mix midnight -> royal indigo -> aurora violet ->
-     * aurora teal, with mint reserved for edges/glow. Indigo
-     * keeps its exact previous signature trio; unknown stored
-     * values land on the Midnight default, never crash/blank.
+     * Gradient stops for an accent-color choice. Deep Ocean
+     * Glow (default, Mohammed-approved preview B) is the exact
+     * 4-stop pure blue-cyan mix abyss -> ocean blue -> blue ->
+     * cyan, with bright cyan reserved for edges/glow only,
+     * never filled text. Indigo keeps its exact previous
+     * signature trio; unknown stored values (including the
+     * removed Midnight) land on Deep Ocean, never crash/blank.
      */
     fun accentPalette(
         accent: String,
@@ -457,35 +458,36 @@ object NovaColors {
                 Color(0xFF84CC16),
             )
             else -> AccentPalette(
-                // Gradient stops are exact in both modes.
+                // Gradient stops are exact in both modes; white
+                // text on every stop is >= 5.36:1.
                 stops = listOf(
-                    Color(0xFF06142E), Color(0xFF2438A6),
-                    Color(0xFF6D28D9), Color(0xFF0D7A68),
+                    Color(0xFF061E3A), Color(0xFF075985),
+                    Color(0xFF0369A1), Color(0xFF0E7490),
                 ),
                 // Single-color roles brighten on dark surfaces
-                // (raw stops are 2.1-3.9:1 there); light mode
-                // keeps the raw stops. Mint edge/glow is dark
-                // only — on light it is 1.48:1, so the edge
-                // deepens to aurora teal.
+                // (raw stops are 1.2-3.8:1 there); light mode
+                // keeps readable raw stops. Bright cyan
+                // edge/glow is dark only — on light it is
+                // 1.35:1, so the edge deepens to the cyan stop.
                 startRole = if (dark) {
-                    Color(0xFF8B7CF6)
+                    Color(0xFF38BDF8)
                 } else {
-                    Color(0xFF2438A6)
+                    Color(0xFF075985)
                 },
                 midRole = if (dark) {
-                    Color(0xFFA855F7)
+                    Color(0xFF22D3EE)
                 } else {
-                    Color(0xFF6D28D9)
+                    Color(0xFF0369A1)
                 },
                 endRole = if (dark) {
-                    Color(0xFF2DD4BF)
+                    Color(0xFF0EA5E9)
                 } else {
-                    Color(0xFF0D7A68)
+                    Color(0xFF0E7490)
                 },
                 glow = if (dark) {
-                    Color(0xFF3EE6B0)
+                    Color(0xFF67E8F9)
                 } else {
-                    Color(0xFF0D7A68)
+                    Color(0xFF0E7490)
                 },
             )
         }
@@ -503,7 +505,7 @@ object NovaColors {
     fun accentStops(accent: String): List<Color> =
         accentPalette(accent).stops
 
-    /** Legacy name: exact gradient stops (4 for Midnight). */
+    /** Legacy name: exact gradient stops (4 for Deep Ocean). */
     fun accentTrio(accent: String): List<Color> =
         accentStops(accent)
 
@@ -653,19 +655,19 @@ object NovaColors {
     ))
     var auroraButtonFill: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
-            Color(0xFF0D7A68).darken(0.35f).copy(alpha = 0.55f),
-            Color(0xFF06142E).darken(0.30f).copy(alpha = 0.50f),
-            Color(0xFF6D28D9).darken(0.30f).copy(alpha = 0.55f),
+            Color(0xFF0EA5E9).darken(0.35f).copy(alpha = 0.55f),
+            Color(0xFF061E3A).darken(0.30f).copy(alpha = 0.50f),
+            Color(0xFF22D3EE).darken(0.30f).copy(alpha = 0.55f),
         )
     ))
     var auroraButtonBorder: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
-            Color(0xFF3EE6B0).copy(alpha = 0.85f),
-            Color(0xFF2438A6).copy(alpha = 0.55f),
-            Color(0xFF3EE6B0).copy(alpha = 0.85f),
+            Color(0xFF67E8F9).copy(alpha = 0.85f),
+            Color(0xFF38BDF8).copy(alpha = 0.55f),
+            Color(0xFF67E8F9).copy(alpha = 0.85f),
         )
     ))
-    var auroraGlowColor: Color by mutableStateOf( Color(0xFF3EE6B0))
+    var auroraGlowColor: Color by mutableStateOf( Color(0xFF67E8F9))
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
     // glass body + glowing rim (like the approved reference, where
@@ -776,9 +778,9 @@ internal fun accentColor(
     "amber" -> Color(0xFFF59E0B)
     "rose" -> Color(0xFFEC4899)
     "green" -> Color(0xFF34D399)
-    // Midnight Aurora + unknown: aurora violet primary,
+    // Deep Ocean Glow + unknown: ocean blue primary,
     // brightened on dark so switches/sliders read there too.
-    else -> if (dark) Color(0xFFA855F7) else Color(0xFF6D28D9)
+    else -> if (dark) Color(0xFF38BDF8) else Color(0xFF0369A1)
 }
 
 // v1.2.10: optically centered text in every shape — no font padding,
@@ -984,7 +986,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     //  - accent (or dynamic wallpaper color) = highlights only
     // Stored choices are preserved exactly; they now combine
     // instead of last-tapped-wins resetting each other. Nebula
-    // Silk design default; Midnight Aurora is the default accent.
+    // Silk design default; Deep Ocean Glow is the default accent.
     val palette = NovaColors.packPalette(settings.themePack)
     NovaColors.applyPack(settings.themePack, amoled = dark && settings.amoledBlack)
     val accentPalette =

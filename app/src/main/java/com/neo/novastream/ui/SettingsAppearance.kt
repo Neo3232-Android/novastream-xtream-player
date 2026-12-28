@@ -169,8 +169,8 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // All seven swatches fit the card width (Midnight
-        // Aurora first/default): size derives from available
+        // All seven swatches fit the card width (Deep Ocean
+        // Glow first/default): size derives from available
         // width, capped at 52dp, never clipped.
         androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier.fillMaxWidth(),
@@ -188,8 +188,8 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
                 val accentLabel = stringResource(
                     R.string.a11y_accent,
                     L10n.t(
-                        if (accent == "midnight") {
-                            "Midnight Aurora"
+                        if (accent == "deepocean") {
+                            "Deep Ocean Glow"
                         } else {
                             accent.replaceFirstChar {
                                 c -> c.uppercase()

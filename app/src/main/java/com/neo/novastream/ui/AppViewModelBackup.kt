@@ -489,9 +489,10 @@ suspend fun AppViewModel.importBackup(preview: BackupPreview): Result<Int> =
                     backup.settings.subtitleSizeSp.coerceIn(12, 32),
                 themePack = backup.settings.themePack
                     .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
-                // Pre-Midnight backup: old default indigo
-                // migrates like a stored install; explicit
-                // schema-3 indigo is preserved.
+                // Old backup: removed Midnight and the older
+                // indigo default migrate like a stored install;
+                // explicit schema-3 indigo is preserved and
+                // unknown values fall back to Deep Ocean.
                 accent = when {
                     backup.settings.schemaVersion < 3 &&
                         backup.settings.accent == "indigo" ->

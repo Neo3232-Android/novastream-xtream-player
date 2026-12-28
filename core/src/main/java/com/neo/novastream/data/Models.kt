@@ -410,7 +410,7 @@ data class DownloadEntry(
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accent: String = "midnight",
+    val accent: String = "deepocean",
     val dynamicColor: Boolean = false,
     val gridColumns: Int = 3,
     val startSection: StartSection = StartSection.HOME,
@@ -453,8 +453,8 @@ data class AppSettings(
     /** Settings schema version, for recovery/migration of stored JSON. */
     // Legacy-decode sentinel: encodeDefaults=false omitted the
     // old default (2) from stored JSON, so missing must decode
-    // as 2 for the schema-3 accent migration to fire. Store
-    // writes explicit 3 on every save. Do not "tidy" to 3.
+    // as 2 for the schema-4 accent migration to fire. Store
+    // writes explicit 4 on every save. Do not "tidy" to 4.
     val schemaVersion: Int = 2,
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,
@@ -556,9 +556,9 @@ data class AppSettings(
     companion object {
         const val DEFAULT_UA = "Streamora/1.2.10 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
-        const val DEFAULT_ACCENT = "midnight"
+        const val DEFAULT_ACCENT = "deepocean"
         val ACCENTS = listOf(
-            "midnight", "indigo", "teal", "violet",
+            "deepocean", "indigo", "teal", "violet",
             "amber", "rose", "green",
         )
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Crimson", "Royal", "Mono")
