@@ -3513,14 +3513,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Recompute adult-dependent derived data after PIN/settings changes. */
     internal fun refreshDerived() {
         val catalog = _state.value.catalog ?: return
-        // Clear derived rows first so newly hidden/adult titles
-        // never flash while recomputation runs.
+        // Filter retained rows by CURRENT visibility instead
+        // of blanking Home while recomputation runs: newly
+        // hidden/adult titles still never flash, but return
+        // paints Featured + rows on the first frame
+        // (Mohammed 2026-12-28: blank/gone ~2s).
+        val hideAdult = adultHiddenNow()
+        val hiddenKeys = hiddenKeysNow()
+        fun List<StreamItem>.visibleNow() = filter {
+            Visibility.isVisible(it, hideAdult, hiddenKeys)
+        }
         _state.update {
+            val hero = it.heroItems.visibleNow()
             it.copy(
-                heroItems = emptyList(), heroIsFeatured = false,
-                recentlyAdded = emptyList(), topRated = emptyList(),
-                spotlightItems = emptyList(), spotlightTitle = "",
-                smartCollections = emptyList(), smartCollectionsKey = "",
+                heroItems = hero,
+                heroIsFeatured = it.heroIsFeatured && hero.isNotEmpty(),
+                recentlyAdded = it.recentlyAdded.visibleNow(),
+                topRated = it.topRated.visibleNow(),
+                spotlightItems = it.spotlightItems.visibleNow(),
+                smartCollections = it.smartCollections.mapNotNull { row ->
+                    val items = row.items.visibleNow()
+                    if (items.isEmpty()) null else row.copy(items = items)
+                },
                 catalogDiff = Discovery.CatalogDiff(
                     suppressedBadgeKeys =
                         if (refreshTapAckProfileId ==

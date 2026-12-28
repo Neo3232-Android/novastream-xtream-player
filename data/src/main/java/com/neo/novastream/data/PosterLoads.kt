@@ -238,8 +238,16 @@ object BackgroundWorkGate {
         }
     }
 
-    /** Background-work gate: never releases into a scroll. */
-    suspend fun awaitIdleStrict() = awaitIdle(strict = true)
+    /** Background-work gate: never releases into a scroll.
+     *  [staggerMs] spreads herd release: visible work 0,
+     *  counts/prefetch ~300, art/rating ~900. */
+    suspend fun awaitIdleStrict(staggerMs: Long = 0L) {
+        awaitIdle(strict = true)
+        if (staggerMs > 0) {
+            delay(staggerMs)
+            awaitIdle(strict = true)
+        }
+    }
 
     /** Wait only for scrolling to stop (visible-art fetches
      *  that must not wait out the full poster settle).

@@ -240,7 +240,7 @@ object RatingPrefetch {
             if (gateOpen() &&
                 IdentityMetadata.visiblePending.get() == 0
             ) {
-                BackgroundWorkGate.awaitIdleStrict()
+                BackgroundWorkGate.awaitIdleStrict(staggerMs = 900L)
             } else {
                 delay(1_000)
             }

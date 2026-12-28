@@ -29,6 +29,19 @@ import okio.Path.Companion.toOkioPath
 class NovaApplication : Application(),
     SingletonImageLoader.Factory {
 
+    override fun onCreate() {
+        super.onCreate()
+        // v1.2.310 orphaned posters in coil3_image_cache;
+        // live cache is image_cache again. Delete orphan
+        // off-main once.
+        Thread {
+            runCatching {
+                java.io.File(cacheDir, "coil3_image_cache")
+                    .deleteRecursively()
+            }
+        }.start()
+    }
+
 /**
  * Coil loader with a descriptive User-Agent for Wikimedia hosts.
  * ROOT CAUSE of missing actor photos: Coil's default OkHttp UA
@@ -59,19 +72,27 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
         // so background rating prefetch yields while posters
         // are loading instead of competing with them.
         .eventListener(object : EventListener() {
-            override fun onStart(request: ImageRequest) =
-                PosterLoads.onStart()
+            override fun onStart(request: ImageRequest) {
+                if (request.tag != "prefetch") PosterLoads.onStart()
+            }
             override fun onSuccess(
                 request: ImageRequest, result: SuccessResult,
-            ) = PosterLoads.onFinish(
-                memoryCacheHit = result.dataSource ==
-                    coil3.decode.DataSource.MEMORY_CACHE,
-            )
+            ) {
+                if (request.tag != "prefetch") {
+                    PosterLoads.onFinish(
+                        memoryCacheHit = result.dataSource ==
+                            coil3.decode.DataSource.MEMORY_CACHE,
+                    )
+                }
+            }
             override fun onError(
                 request: ImageRequest, result: ErrorResult,
-            ) = PosterLoads.onFinish()
-            override fun onCancel(request: ImageRequest) =
-                PosterLoads.onFinish()
+            ) {
+                if (request.tag != "prefetch") PosterLoads.onFinish()
+            }
+            override fun onCancel(request: ImageRequest) {
+                if (request.tag != "prefetch") PosterLoads.onFinish()
+            }
         })
         // Coil 3 has no decoder/fetcher dispatcher knobs;
         // OkHttp per-host caps below bound fetch parallelism.
@@ -153,7 +174,7 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
                             // queued behind flung-past requests.
                             .dispatcher(
                                 okhttp3.Dispatcher().apply {
-                                    maxRequests = 16
+                                    maxRequests = 32
                                     // Batch 4 (audit #15): 8/host
                                     // (was 4, below OkHttp's
                                     // default 5) so a cold fling
@@ -178,7 +199,7 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(context.cacheDir.resolve("coil3_image_cache").toOkioPath())
+                .directory(context.cacheDir.resolve("image_cache").toOkioPath())
                 // ~150 MB combined cache budget (v1.2.50): 100 MB
                 // image disk (Coil LRU) + 50 MB catalogs. Memory
                 // cache stays 25% so posters remain instant.

@@ -1078,6 +1078,7 @@ fun artImageRequest(
     decision: UiArtDecision,
     density: Float,
     dataSaver: Boolean,
+    prefetch: Boolean = false,
 ): ImageRequest {
     val decode = artDecodeSize(
         decision.slot, decision.wideArt, density, dataSaver,
@@ -1110,6 +1111,7 @@ fun artImageRequest(
                 "x${placeholderDecode.second}"
         )
         .allowHardware(true)
+        .tag(if (prefetch) "prefetch" else "visible")
         .build()
 }
 
@@ -1202,7 +1204,7 @@ fun prefetchArt(
             continue
         }
         loader.enqueue(
-            artImageRequest(context, decision, density, dataSaver),
+            artImageRequest(context, decision, density, dataSaver, prefetch = true),
         )
         stats += ArtPrefetchStats(enqueued = 1)
     }

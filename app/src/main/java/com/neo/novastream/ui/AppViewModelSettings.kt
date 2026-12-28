@@ -230,6 +230,11 @@ suspend fun AppViewModel.tryUnlockAdult(pin: String): Boolean = pinMutex.withLoc
 }
 
 fun AppViewModel.lockAdult() {
+    // ON_STOP fires on every minimize. If already locked,
+    // visibility cannot change; refreshing here cleared
+    // Featured + every Home row for ~2s on return
+    // (Mohammed 2026-12-28).
+    if (!_state.value.adultUnlocked) return
     _state.update { it.copy(adultUnlocked = false) }
     refreshDerived()
 }

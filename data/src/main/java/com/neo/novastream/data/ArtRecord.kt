@@ -85,6 +85,7 @@ object ArtRecords {
      *  mismatch queued ~6,000 re-resolves and made
      *  Series/Home scrolling unbearable on GT 6. */
     const val REFRESH_CAP_PER_DRAIN = 60
+    const val MISSING_CAP_PER_DRAIN = 240
 
     const val SOURCE_CANONICAL = "canonical"
     const val SOURCE_SEARCH = "search"
@@ -1457,6 +1458,7 @@ object ArtRecordResolver {
         // fingerprint is computed only when the stored
         // record carries one to compare against.
         var refreshBudget = ArtRecords.REFRESH_CAP_PER_DRAIN
+        var missingBudget = ArtRecords.MISSING_CAP_PER_DRAIN
         val pending = plan.items.filter { item ->
             val record =
                 existing[ArtRecords.identityKey(item, profileId)]
@@ -1474,7 +1476,12 @@ object ArtRecordResolver {
             if (!needs) {
                 false
             } else if (record == null) {
-                true
+                if (missingBudget > 0) {
+                    missingBudget--
+                    true
+                } else {
+                    false
+                }
             } else if (refreshBudget > 0) {
                 refreshBudget--
                 true
@@ -1492,7 +1499,7 @@ object ArtRecordResolver {
         var transient = 0
         // Chunked so a fling/playback starting mid-drain pauses
         // the next chunk instead of competing with posters.
-        for (chunk in pending.chunked(4)) {
+        for (chunk in pending.chunked(16)) {
             // Audit2 #41: a permanently closed Data-saver
             // gate must not retain the whole plan forever;
             // after 30 min the drain stops and the next
@@ -1503,7 +1510,7 @@ object ArtRecordResolver {
                 delay(5_000)
                 gateWaitMs += 5_000L
             }
-            BackgroundWorkGate.awaitIdleStrict()
+            BackgroundWorkGate.awaitIdleStrict(staggerMs = 900L)
             val records = coroutineScope {
                 chunk.map { item ->
                     async {

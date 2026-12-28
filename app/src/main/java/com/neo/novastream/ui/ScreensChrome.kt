@@ -971,6 +971,52 @@ private object FeaturedColorCache {
         entries.getOrPut(itemsKey) { Entry() }
 }
 
+/**
+ * Process-level Featured page restore (Mohammed
+ * 2026-12-28): opening detail disposes Home under a
+ * different screen key, so rememberSaveable alone loses
+ * the pager page and back reset to startPage. Remember
+ * selected identity + virtual page here; if the list
+ * changed while away, restore that identity at the
+ * nearest virtual page. Main-thread access only.
+ */
+internal object FeaturedPageCache {
+    var identity: String? = null
+    var page: Int? = null
+
+    fun restorePage(
+        identities: List<String>,
+        startPage: Int,
+        virtualCount: Int,
+    ): Int {
+        if (identities.isEmpty() || virtualCount <= 0) return 0
+        val savedIdentity = identity
+        val savedPage = page
+        if (savedIdentity == null || savedPage == null) {
+            return startPage.coerceIn(0, virtualCount - 1)
+        }
+        val index = identities.indexOf(savedIdentity)
+        if (index < 0) {
+            return startPage.coerceIn(0, virtualCount - 1)
+        }
+        val size = identities.size
+        val cycleBase = (savedPage / size) * size
+        val candidates = listOf(
+            cycleBase - size + index,
+            cycleBase + index,
+            cycleBase + size + index,
+        ).filter { it in 0 until virtualCount }
+        return candidates.minByOrNull {
+            kotlin.math.abs(it - savedPage)
+        } ?: startPage.coerceIn(0, virtualCount - 1)
+    }
+
+    fun record(identity: String, page: Int) {
+        this.identity = identity
+        this.page = page
+    }
+}
+
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
 /** Idle Featured dot: one shared brush, no per-dot allocation. */
 private val heroDotIdleBrush: Brush = Brush.horizontalGradient(
@@ -1017,20 +1063,38 @@ fun HeroCarousel(
     val itemsKey = remember(items) {
         items.joinToString("|") { "${it.type}_${it.id}" }
     }
-    var savedPage by rememberSaveable(itemsKey, key = "featured-page") {
-        mutableIntStateOf(startPage)
+    val identities = remember(items) {
+        items.map { "${it.type}_${it.id}" }
+    }
+    val restoredPage = remember(itemsKey) {
+        FeaturedPageCache.restorePage(
+            identities, startPage, virtualCount,
+        )
     }
     val pagerState = rememberPagerState(
-        initialPage = if (virtualCount > 0) {
-            savedPage.coerceIn(0, virtualCount - 1)
-        } else {
-            0
-        },
+        initialPage = restoredPage,
         pageCount = { virtualCount },
     )
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, identities) {
         snapshotFlow { pagerState.currentPage }
-            .collect { savedPage = it }
+            .collect { page ->
+                identities.getOrNull(realIndex(page))?.let {
+                    FeaturedPageCache.record(it, page)
+                }
+            }
+    }
+    // List republish while Home is composed must not move
+    // the selected title either: re-anchor by identity.
+    LaunchedEffect(itemsKey) {
+        val target = FeaturedPageCache.restorePage(
+            identities, startPage, virtualCount,
+        )
+        if (target != pagerState.currentPage &&
+            identities.getOrNull(realIndex(target)) ==
+            FeaturedPageCache.identity
+        ) {
+            pagerState.scrollToPage(target)
+        }
     }
     // Home-perf batch 2: Featured swipes/auto-advance also
     // count as scrolling, so background queues yield during
@@ -1395,6 +1459,9 @@ fun HeroCarousel(
                         }
                     }
                     .clickable(interactionSource = interaction, indication = null) {
+                        FeaturedPageCache.record(
+                            "${item.type}_${item.id}", page,
+                        )
                         onOpen(item)
                     }
                     // Ghost neighbours (audit1 #41): peeking
@@ -1619,7 +1686,12 @@ fun HeroCarousel(
                                 } else {
                                     "Play"
                                 },
-                                onClick = { onPlay(item) },
+                                onClick = {
+                                    FeaturedPageCache.record(
+                                        "${item.type}_${item.id}", page,
+                                    )
+                                    onPlay(item)
+                                },
                                 icon = Icons.Filled.PlayArrow,
                                 modifier = Modifier.weight(1f),
                                 compact = true,
@@ -1630,7 +1702,12 @@ fun HeroCarousel(
                             )
                             GlassButton(
                                 text = L10n.t("Details"),
-                                onClick = { onOpen(item) },
+                                onClick = {
+                                    FeaturedPageCache.record(
+                                        "${item.type}_${item.id}", page,
+                                    )
+                                    onOpen(item)
+                                },
                                 modifier = Modifier.weight(1f),
                                 compact = true,
                                 minHeight = 48.dp,
