@@ -163,6 +163,19 @@ internal fun rememberEffectAnimation(
                             SharedEffectClock.timeSeconds
                         var lastWriteNanos = 0L
                         while (true) {
+                            // Freeze breath/beam writes during
+                            // any scroll (v1.2.317): 30Hz AGSL
+                            // re-raster x3 pages competed with
+                            // fling frames. Swipe lean is
+                            // draw-phase and still updates;
+                            // phase resumes without a jump.
+                            if (com.neo.novastream.ui
+                                    .ScrollGate.scrolling
+                            ) {
+                                startNanos = -1L
+                                kotlinx.coroutines.delay(48)
+                                continue
+                            }
                             // Sleep to just before the next
                             // ~30Hz quantum, then resync on
                             // one frame (v1.2.308): waking on

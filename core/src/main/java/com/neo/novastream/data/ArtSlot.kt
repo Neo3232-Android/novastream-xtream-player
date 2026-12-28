@@ -190,12 +190,15 @@ internal object PictureKeyCache {
         },
     )
     private val hex = "0123456789abcdef".toCharArray()
+    // getInstance per cache miss on Main (v1.2.317).
+    private val digestLocal = ThreadLocal.withInitial {
+        java.security.MessageDigest.getInstance("SHA-256")
+    }
 
     fun keyFor(url: String): String {
         cache[url]?.let { return it }
         val normalized = normalize(url)
-        val digest = java.security.MessageDigest
-            .getInstance("SHA-256")
+        val digest = digestLocal.get()
             .digest(normalized.toByteArray())
         val out = CharArray(16)
         for (i in 0 until 8) {

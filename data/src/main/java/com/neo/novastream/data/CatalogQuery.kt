@@ -1234,7 +1234,27 @@ object CatalogQuery {
      * the title words with nothing but quality/language tags
      * behind it, and only when plausible.
      */
+    // Bounded memo (v1.2.317): yearOf ran regex
+    // tokenization per entering card on Main.
+    private val yearCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, Int?>(256, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Int?>,
+            ) = size > 4096
+        },
+    )
+
     fun yearOf(item: StreamItem): Int? {
+        val memoKey = item.releaseDate + "|" + item.name
+        if (yearCache.containsKey(memoKey)) {
+            return yearCache[memoKey]
+        }
+        val result = yearOfUncached(item)
+        yearCache[memoKey] = result
+        return result
+    }
+
+    private fun yearOfUncached(item: StreamItem): Int? {
         plausibleYear(
             yearRegex.find(item.releaseDate)?.value
                 ?.toIntOrNull(),

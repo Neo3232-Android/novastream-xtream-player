@@ -1495,6 +1495,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // delay(900) burst. Ratings + series episodes stay
             // immediate (visible chips / instant episode paint).
             delay(StartupStage.CAST_INDEX_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 200L)
             // One-shot: recordCastIndex updates state itself;
             // collecting re-decoded the whole index after every
             // detail open that saved it.
@@ -1513,6 +1514,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(StartupStage.PERSON_PHOTOS_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 350L)
             // One-shot: resolvePersonPhoto/loadTmdbCast own state
             // after this; collecting overwrote newer photos with
             // the just-saved map and recomposed the whole UI.
@@ -1567,6 +1569,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(StartupStage.TMDB_CAST_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 500L)
             // One-shot + off-main decode: collecting re-decoded
             // every cached cast list on Main after each save.
             val map = metadataRepository.tmdbCast.first()
@@ -1583,11 +1586,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(StartupStage.FILMOGRAPHY_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 650L)
             val map = metadataRepository.filmography.first()
             filmographyCache = map + filmographyCache
         }
         viewModelScope.launch {
             delay(StartupStage.TRAILER_CACHE_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 800L)
             val map = metadataRepository.trailerCache.first()
             trailerCache = map + trailerCache
         }
@@ -1628,6 +1633,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(StartupStage.CHANNEL_LOGOS_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 950L)
             ChannelLogos.loadCached(metadataRepository.channelLogos.first())
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
@@ -1647,6 +1653,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             delay(StartupStage.BACKDROP_ART_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 1100L)
             // Batch 5/6: the BackdropArt 600-entry cache is
             // retired. Read its persisted map once so the
             // first ArtRecord drain can seed records from it
@@ -1658,6 +1665,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         SkipSegments.persist = debouncedPersist { metadataRepository.saveSkipSegments(it) }
         viewModelScope.launch {
             delay(StartupStage.SKIP_SEGMENTS_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 1250L)
             SkipSegments.loadCached(metadataRepository.skipSegments.first())
         }
         com.neo.novastream.data.WikidataFranchise.persist =
@@ -1666,6 +1674,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Last in the staged cache sequence (was immediate,
             // competing with first Home paint).
             delay(StartupStage.WIKIDATA_MS)
+            com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict(staggerMs = 1400L)
             com.neo.novastream.data.WikidataFranchise.loadCached(
                 metadataRepository.franchiseMembers.first(),
             )

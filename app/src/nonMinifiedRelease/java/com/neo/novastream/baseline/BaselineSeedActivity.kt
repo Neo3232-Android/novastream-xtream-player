@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.os.Bundle
 import android.widget.TextView
 import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.ArtRecordStore
+import com.neo.novastream.data.ArtRecords
 import com.neo.novastream.data.CastMember
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.Category
@@ -192,6 +194,24 @@ class BaselineSeedActivity : Activity() {
         }
         store.saveImdbRatings(imdb)
         store.saveTmdbRatings(tmdb)
+        // Art records seeded as hits (v1.2.317): without
+        // them the journey profiled only the pending-
+        // decision path, so ArtRecordResolver/Snapshot
+        // stayed JIT-only on Mohammed's first scrolls.
+        ArtRecordStore(this).upsert(
+            (vod + seriesList).map { item ->
+                ArtRecords.Record(
+                    identityKey = ArtRecords.identityKey(
+                        item, PROFILE_ID,
+                    ),
+                    posterPath = item.icon,
+                    backdropPath = item.backdrop,
+                    source = ArtRecords.SOURCE_CANONICAL,
+                    confidence = 100,
+                    resolvedAt = now,
+                )
+            },
+        )
         // TMDB cast cache for the first titles the journey opens.
         val castCache = LinkedHashMap<String, String>()
         for (item in vod.take(60) + seriesList.take(30)) {

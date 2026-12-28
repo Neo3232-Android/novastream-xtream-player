@@ -49,6 +49,10 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import coil3.request.precision
+import coil3.request.scale
+import coil3.size.Precision
+import coil3.size.Scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import com.neo.novastream.data.PosterMath
@@ -430,6 +434,8 @@ fun PosterImage(
                 ImageRequest.Builder(context)
                     .data(displayUrl)
                     .size(posterDecode.first, posterDecode.second)
+                    .scale(Scale.FIT)
+                    .precision(Precision.INEXACT)
                     .crossfade(
                         if (previousCacheKey != posterCacheKey) 280
                         else 0
@@ -1056,8 +1062,12 @@ fun artDecodeSize(
     dataSaver: Boolean,
 ): Pair<Int, Int> = when (slot) {
     ArtSlot.BACKDROP_FEATURED ->
+        // Portrait fallback must decode portrait (v1.2.317):
+        // a wide target stored a bitmap narrower than the
+        // FILL request, so Coil rejected it and re-decoded
+        // on every Featured page re-entry.
         com.neo.novastream.data.PosterDecodeSize.hero(
-            density, wide = true,
+            density, wide = wideArt,
         )
     ArtSlot.POSTER_DETAIL ->
         com.neo.novastream.data.PosterDecodeSize.hero(
@@ -1065,15 +1075,40 @@ fun artDecodeSize(
         )
     ArtSlot.POSTER_THUMB, ArtSlot.BACKDROP_THUMB,
     ArtSlot.EPISODE_STILL ->
-        com.neo.novastream.data.PosterDecodeSize.grid(
-            density, thumb = true, fitLogo = false,
-            dataSaver = dataSaver,
-        )
+        if (wideArt) {
+            com.neo.novastream.data.PosterDecodeSize.grid(
+                density, thumb = true, fitLogo = false,
+                dataSaver = dataSaver,
+            )
+        } else {
+            // Portrait thumb art (Downloads poster, episode
+            // poster fallback): landscape target upscaled
+            // 1.7x and never cache-valid for FILL.
+            val d = density.coerceIn(1f, 4f)
+            (64f * d).toInt().coerceIn(128, 192) to
+                (96f * d).toInt().coerceIn(192, 288)
+        }
     ArtSlot.POSTER_GRID ->
         com.neo.novastream.data.PosterDecodeSize.grid(
             density, thumb = false, fitLogo = false,
             dataSaver = dataSaver,
         )
+}
+
+/**
+ * Fetched TMDB size segment for the disk key (v1.2.317):
+ * pictureKey strips it, so grid w342 and hero w1280 of
+ * one picture shared ONE disk entry — grid re-decoded
+ * hero bytes, hero could upscale thumb bytes forever.
+ */
+internal fun tmdbSizeSegment(url: String): String {
+    val marker = "/t/p/"
+    val start = url.indexOf(marker)
+    if (start < 0) return "src"
+    val segStart = start + marker.length
+    val segEnd = url.indexOf('/', segStart)
+    if (segEnd < 0) return "src"
+    return url.substring(segStart, segEnd)
 }
 
 fun artImageRequest(
@@ -1094,9 +1129,19 @@ fun artImageRequest(
     val placeholderDecode = artDecodeSize(
         placeholderSlot, placeholderSlot.wide, density, dataSaver,
     )
+    // v1.2.317: explicit scale+precision. Coil defaults
+    // (FIT+EXACT) differed from AsyncImage's fill-in
+    // (contentScale + INEXACT), so prefetch stored a
+    // bitmap the visible FILL request rejected ->
+    // re-decode every entry; EXACT also added a scale
+    // alloc per grid poster.
+    val fill = decision.slot == ArtSlot.BACKDROP_FEATURED ||
+        (decision.slot == ArtSlot.EPISODE_STILL && decision.wideArt)
     return ImageRequest.Builder(context)
         .data(decision.url)
         .size(decode.first, decode.second)
+        .scale(if (fill) Scale.FILL else Scale.FIT)
+        .precision(Precision.INEXACT)
         // Grid/thumb paint instantly; fade only hero slots.
         .crossfade(
             if (decision.slot == ArtSlot.POSTER_DETAIL ||
@@ -1107,7 +1152,7 @@ fun artImageRequest(
             decision.cacheKey +
                 "|${decode.first}x${decode.second}"
         )
-        .diskCacheKey(decision.pictureKey)
+        .diskCacheKey(decision.pictureKey + "|" + tmdbSizeSegment(decision.url))
         .placeholderMemoryCacheKey(
             decision.placeholderCacheKey +
                 "|${placeholderDecode.first}" +
@@ -1213,14 +1258,23 @@ fun prefetchArt(
         // the prefetch in-flight cap. The seen-key is
         // released so a later tier can still warm it; the
         // visible card load is unaffected either way.
-        if (UiData.bridge.prefetchSaturated()) {
+        // Synchronous reservation (v1.2.317): the old
+        // check-then-enqueue raced Coil's async onStart
+        // counter, so concurrent tiers all passed the cap.
+        if (!UiData.bridge.tryReservePrefetch()) {
             artPrefetchSeen.remove(seenKey)
             stats += ArtPrefetchStats(deferred = 1)
             continue
         }
-        loader.enqueue(
-            artImageRequest(context, decision, density, dataSaver, prefetch = true),
-        )
+        try {
+            loader.enqueue(
+                artImageRequest(context, decision, density, dataSaver, prefetch = true),
+            )
+        } catch (e: Exception) {
+            UiData.bridge.releasePrefetch()
+            artPrefetchSeen.remove(seenKey)
+            throw e
+        }
         stats += ArtPrefetchStats(enqueued = 1)
     }
     return stats
@@ -1388,6 +1442,8 @@ fun PersonAvatar(
                 ImageRequest.Builder(context)
                     .data(photoUrl)
                     .size(decode, decode)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
                     .crossfade(250)
                     .memoryCacheKey("$photoUrl|${decode}x$decode")
                     .placeholderMemoryCacheKey(

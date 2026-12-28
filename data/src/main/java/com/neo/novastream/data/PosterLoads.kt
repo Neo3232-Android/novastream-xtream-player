@@ -41,8 +41,31 @@ object PosterLoads {
     const val MAX_PREFETCH_IN_FLIGHT = 4
 
     fun onPrefetchStart() {
+        // Counted synchronously at enqueue via
+        // tryReservePrefetch (v1.2.317); onStart only
+        // refreshes activity so the cap is a hard cap.
         lastPrefetchMs.set(System.currentTimeMillis())
-        prefetchPending.incrementAndGet()
+    }
+
+    /** Hard in-flight cap: reserve before enqueue. */
+    fun tryReservePrefetch(): Boolean {
+        while (true) {
+            val cur = effectivePrefetchPending(
+                System.currentTimeMillis(),
+            )
+            if (cur >= MAX_PREFETCH_IN_FLIGHT) return false
+            if (prefetchPending.compareAndSet(cur, cur + 1)) {
+                lastPrefetchMs.set(System.currentTimeMillis())
+                return true
+            }
+            // Stale count self-heals: reset and retry once
+            // via the CAS failing on the real value.
+            val real = prefetchPending.get()
+            if (real != cur &&
+                prefetchPending.compareAndSet(real, cur)
+            ) continue
+            if (real >= MAX_PREFETCH_IN_FLIGHT) return false
+        }
     }
 
     fun onPrefetchFinish() {

@@ -63,6 +63,12 @@ jobs:
           grep -q 'com/neo/novastream/player/PlayerScreen' "$DIR/baseline-prof.txt"
           grep -q 'com/neo/novastream/ui/Settings' "$DIR/baseline-prof.txt"
           grep -q 'com/neo/novastream/data/' "$DIR/baseline-prof.txt"
+          # Post-Dec-23 hot paths must be profiled (v1.2.317):
+          # a profile without them is the stale one that left
+          # art decisions JIT-only on first scrolls.
+          grep -q 'com/neo/novastream/NovaApplication' "$DIR/baseline-prof.txt"
+          grep -q 'ArtRecord' "$DIR/baseline-prof.txt"
+          grep -q 'IdentityMetadata' "$DIR/baseline-prof.txt"
           if grep -qi 'BaselineSeed' "$DIR"/*.txt; then
             echo "ERROR: seed classes leaked into profile"; exit 1
           fi

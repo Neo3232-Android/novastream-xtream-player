@@ -47,7 +47,11 @@ class V316StutterRestoreTest {
 
     @Test fun prefetchCounterPacesAndGateWaits() {
         assertEquals(4, PosterLoads.MAX_PREFETCH_IN_FLIGHT)
+        // v1.2.317: counted at enqueue (reservation),
+        // onStart only refreshes activity.
         val before = PosterLoads.prefetchPending.get()
+        assertTrue(PosterLoads.tryReservePrefetch())
+        assertEquals(before + 1, PosterLoads.prefetchPending.get())
         PosterLoads.onPrefetchStart()
         assertEquals(before + 1, PosterLoads.prefetchPending.get())
         PosterLoads.onPrefetchFinish()
@@ -77,7 +81,7 @@ class V316StutterRestoreTest {
             "ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",
         )
-        assertTrue(poster.contains("prefetchSaturated()"))
+        assertTrue(poster.contains("tryReservePrefetch()"))
         assertTrue(poster.contains("delay(90)"))
     }
 

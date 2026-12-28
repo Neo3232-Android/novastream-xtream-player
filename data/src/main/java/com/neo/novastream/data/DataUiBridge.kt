@@ -122,6 +122,12 @@ object DataUiBridge : UiDataBridge {
     override fun prefetchSaturated(): Boolean =
         PosterLoads.prefetchSaturated()
 
+    override fun tryReservePrefetch(): Boolean =
+        PosterLoads.tryReservePrefetch()
+
+    override fun releasePrefetch() =
+        PosterLoads.onPrefetchFinish()
+
     override fun logArtPrefetch(line: String) =
         AppLog.w("ArtPrefetch") { line }
 }

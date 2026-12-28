@@ -73,6 +73,8 @@ interface UiDataBridge {
     // so visible posters always win bandwidth/decode.
     fun posterLoadsYielding(): Boolean = false
     fun prefetchSaturated(): Boolean = false
+    fun tryReservePrefetch(): Boolean = true
+    fun releasePrefetch() = Unit
 
     // Batch 6/6 measurement: one log line per prefetch tier
     // (enqueued / memory-hit / pending-record counts + ms),
