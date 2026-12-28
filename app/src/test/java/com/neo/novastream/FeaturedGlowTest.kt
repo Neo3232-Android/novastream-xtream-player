@@ -13,6 +13,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedGlowTest {
+    // v1.2.349 emergency rollback: the 0.50 idle-alpha max and
+    // 0.45 dim-factor expectations below are glow-engine values,
+    // unrelated to the v1.2.348 coloured-shadow alphas (also
+    // 0.50/0.45) removed by the rollback. Expectations unchanged.
     @Test
     fun `idle rays are balanced and lively - always present`() {
         // Mohammed: not so subtle, not overwhelming, always there.
