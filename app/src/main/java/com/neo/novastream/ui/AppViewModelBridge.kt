@@ -359,7 +359,7 @@ internal fun redactCastDiagnostics(raw: String): List<String> =
         .filter { it.isNotBlank() }
         .takeLast(8)
 
-suspend fun AppViewModel.diagnosticsReportPreview():
+internal suspend fun AppViewModel.diagnosticsReportPreview():
     DiagnosticsReportPreview {
     val context = getApplication<Application>()
     val enabled = _state.value.settings.diagnosticsEnabled

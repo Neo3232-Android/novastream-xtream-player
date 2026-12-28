@@ -535,7 +535,7 @@ private fun DiagnosticsReportSheet(
                                     .width(18.dp)
                                     .height(
                                         (8 + ms.coerceAtMost(40) / 2)
-                                            .dp,
+                                            .toInt().dp,
                                     )
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(
