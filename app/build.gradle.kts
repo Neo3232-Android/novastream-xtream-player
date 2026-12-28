@@ -34,7 +34,7 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 329
+        versionCode = 330
         versionName = "1.2.317"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Audit2 #48: the app ships English + Arabic only

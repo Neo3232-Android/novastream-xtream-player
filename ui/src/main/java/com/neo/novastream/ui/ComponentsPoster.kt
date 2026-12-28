@@ -1099,7 +1099,7 @@ fun artDecodeSize(
  * one picture shared ONE disk entry — grid re-decoded
  * hero bytes, hero could upscale thumb bytes forever.
  */
-internal fun tmdbSizeSegment(url: String): String {
+fun tmdbSizeSegment(url: String): String {
     val marker = "/t/p/"
     val start = url.indexOf(marker)
     if (start < 0) return "src"
