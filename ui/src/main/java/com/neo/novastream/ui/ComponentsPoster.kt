@@ -1125,11 +1125,14 @@ data class ArtPrefetchStats(
     val enqueued: Int = 0,
     val memoryHits: Int = 0,
     val pendingRecords: Int = 0,
+    /** Skipped: prefetch already saturated (visible wins). */
+    val deferred: Int = 0,
 ) {
     operator fun plus(other: ArtPrefetchStats) = ArtPrefetchStats(
         enqueued + other.enqueued,
         memoryHits + other.memoryHits,
         pendingRecords + other.pendingRecords,
+        deferred + other.deferred,
     )
 }
 
@@ -1206,6 +1209,15 @@ fun prefetchArt(
             stats += ArtPrefetchStats(memoryHits = 1)
             continue
         }
+        // Visible priority (v1.2.316): never enqueue past
+        // the prefetch in-flight cap. The seen-key is
+        // released so a later tier can still warm it; the
+        // visible card load is unaffected either way.
+        if (UiData.bridge.prefetchSaturated()) {
+            artPrefetchSeen.remove(seenKey)
+            stats += ArtPrefetchStats(deferred = 1)
+            continue
+        }
         loader.enqueue(
             artImageRequest(context, decision, density, dataSaver, prefetch = true),
         )
@@ -1236,17 +1248,28 @@ suspend fun prefetchArtTier(
     var stats = ArtPrefetchStats()
     for (batch in items.chunked(chunk.coerceAtLeast(1))) {
         UiData.bridge.awaitNotScrolling()
-        while (UiData.bridge.posterLoadsYielding()) {
+        // Pace against BOTH visible loads and the prefetch
+        // burst itself (v1.2.316): chunk N+1 waits for
+        // chunk N to drain below the cap instead of
+        // stacking a second burst behind the first.
+        while (UiData.bridge.posterLoadsYielding() ||
+            UiData.bridge.prefetchSaturated()
+        ) {
             delay(120)
             UiData.bridge.awaitNotScrolling()
         }
         stats += prefetchArt(context, batch, slot)
+        // Yield between chunks so decode/composition of
+        // what just landed never shares a frame burst
+        // with the next enqueue wave.
+        delay(90)
     }
     UiData.bridge.logArtPrefetch(
         "tier=$tier slot=${slot.key} items=${items.size} " +
             "enqueued=${stats.enqueued} " +
             "memoryHits=${stats.memoryHits} " +
             "pendingRecords=${stats.pendingRecords} " +
+            "deferred=${stats.deferred} " +
             "ms=${System.currentTimeMillis() - started}",
     )
 }

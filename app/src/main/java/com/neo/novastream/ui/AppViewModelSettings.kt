@@ -235,7 +235,16 @@ fun AppViewModel.lockAdult() {
     // Featured + every Home row for ~2s on return
     // (Mohammed 2026-12-28).
     if (!_state.value.adultUnlocked) return
+    // Visibility-unchanged no-op (v1.2.316): parental off
+    // (adult visible either way) or a restricted viewer
+    // (adult hidden either way) — re-locking changes no
+    // visible title, so skip the derived recompute that
+    // blanked/flickered Home on return. The unlock flag
+    // still resets, so enabling parental later can never
+    // inherit a stale unlock.
+    val hiddenBefore = adultHiddenNow()
     _state.update { it.copy(adultUnlocked = false) }
+    if (adultHiddenNow() == hiddenBefore) return
     refreshDerived()
 }
 

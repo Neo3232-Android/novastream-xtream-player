@@ -17,8 +17,9 @@ class RestoreStutter312Test {
     }
 
     @Test fun featuredIdentityRestoresAfterReorder() {
-        FeaturedPageCache.record("VOD_42", 2502)
+        FeaturedPageCache.record("p1|v1", "VOD_42", 2502)
         val page = FeaturedPageCache.restorePage(
+            "p1|v1",
             listOf("VOD_1", "VOD_42", "SERIES_9"),
             startPage = 1500,
             virtualCount = 3000,
@@ -51,7 +52,7 @@ class RestoreStutter312Test {
         val app = src(
             "app/src/main/java/com/neo/novastream/NovaApplication.kt",
         )
-        assertTrue(app.contains("resolve(\"image_cache\")"))
+        assertTrue(app.contains("resolve(\"coil3_disk_cache\")"))
         assertTrue(app.contains("PrefetchExtraKey"))
         val poster = src(
             "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",

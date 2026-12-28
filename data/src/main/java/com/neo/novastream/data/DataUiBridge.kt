@@ -106,8 +106,9 @@ object DataUiBridge : UiDataBridge {
     override fun markArtSuspect(item: StreamItem) =
         ArtRecordResolver.markSuspect(item)
 
+    // Badge/visible-art class offset 150 (v1.2.316).
     override suspend fun awaitBackgroundIdle() =
-        BackgroundWorkGate.awaitIdleStrict()
+        BackgroundWorkGate.awaitIdleStrict(staggerMs = 150L)
 
     override suspend fun awaitNotScrolling() =
         BackgroundWorkGate.awaitNotScrolling()
@@ -117,6 +118,9 @@ object DataUiBridge : UiDataBridge {
 
     override fun posterLoadsYielding(): Boolean =
         PosterLoads.shouldYieldNow()
+
+    override fun prefetchSaturated(): Boolean =
+        PosterLoads.prefetchSaturated()
 
     override fun logArtPrefetch(line: String) =
         AppLog.w("ArtPrefetch") { line }

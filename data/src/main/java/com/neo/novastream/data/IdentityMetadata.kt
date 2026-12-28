@@ -135,6 +135,9 @@ object IdentityMetadata {
         // to a transient empty bundle, retried next entry);
         // scroll time never burns that bound.
         while (true) {
+            // Offset 0 by design (v1.2.316): callers carry
+            // their class stagger (art 600 / rating 1400);
+            // the shared fetch itself is visible-first.
             BackgroundWorkGate.awaitIdleStrict()
             var ran = false
             val result = withTimeoutOrNull(BUDGET_WAIT_MS) {

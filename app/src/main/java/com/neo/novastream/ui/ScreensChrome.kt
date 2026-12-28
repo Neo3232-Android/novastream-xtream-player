@@ -976,44 +976,63 @@ private object FeaturedColorCache {
  * 2026-12-28): opening detail disposes Home under a
  * different screen key, so rememberSaveable alone loses
  * the pager page and back reset to startPage. Remember
- * selected identity + virtual page here; if the list
- * changed while away, restore that identity at the
- * nearest virtual page. Main-thread access only.
+ * selected identity + virtual page here, keyed by
+ * profile|viewer; if the list changed while away,
+ * restore that identity at the nearest virtual page.
+ * Main-thread access only.
  */
 internal object FeaturedPageCache {
-    var identity: String? = null
-    var page: Int? = null
+    // Keyed by profile|viewer (v1.2.316): one global slot
+    // restored another profile/viewer's Featured title
+    // after a switch. Bounded to the last few owners.
+    private class Entry(var identity: String, var page: Int)
+
+    private val entries =
+        object : LinkedHashMap<String, Entry>(4, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, Entry>?,
+            ): Boolean = size > 4
+        }
+
+    fun identityFor(ownerKey: String): String? =
+        entries[ownerKey]?.identity
+
+    fun pageFor(ownerKey: String): Int? =
+        entries[ownerKey]?.page
 
     fun restorePage(
+        ownerKey: String,
         identities: List<String>,
         startPage: Int,
         virtualCount: Int,
     ): Int {
         if (identities.isEmpty() || virtualCount <= 0) return 0
-        val savedIdentity = identity
-        val savedPage = page
-        if (savedIdentity == null || savedPage == null) {
-            return startPage.coerceIn(0, virtualCount - 1)
-        }
-        val index = identities.indexOf(savedIdentity)
+        val entry = entries[ownerKey]
+            ?: return startPage.coerceIn(0, virtualCount - 1)
+        val index = identities.indexOf(entry.identity)
         if (index < 0) {
             return startPage.coerceIn(0, virtualCount - 1)
         }
         val size = identities.size
-        val cycleBase = (savedPage / size) * size
+        val cycleBase = (entry.page / size) * size
         val candidates = listOf(
             cycleBase - size + index,
             cycleBase + index,
             cycleBase + size + index,
         ).filter { it in 0 until virtualCount }
         return candidates.minByOrNull {
-            kotlin.math.abs(it - savedPage)
+            kotlin.math.abs(it - entry.page)
         } ?: startPage.coerceIn(0, virtualCount - 1)
     }
 
-    fun record(identity: String, page: Int) {
-        this.identity = identity
-        this.page = page
+    fun record(ownerKey: String, identity: String, page: Int) {
+        val entry = entries[ownerKey]
+        if (entry == null) {
+            entries[ownerKey] = Entry(identity, page)
+        } else {
+            entry.identity = identity
+            entry.page = page
+        }
     }
 }
 
@@ -1037,6 +1056,9 @@ fun HeroCarousel(
     // auto-advance pauses, so returning lands on the
     // exact same Featured title (Mohammed 2026-12-27).
     active: Boolean = true,
+    // profile|viewer: Featured restore never crosses
+    // owners (v1.2.316).
+    ownerKey: String = "",
 ) {
     // Infinite Featured loop (Mohammed 2026-12-27): start in
     // the middle of a large virtual pager so ghost neighbours
@@ -1066,35 +1088,76 @@ fun HeroCarousel(
     val identities = remember(items) {
         items.map { "${it.type}_${it.id}" }
     }
-    val restoredPage = remember(itemsKey) {
+    // Process-death saveable mirror (v1.2.316): the
+    // process cache dies with the process; saveable
+    // identity+page survive recreation and re-seed it.
+    var savedIdentity by rememberSaveable(ownerKey) {
+        mutableStateOf(FeaturedPageCache.identityFor(ownerKey))
+    }
+    var savedPage by rememberSaveable(ownerKey) {
+        mutableIntStateOf(
+            FeaturedPageCache.pageFor(ownerKey) ?: -1,
+        )
+    }
+    fun recordFeatured(identity: String, page: Int) {
+        FeaturedPageCache.record(ownerKey, identity, page)
+        if (savedIdentity != identity) savedIdentity = identity
+        if (savedPage != page) savedPage = page
+    }
+    val restoredPage = remember(itemsKey, ownerKey) {
+        // Re-seed from saveable after process death.
+        if (FeaturedPageCache.identityFor(ownerKey) == null &&
+            savedIdentity != null && savedPage >= 0
+        ) {
+            FeaturedPageCache.record(
+                ownerKey, savedIdentity!!, savedPage,
+            )
+        }
         FeaturedPageCache.restorePage(
-            identities, startPage, virtualCount,
+            ownerKey, identities, startPage, virtualCount,
         )
     }
     val pagerState = rememberPagerState(
         initialPage = restoredPage,
         pageCount = { virtualCount },
     )
-    LaunchedEffect(pagerState, identities) {
+    // Republish race (v1.2.316, Home Alone root): when
+    // items republish, the record effect restarted with
+    // the NEW identities and immediately recorded the
+    // OLD page index under the new list — overwriting
+    // the exact saved title before re-anchor could read
+    // it. Recording is suppressed until re-anchor for
+    // this exact itemsKey has run.
+    var anchoredKey by remember(ownerKey) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(pagerState, identities, ownerKey) {
         snapshotFlow { pagerState.currentPage }
             .collect { page ->
-                identities.getOrNull(realIndex(page))?.let {
-                    FeaturedPageCache.record(it, page)
+                if (anchoredKey == itemsKey) {
+                    identities.getOrNull(realIndex(page))?.let {
+                        recordFeatured(it, page)
+                    }
                 }
             }
     }
     // List republish while Home is composed must not move
-    // the selected title either: re-anchor by identity.
-    LaunchedEffect(itemsKey) {
+    // the selected title either: re-anchor by identity,
+    // then record the settled exact title once.
+    LaunchedEffect(itemsKey, ownerKey) {
         val target = FeaturedPageCache.restorePage(
-            identities, startPage, virtualCount,
+            ownerKey, identities, startPage, virtualCount,
         )
         if (target != pagerState.currentPage &&
             identities.getOrNull(realIndex(target)) ==
-            FeaturedPageCache.identity
+            FeaturedPageCache.identityFor(ownerKey)
         ) {
             pagerState.scrollToPage(target)
         }
+        anchoredKey = itemsKey
+        identities.getOrNull(
+            realIndex(pagerState.currentPage),
+        )?.let { recordFeatured(it, pagerState.currentPage) }
     }
     // Home-perf batch 2: Featured swipes/auto-advance also
     // count as scrolling, so background queues yield during
@@ -1143,12 +1206,42 @@ fun HeroCarousel(
     // Auto-switch every 8s; manual swipe changes currentPage and
     // restarts this effect, resetting the timer. Leaving Home (detail
     // open / section switch) cancels it, so it pauses when not visible.
-    LaunchedEffect(pagerState, items.size, active) {
+    // Lifecycle gate (v1.2.316): minimizing kept the
+    // composition (and its 8s delay) alive, so Featured
+    // auto-advanced in the background and return landed
+    // on a different title. Only RESUMED advances.
+    val lifecycleOwner =
+        androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(
+            lifecycleOwner.lifecycle.currentState.isAtLeast(
+                androidx.lifecycle.Lifecycle.State.RESUMED,
+            ),
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer =
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                when (event) {
+                    androidx.lifecycle.Lifecycle.Event.ON_RESUME ->
+                        resumed = true
+                    androidx.lifecycle.Lifecycle.Event.ON_PAUSE ->
+                        resumed = false
+                    else -> Unit
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    LaunchedEffect(pagerState, items.size, active, resumed) {
         snapshotFlow {
             pagerState.currentPage to
                 pagerState.isScrollInProgress
         }.collectLatest { (_, scrolling) ->
-            if (active && items.size > 1 && !scrolling &&
+            if (active && resumed && items.size > 1 &&
+                !scrolling &&
                 !DataSaverPrefs.enabled && AnimationPrefs.bouncy
             ) {
                 kotlinx.coroutines.delay(8_000)
@@ -1459,7 +1552,7 @@ fun HeroCarousel(
                         }
                     }
                     .clickable(interactionSource = interaction, indication = null) {
-                        FeaturedPageCache.record(
+                        recordFeatured(
                             "${item.type}_${item.id}", page,
                         )
                         onOpen(item)
@@ -1687,7 +1780,7 @@ fun HeroCarousel(
                                     "Play"
                                 },
                                 onClick = {
-                                    FeaturedPageCache.record(
+                                    recordFeatured(
                                         "${item.type}_${item.id}", page,
                                     )
                                     onPlay(item)
@@ -1703,7 +1796,7 @@ fun HeroCarousel(
                             GlassButton(
                                 text = L10n.t("Details"),
                                 onClick = {
-                                    FeaturedPageCache.record(
+                                    recordFeatured(
                                         "${item.type}_${item.id}", page,
                                     )
                                     onOpen(item)

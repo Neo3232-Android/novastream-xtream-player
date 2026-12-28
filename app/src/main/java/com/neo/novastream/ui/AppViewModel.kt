@@ -1063,8 +1063,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // gate could release passes into a long scroll.
         while (true) {
             while (watchingNow) delay(1_000)
+            // Discovery/catalog-pass class offset 300.
             com.neo.novastream.data.BackgroundWorkGate
-                .awaitIdleStrict()
+                .awaitIdleStrict(staggerMs = 300L)
             if (!watchingNow) return
         }
     }
@@ -2876,6 +2877,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     displayedFeatured
                 }
+                // Spotlight title+items are ONE choice
+                // (v1.2.316): title and items were picked by
+                // separate when-branches, so a partial/keep
+                // publish could paint the new category name
+                // over the previous category's row (stale
+                // spotlight on return).
+                val spotlightPair = when {
+                    partial ->
+                        if (home.spotlightItems.isNotEmpty()) {
+                            home.spotlightTitle to
+                                home.spotlightItems
+                        } else {
+                            it.spotlightTitle to
+                                it.spotlightItems
+                        }
+                    keepRows -> when {
+                        rec.snapshotSpotlight.isNotEmpty() ->
+                            (snapshot?.spotlightTitle
+                                ?.takeIf { t -> t.isNotBlank() }
+                                ?: it.spotlightTitle) to
+                                rec.snapshotSpotlight
+                        rec.stateSpotlight.isNotEmpty() ->
+                            it.spotlightTitle to
+                                rec.stateSpotlight
+                        else -> "" to emptyList<StreamItem>()
+                    }
+                    home.spotlightItems.isEmpty() &&
+                        it.spotlightItems.isNotEmpty() ->
+                        it.spotlightTitle to rec.stateSpotlight
+                    else -> home.spotlightTitle to
+                        home.spotlightItems
+                }
                 it.copy(
                     heroItems = keptHero,
                     heroIsFeatured = if (displayedFeatured.isEmpty()) {
@@ -2908,24 +2941,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             it.topRated.isNotEmpty() -> rec.stateTop
                         else -> home.topRated
                     },
-                    spotlightTitle = if (keepRows ||
-                        (home.spotlightItems.isEmpty() &&
-                            it.spotlightItems.isNotEmpty())
-                    ) {
-                        it.spotlightTitle
-                    } else {
-                        home.spotlightTitle
-                    },
-                    spotlightItems = when {
-                        partial -> home.spotlightItems
-                            .ifEmpty { it.spotlightItems }
-                        keepRows -> rec.snapshotSpotlight
-                            .ifEmpty { rec.stateSpotlight }
-                        home.spotlightItems.isEmpty() &&
-                            it.spotlightItems.isNotEmpty() ->
-                            rec.stateSpotlight
-                        else -> home.spotlightItems
-                    },
+                    spotlightTitle = spotlightPair.first,
+                    spotlightItems = spotlightPair.second,
                     smartCollections = if (partial) {
                         // Keep painted smart rows through a
                         // partial publish; emptying them shifted
@@ -2970,9 +2987,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     rec.snapshotRecent
                 },
                 topRated = home.topRated.ifEmpty { rec.snapshotTop },
-                spotlightTitle = home.spotlightTitle.ifBlank {
-                    snapshot?.spotlightTitle ?: ""
-                },
+                // Paired (v1.2.316): never persist one
+                // category's title over another's items.
+                spotlightTitle =
+                    if (home.spotlightItems.isNotEmpty()) {
+                        home.spotlightTitle
+                    } else {
+                        snapshot?.spotlightTitle ?: ""
+                    },
                 spotlight = home.spotlightItems.ifEmpty {
                     rec.snapshotSpotlight
                 },
@@ -3523,30 +3545,51 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         fun List<StreamItem>.visibleNow() = filter {
             Visibility.isVisible(it, hideAdult, hiddenKeys)
         }
-        _state.update {
-            val hero = it.heroItems.visibleNow()
-            it.copy(
+        _state.update { state ->
+            val hero = state.heroItems.visibleNow()
+            // Retain the diff, visibility-filtered
+            // (v1.2.316): blanking it here made the NEW
+            // row + badges flicker out until the deferred
+            // publish pass restored them. Counts recount
+            // from retained row items; the deferred pass
+            // replaces all of it.
+            val retainedDiffItems =
+                state.catalogDiff.items.visibleNow()
+            val retainedDiff = state.catalogDiff.copy(
+                items = retainedDiffItems,
+                newTitleCount = retainedDiffItems.count { item ->
+                    Taste.itemKey(item) in
+                        state.catalogDiff.newTitleKeys
+                },
+                updatedSeriesCount =
+                    retainedDiffItems.count { item ->
+                        val k = Taste.itemKey(item)
+                        k in state.catalogDiff
+                            .newEpisodeSeriesKeys &&
+                            k !in state.catalogDiff.newTitleKeys
+                    },
+                suppressedBadgeKeys =
+                    if (refreshTapAckProfileId ==
+                        _state.value.activeProfileId
+                    ) {
+                        Discovery.refreshTapSuppressedKeys(
+                            refreshTapAck, catalog,
+                        )
+                    } else {
+                        state.catalogDiff.suppressedBadgeKeys
+                    },
+            )
+            state.copy(
                 heroItems = hero,
-                heroIsFeatured = it.heroIsFeatured && hero.isNotEmpty(),
-                recentlyAdded = it.recentlyAdded.visibleNow(),
-                topRated = it.topRated.visibleNow(),
-                spotlightItems = it.spotlightItems.visibleNow(),
-                smartCollections = it.smartCollections.mapNotNull { row ->
+                heroIsFeatured = state.heroIsFeatured && hero.isNotEmpty(),
+                recentlyAdded = state.recentlyAdded.visibleNow(),
+                topRated = state.topRated.visibleNow(),
+                spotlightItems = state.spotlightItems.visibleNow(),
+                smartCollections = state.smartCollections.mapNotNull { row ->
                     val items = row.items.visibleNow()
                     if (items.isEmpty()) null else row.copy(items = items)
                 },
-                catalogDiff = Discovery.CatalogDiff(
-                    suppressedBadgeKeys =
-                        if (refreshTapAckProfileId ==
-                            _state.value.activeProfileId
-                        ) {
-                            Discovery.refreshTapSuppressedKeys(
-                                refreshTapAck, catalog,
-                            )
-                        } else {
-                            emptySet()
-                        },
-                ),
+                catalogDiff = retainedDiff,
             )
         }
         _metadataState.update { it.copy(externalActorTitles = emptyMap()) }

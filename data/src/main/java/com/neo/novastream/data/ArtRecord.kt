@@ -467,6 +467,63 @@ object ArtRecords {
         )
     }
 
+    /**
+     * Per-section drain selection (v1.2.316): the flat
+     * missing cap was consumed in plan order (priority,
+     * then ALL movies, then series), so with >240 missing
+     * movies Series starved drain after drain. Missing
+     * budget now splits priority 1/2, movies 1/4, series
+     * the rest; unused section budget then flows to any
+     * skipped title in plan order, so the total cap is
+     * unchanged. Refresh stays one global cap. Kind:
+     * 0 = no work, 1 = missing record, 2 = refresh.
+     * Section: 0 priority, 1 movie, 2 series/other.
+     * Original order is preserved.
+     */
+    fun <T> drainSelection(
+        entries: List<T>,
+        sectionOf: (T) -> Int,
+        kindOf: (T) -> Int,
+        missingCap: Int = MISSING_CAP_PER_DRAIN,
+        refreshCap: Int = REFRESH_CAP_PER_DRAIN,
+    ): List<T> {
+        val sectionBudget = intArrayOf(
+            missingCap / 2,
+            missingCap / 4,
+            missingCap - missingCap / 2 - missingCap / 4,
+        )
+        var refreshBudget = refreshCap
+        var missingTotal = 0
+        val taken = BooleanArray(entries.size)
+        entries.forEachIndexed { i, entry ->
+            when (kindOf(entry)) {
+                1 -> {
+                    val section = sectionOf(entry).coerceIn(0, 2)
+                    if (sectionBudget[section] > 0) {
+                        sectionBudget[section]--
+                        missingTotal++
+                        taken[i] = true
+                    }
+                }
+                2 -> if (refreshBudget > 0) {
+                    refreshBudget--
+                    taken[i] = true
+                }
+            }
+        }
+        // Flow unused section budget to skipped missing
+        // titles in plan order (total cap still binds).
+        entries.forEachIndexed { i, entry ->
+            if (!taken[i] && kindOf(entry) == 1 &&
+                missingTotal < missingCap
+            ) {
+                missingTotal++
+                taken[i] = true
+            }
+        }
+        return entries.filterIndexed { i, _ -> taken[i] }
+    }
+
     data class Coverage(
         val resolved: Int,
         val total: Int,
@@ -1449,19 +1506,18 @@ object ArtRecordResolver {
             }
             onLegacySeeded?.invoke()
         }
-        // Refresh cap (v1.2.309 regression guard): records
-        // that already exist (TTL/fingerprint refresh) are
-        // capped per drain so a mass expiry — or any future
+        // Refresh + missing caps per drain (v1.2.309
+        // regression guard): a mass expiry — or any future
         // rule change — can never again queue thousands of
-        // re-resolves behind scrolling. Missing records
-        // (genuinely new titles) are not capped. The SHA
-        // fingerprint is computed only when the stored
-        // record carries one to compare against.
-        var refreshBudget = ArtRecords.REFRESH_CAP_PER_DRAIN
-        var missingBudget = ArtRecords.MISSING_CAP_PER_DRAIN
-        val pending = plan.items.filter { item ->
-            val record =
-                existing[ArtRecords.identityKey(item, profileId)]
+        // re-resolves behind scrolling. The SHA fingerprint
+        // is computed only when the stored record carries
+        // one to compare against.
+        // Classify first, then select per section
+        // (v1.2.316 drainSelection): Series can no longer
+        // be starved by a movie-heavy missing backlog.
+        val classified = plan.items.map { item ->
+            val key = ArtRecords.identityKey(item, profileId)
+            val record = existing[key]
             val needs = ArtRecords.needsResolve(
                 record,
                 now,
@@ -1473,22 +1529,23 @@ object ArtRecordResolver {
                     ""
                 },
             )
-            if (!needs) {
-                false
-            } else if (record == null) {
-                if (missingBudget > 0) {
-                    missingBudget--
-                    true
-                } else {
-                    false
-                }
-            } else if (refreshBudget > 0) {
-                refreshBudget--
-                true
-            } else {
-                false
+            val kind = when {
+                !needs -> 0
+                record == null -> 1
+                else -> 2
             }
+            val section = when {
+                key in plan.priorityKeys -> 0
+                item.type == ContentType.VOD -> 1
+                else -> 2
+            }
+            Triple(item, section, kind)
         }
+        val pending = ArtRecords.drainSelection(
+            classified,
+            sectionOf = { it.second },
+            kindOf = { it.third },
+        ).map { it.first }
         AppLog.w("ArtRecord") {
             "drain pending=${pending.size} " +
                 "plan=${plan.items.size}"
@@ -1499,7 +1556,12 @@ object ArtRecordResolver {
         var transient = 0
         // Chunked so a fling/playback starting mid-drain pauses
         // the next chunk instead of competing with posters.
-        for (chunk in pending.chunked(16)) {
+        // Chunk 4 (v1.2.316, reverting 16): publish lands
+        // incrementally (4 records recompose, not 16) and
+        // the gate rechecks 4x as often, so a fling
+        // starting mid-drain pauses within one small
+        // chunk. Concurrency was already semaphore-4.
+        for (chunk in pending.chunked(4)) {
             // Audit2 #41: a permanently closed Data-saver
             // gate must not retain the whole plan forever;
             // after 30 min the drain stops and the next
@@ -1510,7 +1572,7 @@ object ArtRecordResolver {
                 delay(5_000)
                 gateWaitMs += 5_000L
             }
-            BackgroundWorkGate.awaitIdleStrict(staggerMs = 900L)
+            BackgroundWorkGate.awaitIdleStrict(staggerMs = 600L)
             val records = coroutineScope {
                 chunk.map { item ->
                     async {

@@ -72,6 +72,7 @@ interface UiDataBridge {
     // in flight (or just finished) — prefetch chunks yield
     // so visible posters always win bandwidth/decode.
     fun posterLoadsYielding(): Boolean = false
+    fun prefetchSaturated(): Boolean = false
 
     // Batch 6/6 measurement: one log line per prefetch tier
     // (enqueued / memory-hit / pending-record counts + ms),

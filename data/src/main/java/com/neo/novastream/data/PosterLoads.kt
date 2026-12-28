@@ -26,6 +26,51 @@ object PosterLoads {
      *  logos, cast photos — everything Coil loads). */
     val pending = AtomicInteger(0)
 
+    /** Prefetch (non-visible) Coil requests in flight
+     *  (v1.2.316). Excluding them from [pending] entirely
+     *  (v1.2.312) defeated pacing: tiers enqueued chunk
+     *  after chunk because nothing counted the burst, and
+     *  the background gate released rating/art work INTO
+     *  it. They now have their own counter: visible loads
+     *  keep priority (prefetch never extends the visible
+     *  quiet window), tiers pace against
+     *  [MAX_PREFETCH_IN_FLIGHT], and the gate waits for a
+     *  prefetch burst to drain before releasing. */
+    val prefetchPending = AtomicInteger(0)
+    private val lastPrefetchMs = AtomicLong(0L)
+    const val MAX_PREFETCH_IN_FLIGHT = 4
+
+    fun onPrefetchStart() {
+        lastPrefetchMs.set(System.currentTimeMillis())
+        prefetchPending.incrementAndGet()
+    }
+
+    fun onPrefetchFinish() {
+        lastPrefetchMs.set(System.currentTimeMillis())
+        val remaining = prefetchPending.updateAndGet {
+            if (it > 0) it - 1 else 0
+        }
+        if (remaining == 0) {
+            BackgroundWorkGate.onPosterActivity()
+        }
+    }
+
+    /** Prefetch count, or 0 when provably stale. */
+    fun effectivePrefetchPending(nowMs: Long): Int {
+        val count = prefetchPending.get()
+        if (count <= 0) return 0
+        val last = lastPrefetchMs.get()
+        return if (last > 0L && nowMs - last >= STALE_PENDING_MS) {
+            0
+        } else {
+            count
+        }
+    }
+
+    fun prefetchSaturated(): Boolean =
+        effectivePrefetchPending(System.currentTimeMillis()) >=
+            MAX_PREFETCH_IN_FLIGHT
+
     private val lastActivityMs = AtomicLong(0L)
     private val lastStartMs = AtomicLong(0L)
 
@@ -161,9 +206,12 @@ object BackgroundWorkGate {
         lastPosterActivityMs: Long,
         settleMs: Long = SETTLE_MS,
         urgent: Boolean = false,
+        prefetchPending: Int = 0,
     ): Boolean {
         if (urgent) return true
-        if (scrollingNow || posterPending > 0) return false
+        if (scrollingNow || posterPending > 0 ||
+            prefetchPending > 0
+        ) return false
         return nowMs - lastScrollActivityMs >= settleMs &&
             nowMs - lastPosterActivityMs >= settleMs
     }
@@ -177,6 +225,8 @@ object BackgroundWorkGate {
             posterPending = PosterLoads.effectivePending(now),
             lastPosterActivityMs = PosterLoads.lastActivityMs(),
             urgent = urgent,
+            prefetchPending =
+                PosterLoads.effectivePrefetchPending(now),
         )
     }
 
@@ -221,7 +271,8 @@ object BackgroundWorkGate {
             val waitMs = minOf(
                 deadline - now,
                 if (scrolling.get() || playbackActive.get() ||
-                    PosterLoads.pending.get() > 0
+                    PosterLoads.pending.get() > 0 ||
+                    PosterLoads.prefetchPending.get() > 0
                 ) {
                     // Signal-driven wake on scroll stop /
                     // last poster; the periodic recheck only
@@ -238,13 +289,23 @@ object BackgroundWorkGate {
         }
     }
 
+    /** Pure stagger+jitter for tests: class offset plus a
+     *  seed-derived 0..250ms spread, so two queues with
+     *  the same class offset still never release in the
+     *  same frame (v1.2.316: art+rating both staggered
+     *  exactly 900ms and herded together). */
+    fun staggerFor(staggerMs: Long, seed: Long): Long =
+        if (staggerMs <= 0L) 0L
+        else staggerMs + ((seed % 251L) + 251L) % 251L
+
     /** Background-work gate: never releases into a scroll.
-     *  [staggerMs] spreads herd release: visible work 0,
-     *  counts/prefetch ~300, art/rating ~900. */
+     *  [staggerMs] is the class offset (discovery/counts
+     *  ~300, art ~600, rating ~1400, badge/identity ~0
+     *  visible-first); jitter spreads same-class waiters. */
     suspend fun awaitIdleStrict(staggerMs: Long = 0L) {
         awaitIdle(strict = true)
         if (staggerMs > 0) {
-            delay(staggerMs)
+            delay(staggerFor(staggerMs, System.nanoTime()))
             awaitIdle(strict = true)
         }
     }

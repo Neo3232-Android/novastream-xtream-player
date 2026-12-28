@@ -24,21 +24,35 @@ import okio.Path.Companion.toOkioPath
  * loader: the PosterLoads gate never yielded to poster
  * loads, tuned caches/dispatcher/UA/art-safety
  * interceptors never ran (found in v1.2.309 bisect
- * audit). Disk directory keeps Coil's default name so
- * the existing poster disk cache survives activation.
+ * audit). Disk directory is Coil 3.7's REAL default
+ * name, coil3_disk_cache (verified in the coil-core
+ * AAR): v1.2.310 pointed at coil3_image_cache and
+ * v1.2.312 at image_cache, both cold orphans, while
+ * the warm pre-310 cache sat unused on device and
+ * every poster re-downloaded (v1.2.316 root).
  */
 class NovaApplication : Application(),
     SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
-        // v1.2.310 orphaned posters in coil3_image_cache;
-        // live cache is image_cache again. Delete orphan
-        // off-main once.
+        // Delete the two cold orphan dirs (v1.2.310
+        // coil3_image_cache, v1.2.312 image_cache) off-main,
+        // once: a filesDir marker stops every cold start
+        // re-walking cache dirs. The live coil3_disk_cache
+        // is never touched here.
         Thread {
             runCatching {
-                java.io.File(cacheDir, "coil3_image_cache")
-                    .deleteRecursively()
+                val marker = java.io.File(
+                    filesDir, "coil_orphan_cleanup_v316",
+                )
+                if (!marker.exists()) {
+                    java.io.File(cacheDir, "coil3_image_cache")
+                        .deleteRecursively()
+                    java.io.File(cacheDir, "image_cache")
+                        .deleteRecursively()
+                    marker.createNewFile()
+                }
             }
         }.start()
     }
@@ -74,12 +88,18 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
         // are loading instead of competing with them.
         .eventListener(object : EventListener() {
             override fun onStart(request: ImageRequest) {
-                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onStart()
+                if (request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
+                    PosterLoads.onPrefetchStart()
+                } else {
+                    PosterLoads.onStart()
+                }
             }
             override fun onSuccess(
                 request: ImageRequest, result: SuccessResult,
             ) {
-                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
+                if (request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
+                    PosterLoads.onPrefetchFinish()
+                } else {
                     PosterLoads.onFinish(
                         memoryCacheHit = result.dataSource ==
                             coil3.decode.DataSource.MEMORY_CACHE,
@@ -89,10 +109,18 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
             override fun onError(
                 request: ImageRequest, result: ErrorResult,
             ) {
-                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onFinish()
+                if (request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
+                    PosterLoads.onPrefetchFinish()
+                } else {
+                    PosterLoads.onFinish()
+                }
             }
             override fun onCancel(request: ImageRequest) {
-                if (!request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) PosterLoads.onFinish()
+                if (request.getExtra(com.neo.novastream.ui.PrefetchExtraKey)) {
+                    PosterLoads.onPrefetchFinish()
+                } else {
+                    PosterLoads.onFinish()
+                }
             }
         })
         // Coil 3 has no decoder/fetcher dispatcher knobs;
@@ -175,7 +203,14 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
                             // queued behind flung-past requests.
                             .dispatcher(
                                 okhttp3.Dispatcher().apply {
-                                    maxRequests = 32
+                                    // v1.2.316: 32 let a prefetch
+                                    // burst + fling decode herd
+                                    // saturate CPU/bandwidth;
+                                    // prefetch is capped at 4
+                                    // in flight, so 16 leaves
+                                    // >=12 slots for visible
+                                    // posters (8/host below).
+                                    maxRequests = 16
                                     // Batch 4 (audit #15): 8/host
                                     // (was 4, below OkHttp's
                                     // default 5) so a cold fling
@@ -200,7 +235,7 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(context.cacheDir.resolve("image_cache").toOkioPath())
+                .directory(context.cacheDir.resolve("coil3_disk_cache").toOkioPath())
                 // ~150 MB combined cache budget (v1.2.50): 100 MB
                 // image disk (Coil LRU) + 50 MB catalogs. Memory
                 // cache stays 25% so posters remain instant.

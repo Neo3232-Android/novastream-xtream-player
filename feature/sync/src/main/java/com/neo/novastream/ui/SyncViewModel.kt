@@ -236,7 +236,8 @@ class SyncViewModel(
                 // Zero-stutter (v1.2.219): scheduled sync waits
                 // for scroll/poster idle; explicit Sync now
                 // bypasses via startSync(explicit = true).
-                com.neo.novastream.data.BackgroundWorkGate.awaitIdleStrict()
+                com.neo.novastream.data.BackgroundWorkGate
+                    .awaitIdleStrict(staggerMs = 900L)
                 if (pending && !host.watching()) startSync()
             }
         }

@@ -970,6 +970,8 @@ fun HomeScreen(
                                 vm.toggleWatchlist(item)
                             },
                             active = featuredActive,
+                            ownerKey = state.activeProfileId +
+                                "|" + state.activeViewerId,
                         )
                     } else {
                         // Reserved Featured slot: EXACT carousel

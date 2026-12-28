@@ -1304,7 +1304,9 @@ class Store(rawContext: Context) {
                     // Audit2 #6: mirror save/delete/clear share
                     // one serialized process scope, in order.
                     MIRROR_SCOPE.launch {
-                        BackgroundWorkGate.awaitIdleStrict()
+                        BackgroundWorkGate.awaitIdleStrict(
+                            staggerMs = 750L,
+                        )
                         if (shouldCommit()) {
                             runCatching {
                                 catalogRoom.save(hash, stored, startedAtMs)
@@ -1535,6 +1537,10 @@ class Store(rawContext: Context) {
                 ?.sumOf { it.length() } ?: 0L
             val cacheDir = context.cacheDir
             val named = setOf(
+                // Live Coil dir + the two v310/v312 orphans
+                // (counted as posters until cleanup lands,
+                // never double-counted as other).
+                "coil3_disk_cache", "coil3_image_cache",
                 "image_cache", "trailer-media", "subtitles", "updates",
                 "playback-media", // PlaybackMediaCache.DIR_NAME (literal: avoids UnstableApi opt-in here)
             )
@@ -1552,7 +1558,11 @@ class Store(rawContext: Context) {
                 }
             CacheBudget.Breakdown(
                 catalogBytes = catalog,
-                posterBytes = dirBytes(File(cacheDir, "image_cache")),
+                posterBytes = dirBytes(
+                    File(cacheDir, "coil3_disk_cache"),
+                ) + dirBytes(
+                    File(cacheDir, "coil3_image_cache"),
+                ) + dirBytes(File(cacheDir, "image_cache")),
                 trailerBytes = dirBytes(File(cacheDir, "trailer-media")),
                 subtitleBytes = dirBytes(File(cacheDir, "subtitles")) +
                     dirBytes(File(cacheDir, "updates")),

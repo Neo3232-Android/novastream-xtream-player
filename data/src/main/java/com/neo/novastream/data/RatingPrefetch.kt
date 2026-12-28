@@ -240,7 +240,10 @@ object RatingPrefetch {
             if (gateOpen() &&
                 IdentityMetadata.visiblePending.get() == 0
             ) {
-                BackgroundWorkGate.awaitIdleStrict(staggerMs = 900L)
+                // Rating class offset 1400 (art is 600):
+                // identical 900 staggers released both
+                // queues in the same frame (v1.2.316).
+                BackgroundWorkGate.awaitIdleStrict(staggerMs = 1_400L)
             } else {
                 delay(1_000)
             }
