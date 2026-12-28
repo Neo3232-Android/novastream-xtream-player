@@ -36,7 +36,8 @@ object SettingsRegistry {
     )
 
     val viewerFields = setOf(
-        "accent", "gridColumns", "startSection", "autoNextEpisode",
+        "accent", "accentDefaultVersion", "gridColumns",
+        "startSection", "autoNextEpisode",
         "subtitleSizeSp", "subtitleColor", "subtitleBackground",
         "subtitleBold", "subtitleOutline", "preferredAudioLanguage",
         "preferredSubtitleLanguage", "myListSort", "myListFilter",

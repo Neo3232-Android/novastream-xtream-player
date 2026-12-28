@@ -1389,8 +1389,8 @@ fun HeroCarousel(
                 Brush.linearGradient(
                     listOf(
                         NovaColors.Magenta.copy(alpha = 0.85f),
-                        Color(0xFF8B5CF6).copy(alpha = 0.7f),
-                        Color(0xFF22D3EE).copy(alpha = 0.85f),
+                        NovaColors.Violet.copy(alpha = 0.7f),
+                        NovaColors.Cyan.copy(alpha = 0.85f),
                     ),
                 )
             }

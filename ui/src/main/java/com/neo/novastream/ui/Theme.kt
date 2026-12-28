@@ -194,9 +194,11 @@ object NovaColors {
     // or Material You dynamic color — never by the theme pack.
     // Snapshot state so every highlight reading these tokens
     // recomposes the moment the choice changes.
-    var Violet by mutableStateOf(Color(0xFF8B5CF6))
-    var Magenta by mutableStateOf(Color(0xFFEC4899))
-    var Cyan by mutableStateOf(Color(0xFF22D3EE))
+    // Role tokens (legacy names): start / middle / end accent
+    // roles. Initial values are Midnight Aurora, the default.
+    var Violet by mutableStateOf(Color(0xFF8B7CF6))
+    var Magenta by mutableStateOf(Color(0xFFA855F7))
+    var Cyan by mutableStateOf(Color(0xFF2DD4BF))
     val Gold = Color(0xFFFBBF24)
     val LiveRed = Color(0xFFDC2626) // white LIVE text 4.83:1 (was EF4444, 3.76:1)
     val HeartPink = Color(0xFFF43F5E)
@@ -206,7 +208,12 @@ object NovaColors {
     var TextTertiary by mutableStateOf(Color(0xFFA7A7BE))
 
     /** Signature accent gradient (accent highlights / dynamic). */
-    var accentColors: List<Color> by mutableStateOf(listOf(Violet, Magenta, Cyan))
+    var accentColors: List<Color> by mutableStateOf(
+        listOf(
+            Color(0xFF06142E), Color(0xFF2438A6),
+            Color(0xFF6D28D9), Color(0xFF0D7A68),
+        ),
+    )
     var accentGradient: Brush by mutableStateOf(Brush.horizontalGradient(accentColors))
     var accentGradientDiagonal: Brush by mutableStateOf(Brush.linearGradient(accentColors))
 
@@ -266,15 +273,36 @@ object NovaColors {
     private fun Color.darken(factor: Float): Color =
         Color(red * factor, green * factor, blue * factor, alpha)
 
-    private fun setAccents(colors: List<Color>) {
+    /**
+     * One accent highlight: exact gradient [stops] plus the
+     * start/middle/end role colors single-color surfaces read
+     * (Violet/Magenta/Cyan tokens) and the [glow] edge color.
+     * Midnight Aurora is 4 stops with a mint edge/glow only;
+     * every older accent is its exact previous trio.
+     */
+    data class AccentPalette(
+        val stops: List<Color>,
+        val startRole: Color,
+        val midRole: Color,
+        val endRole: Color,
+        val glow: Color,
+    )
+
+    private fun setAccents(palette: AccentPalette) {
+        val colors = palette.stops
         // Perf (v1.2.76): NovaStreamTheme runs on every UiState tick;
         // rewriting brushes (no structural equals) invalidated every
         // NovaColors reader app-wide each time. No-op if unchanged.
-        if (accentColors == colors && auroraGlowColor == colors[2]) return
+        if (accentColors == colors &&
+            Violet == palette.startRole &&
+            Magenta == palette.midRole &&
+            Cyan == palette.endRole &&
+            auroraGlowColor == palette.glow
+        ) return
         accentColors = colors
-        Violet = colors[0]
-        Magenta = colors[1]
-        Cyan = colors[2]
+        Violet = palette.startRole
+        Magenta = palette.midRole
+        Cyan = palette.endRole
         accentGradient = Brush.horizontalGradient(colors)
         accentGradientDiagonal = Brush.linearGradient(colors)
         accentGradientVertical = Brush.verticalGradient(colors)
@@ -288,19 +316,32 @@ object NovaColors {
         // Card rims/fills/glass are pack mood (applyPack below).
         auroraButtonFill = Brush.horizontalGradient(
             listOf(
-                colors[2].darken(0.35f).copy(alpha = 0.55f),
-                colors[0].darken(0.30f).copy(alpha = 0.50f),
-                colors[1].darken(0.30f).copy(alpha = 0.55f),
+                palette.endRole.darken(0.35f).copy(alpha = 0.55f),
+                colors.first().darken(0.30f).copy(alpha = 0.50f),
+                palette.midRole.darken(0.30f).copy(alpha = 0.55f),
             )
         )
         auroraButtonBorder = Brush.horizontalGradient(
             listOf(
-                colors[2].copy(alpha = 0.85f),
-                colors[0].copy(alpha = 0.55f),
-                colors[2].copy(alpha = 0.85f),
+                palette.glow.copy(alpha = 0.85f),
+                palette.startRole.copy(alpha = 0.55f),
+                palette.glow.copy(alpha = 0.85f),
             )
         )
-        auroraGlowColor = colors[2]
+        auroraGlowColor = palette.glow
+    }
+
+    private fun setAccents(colors: List<Color>) {
+        // Dynamic-color trio: roles/glow are its exact stops.
+        setAccents(
+            AccentPalette(
+                stops = colors,
+                startRole = colors[0],
+                midRole = colors[1],
+                endRole = colors[2],
+                glow = colors[2],
+            ),
+        )
     }
 
     private fun Color.blend(other: Color, fraction: Float): Color = Color(
@@ -378,23 +419,97 @@ object NovaColors {
     fun packLight(pack: String, fraction: Float): Color =
         packPalette(pack).mood[0].blend(Color.White, fraction)
 
-    /** Gradient trio for an accent-color choice. Indigo is the
-     *  signature violet → magenta → cyan, so the default look is
-     *  unchanged; every other accent visibly recolors buttons,
-     *  chips, selected states, borders and glows in all design
-     *  themes (they all read this trio). */
-    fun accentTrio(accent: String): List<Color> = when (accent) {
-        "teal" -> listOf(Color(0xFF2DD4BF), Color(0xFF22D3EE), Color(0xFF34D399))
-        "violet" -> listOf(Color(0xFF8B5CF6), Color(0xFFA855F7), Color(0xFFEC4899))
-        "amber" -> listOf(Color(0xFFF59E0B), Color(0xFFF97316), Color(0xFFEF4444))
-        "rose" -> listOf(Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFA855F7))
-        "green" -> listOf(Color(0xFF22C55E), Color(0xFF10B981), Color(0xFF84CC16))
-        else -> listOf(Color(0xFF8B5CF6), Color(0xFFEC4899), Color(0xFF22D3EE))
-    }
+    /**
+     * Gradient stops for an accent-color choice. Midnight
+     * Aurora (default, Mohammed-approved preview) is the exact
+     * 4-stop mix midnight -> royal indigo -> aurora violet ->
+     * aurora teal, with mint reserved for edges/glow. Indigo
+     * keeps its exact previous signature trio; unknown stored
+     * values land on the Midnight default, never crash/blank.
+     */
+    fun accentPalette(
+        accent: String,
+        dark: Boolean = true,
+    ): AccentPalette =
+        when (accent) {
+            "indigo" -> trioPalette(
+                Color(0xFF8B5CF6), Color(0xFFEC4899),
+                Color(0xFF22D3EE),
+            )
+            "teal" -> trioPalette(
+                Color(0xFF2DD4BF), Color(0xFF22D3EE),
+                Color(0xFF34D399),
+            )
+            "violet" -> trioPalette(
+                Color(0xFF8B5CF6), Color(0xFFA855F7),
+                Color(0xFFEC4899),
+            )
+            "amber" -> trioPalette(
+                Color(0xFFF59E0B), Color(0xFFF97316),
+                Color(0xFFEF4444),
+            )
+            "rose" -> trioPalette(
+                Color(0xFFF43F5E), Color(0xFFEC4899),
+                Color(0xFFA855F7),
+            )
+            "green" -> trioPalette(
+                Color(0xFF22C55E), Color(0xFF10B981),
+                Color(0xFF84CC16),
+            )
+            else -> AccentPalette(
+                // Gradient stops are exact in both modes.
+                stops = listOf(
+                    Color(0xFF06142E), Color(0xFF2438A6),
+                    Color(0xFF6D28D9), Color(0xFF0D7A68),
+                ),
+                // Single-color roles brighten on dark surfaces
+                // (raw stops are 2.1-3.9:1 there); light mode
+                // keeps the raw stops. Mint edge/glow is dark
+                // only — on light it is 1.48:1, so the edge
+                // deepens to aurora teal.
+                startRole = if (dark) {
+                    Color(0xFF8B7CF6)
+                } else {
+                    Color(0xFF2438A6)
+                },
+                midRole = if (dark) {
+                    Color(0xFFA855F7)
+                } else {
+                    Color(0xFF6D28D9)
+                },
+                endRole = if (dark) {
+                    Color(0xFF2DD4BF)
+                } else {
+                    Color(0xFF0D7A68)
+                },
+                glow = if (dark) {
+                    Color(0xFF3EE6B0)
+                } else {
+                    Color(0xFF0D7A68)
+                },
+            )
+        }
+
+    private fun trioPalette(
+        start: Color, mid: Color, end: Color,
+    ): AccentPalette = AccentPalette(
+        stops = listOf(start, mid, end),
+        startRole = start,
+        midRole = mid,
+        endRole = end,
+        glow = end,
+    )
+
+    fun accentStops(accent: String): List<Color> =
+        accentPalette(accent).stops
+
+    /** Legacy name: exact gradient stops (4 for Midnight). */
+    fun accentTrio(accent: String): List<Color> =
+        accentStops(accent)
 
     /** Accent highlights only — surfaces/backdrop untouched. */
-    fun applyAccent(accent: String) {
-        setAccents(accentTrio(accent))
+    fun applyAccent(accent: String, dark: Boolean = true) {
+        setAccents(accentPalette(accent, dark))
     }
 
     /** Theme pack surfaces/mood only — accent highlights untouched,
@@ -538,19 +653,19 @@ object NovaColors {
     ))
     var auroraButtonFill: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
-            Color(0xFF155E75).copy(alpha = 0.55f),
-            Color(0xFF312E81).copy(alpha = 0.50f),
-            Color(0xFF134E4A).copy(alpha = 0.55f),
+            Color(0xFF0D7A68).darken(0.35f).copy(alpha = 0.55f),
+            Color(0xFF06142E).darken(0.30f).copy(alpha = 0.50f),
+            Color(0xFF6D28D9).darken(0.30f).copy(alpha = 0.55f),
         )
     ))
     var auroraButtonBorder: Brush by mutableStateOf( Brush.horizontalGradient(
         listOf(
-            Color(0xFF67E8F9).copy(alpha = 0.85f),
-            Color(0xFFA78BFA).copy(alpha = 0.55f),
-            Color(0xFF67E8F9).copy(alpha = 0.85f),
+            Color(0xFF3EE6B0).copy(alpha = 0.85f),
+            Color(0xFF2438A6).copy(alpha = 0.55f),
+            Color(0xFF3EE6B0).copy(alpha = 0.85f),
         )
     ))
-    var auroraGlowColor: Color by mutableStateOf( Color(0xFF22D3EE))
+    var auroraGlowColor: Color by mutableStateOf( Color(0xFF3EE6B0))
 
     // v1.2.36 real Aurora upgrade: every card gets a vivid tinted
     // glass body + glowing rim (like the approved reference, where
@@ -651,13 +766,19 @@ internal fun readableOn(background: Color): Color =
 /** Single accent color for Material primary (switches, sliders).
  *  Fixed values — reading NovaColors here was circular, since the
  *  trio itself is what the accent choice drives. */
-internal fun accentColor(name: String): Color = when (name) {
+internal fun accentColor(
+    name: String,
+    dark: Boolean = true,
+): Color = when (name) {
+    "indigo" -> Color(0xFF818CF8)
     "teal" -> Color(0xFF2DD4BF)
     "violet" -> Color(0xFF8B5CF6)
     "amber" -> Color(0xFFF59E0B)
     "rose" -> Color(0xFFEC4899)
     "green" -> Color(0xFF34D399)
-    else -> Color(0xFF818CF8) // indigo
+    // Midnight Aurora + unknown: aurora violet primary,
+    // brightened on dark so switches/sliders read there too.
+    else -> if (dark) Color(0xFFA855F7) else Color(0xFF6D28D9)
 }
 
 // v1.2.10: optically centered text in every shape — no font padding,
@@ -863,11 +984,12 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     //  - accent (or dynamic wallpaper color) = highlights only
     // Stored choices are preserved exactly; they now combine
     // instead of last-tapped-wins resetting each other. Nebula
-    // Silk design default and Nova+indigo look are unchanged.
+    // Silk design default; Midnight Aurora is the default accent.
     val palette = NovaColors.packPalette(settings.themePack)
     NovaColors.applyPack(settings.themePack, amoled = dark && settings.amoledBlack)
-    val trio = NovaColors.accentTrio(settings.accent)
-    val accent = accentColor(settings.accent)
+    val accentPalette =
+        NovaColors.accentPalette(settings.accent, dark)
+    val accent = accentColor(settings.accent, dark)
     val dynamicScheme = remember(dynamic, dark, context) {
         if (dynamic) {
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -903,10 +1025,10 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
             onPrimary = readableOn(accent),
             primaryContainer = if (settings.amoledBlack) Color(0xFF0A0A0A) else palette.cardSoft,
             onPrimaryContainer = Color(0xFFE6E0FF),
-            secondary = trio[2],
-            onSecondary = readableOn(trio[2]),
-            tertiary = trio[1],
-            onTertiary = readableOn(trio[1]),
+            secondary = accentPalette.endRole,
+            onSecondary = readableOn(accentPalette.endRole),
+            tertiary = accentPalette.midRole,
+            onTertiary = readableOn(accentPalette.midRole),
             background = if (settings.amoledBlack) Color.Black else Color(0xFF05050A),
             onBackground = NovaColors.TextPrimary,
             surface = if (settings.amoledBlack) Color.Black else palette.raised,
@@ -927,10 +1049,10 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
         else -> lightColorScheme(
             primary = accent,
             onPrimary = readableOn(accent),
-            secondary = trio[2],
-            onSecondary = readableOn(trio[2]),
-            tertiary = trio[1],
-            onTertiary = readableOn(trio[1]),
+            secondary = accentPalette.endRole,
+            onSecondary = readableOn(accentPalette.endRole),
+            tertiary = accentPalette.midRole,
+            onTertiary = readableOn(accentPalette.midRole),
             background = Color(0xFFF6F6FB),
             onBackground = Color(0xFF12121F),
             surface = NovaColors.packLight(settings.themePack, 0.98f),
@@ -951,7 +1073,7 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     if (dynamic) {
         NovaColors.applyDynamic(colorScheme, dark)
     } else {
-        NovaColors.applyAccent(settings.accent)
+        NovaColors.applyAccent(settings.accent, dark)
     }
     // High contrast (opt-in, default off): secondary/tertiary text
     // and outlines move to full-strength values. Off = exact

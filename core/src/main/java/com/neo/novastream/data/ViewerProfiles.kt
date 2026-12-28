@@ -35,7 +35,10 @@ enum class ViewerMaturity { KIDS, TEEN, ADULT }
  */
 @Serializable
 data class ViewerSettings(
-    val accent: String = "indigo",
+    val accent: String = "midnight",
+    /** 0 = pre-Midnight stored viewer; 1 = default-accent
+     *  migration has run, so an explicit indigo choice sticks. */
+    val accentDefaultVersion: Int = 0,
     val gridColumns: Int = 3,
     val startSection: StartSection = StartSection.HOME,
     val autoNextEpisode: Boolean = true,
@@ -83,6 +86,7 @@ data class ViewerSettings(
         /** Capture the subset from effective (overlaid) settings. */
         fun from(settings: AppSettings): ViewerSettings = ViewerSettings(
             accent = settings.accent,
+            accentDefaultVersion = 1,
             gridColumns = settings.gridColumns,
             startSection = settings.startSection,
             autoNextEpisode = settings.autoNextEpisode,
@@ -406,8 +410,15 @@ object ViewerProfiles {
             name = name,
             avatar = ViewerAvatars.sanitize(viewer.avatar),
             settings = s.copy(
-                accent = s.accent.takeIf { it in AppSettings.ACCENTS }
-                    ?: "indigo",
+                accent = when {
+                    s.accentDefaultVersion < 1 &&
+                        s.accent == "indigo" ->
+                        AppSettings.DEFAULT_ACCENT
+                    s.accent in AppSettings.ACCENTS -> s.accent
+                    else -> AppSettings.DEFAULT_ACCENT
+                },
+                accentDefaultVersion =
+                    s.accentDefaultVersion.coerceAtLeast(1),
                 gridColumns = s.gridColumns.coerceIn(2, 6),
                 subtitleSizeSp = s.subtitleSizeSp.coerceIn(12, 32),
                 subtitleColor = s.subtitleColor

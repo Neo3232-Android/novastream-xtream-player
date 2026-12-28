@@ -237,7 +237,9 @@ object StoreRecovery {
     fun salvageSettings(json: Json, raw: String?): AppSettings {
         if (raw.isNullOrBlank()) return AppSettings()
         runCatching {
-            return json.decodeFromString<AppSettings>(raw)
+            return migrateSettings(
+                json.decodeFromString<AppSettings>(raw),
+            )
         }
         val obj = runCatching {
             Json.parseToJsonElement(raw) as? JsonObject
@@ -251,10 +253,36 @@ object StoreRecovery {
             }.isSuccess
             if (ok) kept[name] = value
         }
-        return runCatching {
-            json.decodeFromJsonElement(serializer<AppSettings>(), JsonObject(kept))
-        }.getOrDefault(AppSettings())
+        return migrateSettings(
+            runCatching {
+                json.decodeFromJsonElement(
+                    serializer<AppSettings>(), JsonObject(kept),
+                )
+            }.getOrDefault(AppSettings()),
+        )
     }
+
+    /**
+     * Schema 3: Midnight Aurora replaces indigo as the default
+     * accent. Only the old default migrates; every other stored
+     * accent is an explicit choice and is preserved. Per-viewer
+     * indigo is handled by ViewerProfiles.sanitized, whose
+     * accentDefaultVersion marker lets a later explicit indigo
+     * choice stick.
+     */
+    private fun migrateSettings(settings: AppSettings): AppSettings =
+        if (settings.schemaVersion >= 3) {
+            settings
+        } else {
+            settings.copy(
+                accent = if (settings.accent == "indigo") {
+                    AppSettings.DEFAULT_ACCENT
+                } else {
+                    settings.accent
+                },
+                schemaVersion = 3,
+            )
+        }
 
     fun salvageStringMap(json: Json, raw: String?): Map<String, String> {
         if (raw.isNullOrBlank()) return emptyMap()

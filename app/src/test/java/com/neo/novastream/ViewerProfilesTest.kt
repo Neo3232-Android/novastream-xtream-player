@@ -337,8 +337,41 @@ class ViewerProfilesTest {
         )!!
         assertEquals("Kid", clean.name)
         assertEquals("nebula", clean.avatar)
-        assertEquals("indigo", clean.settings.accent)
+        assertEquals("midnight", clean.settings.accent)
         assertEquals(6, clean.settings.gridColumns)
+    }
+
+    @Test
+    fun midnightDefaultMigrationOnlyMovesOldDefaultIndigo() {
+        fun clean(settings: ViewerSettings) = ViewerProfiles.sanitized(
+            ViewerProfile(
+                id = "123e4567-e89b-12d3-a456-426614174002",
+                serverProfileId = "s1",
+                name = "Main",
+                settings = settings,
+            ),
+        )!!.settings
+        // Stored pre-Midnight viewer JSON has no marker field:
+        // it must decode as 0 and move to Midnight Aurora once.
+        val stored = JsonUtil.json.decodeFromString(
+            ViewerSettings.serializer(),
+            """{"accent":"indigo"}""",
+        )
+        assertEquals(0, stored.accentDefaultVersion)
+        val migrated = clean(stored)
+        assertEquals("midnight", migrated.accent)
+        assertEquals(1, migrated.accentDefaultVersion)
+        // Explicit indigo after migration sticks.
+        val explicit = clean(
+            ViewerSettings(accent = "indigo", accentDefaultVersion = 1),
+        )
+        assertEquals("indigo", explicit.accent)
+        // Other explicit accents never move.
+        val rose = clean(
+            ViewerSettings(accent = "rose", accentDefaultVersion = 0),
+        )
+        assertEquals("rose", rose.accent)
+        assertEquals(1, rose.accentDefaultVersion)
     }
 
     // ---- backup ----

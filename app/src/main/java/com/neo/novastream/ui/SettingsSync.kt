@@ -777,7 +777,7 @@ internal fun bridgeDevicesText(bridge: BridgeUiState): String {
 }
 
 internal val SETTINGS_KEYWORDS: Map<String, String> = mapOf(
-    "appearance" to "Appearance Theme • accent • animations featured card style classic tilted old current design theme nebula silk aurora classic bouncy animations accent color dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility المظهر الثيم اللون اللغة العربية الانجليزية الحركة التباين",
+    "appearance" to "Appearance Theme • accent • animations featured card style classic tilted old current design theme nebula silk aurora classic bouncy animations accent color midnight aurora شفق منتصف الليل dynamic color material you display refresh rate hz theme pack amoled pure black data saver metered mobile data font size grid columns start section dark light wallpaper download cast chromecast brightness language arabic english reduce motion contrast accessibility المظهر الثيم اللون اللغة العربية الانجليزية الحركة التباين",
     "playback" to "Playback Buffer • format • user agent live stream format hls mpeg ts buffer profile user agent custom auto picture in picture pip keep screen on background audio lock screen bluetooth notification cast chromecast brightness volume التشغيل التخزين المؤقت الصيغة البث",
     "sync" to "Streamora Sync Favorites, Continue, resume every device sync bridge pairing code copy generate join encrypted favorites continue resume history settings devices debug export safe report المزامنة المفضلة المتابعة الأجهزة",
     "catalog" to "Catalog refresh Auto-refresh • server health automatic refresh manual catalog updated refresh catalog now server health check ping account الكتالوج التحديث الخادم الصحة",
@@ -1203,7 +1203,7 @@ internal fun SettingsGroupIcon(kind: String) {
                     listOf(0.28f, 0.5f, 0.72f).forEachIndexed { i, y ->
                         drawLine(muted, Offset(w * 0.12f, h * y), Offset(w * 0.88f, h * y), w * 0.07f, StrokeCap.Round)
                         val x = listOf(0.36f, 0.66f, 0.48f)[i]
-                        drawCircle(NovaColors.accentColors[i % 3], w * 0.09f, Offset(w * x, h * y))
+                        drawCircle(NovaColors.accentColors[i % NovaColors.accentColors.size], w * 0.09f, Offset(w * x, h * y))
                         drawCircle(fg, w * 0.09f, Offset(w * x, h * y), style = stroke)
                     }
                 }

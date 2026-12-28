@@ -410,7 +410,7 @@ data class DownloadEntry(
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accent: String = "indigo",
+    val accent: String = "midnight",
     val dynamicColor: Boolean = false,
     val gridColumns: Int = 3,
     val startSection: StartSection = StartSection.HOME,
@@ -451,7 +451,7 @@ data class AppSettings(
     val appLockPinFailCount: Int = 0,
     val appLockPinLockUntilMs: Long = 0L,
     /** Settings schema version, for recovery/migration of stored JSON. */
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,
     val skipIntroSeconds: Int = 85,
@@ -552,7 +552,11 @@ data class AppSettings(
     companion object {
         const val DEFAULT_UA = "Streamora/1.2.10 (Android)"
         val UA_PRESETS = listOf("Streamora", "VLC", "ExoPlayer", "Smart TV", "Custom")
-        val ACCENTS = listOf("indigo", "teal", "violet", "amber", "rose", "green")
+        const val DEFAULT_ACCENT = "midnight"
+        val ACCENTS = listOf(
+            "midnight", "indigo", "teal", "violet",
+            "amber", "rose", "green",
+        )
         val THEME_PACKS = listOf("Nova", "Sunset", "Ocean", "Emerald", "Crimson", "Royal", "Mono")
         val DESIGN_THEMES = listOf("Nebula Silk", "Aurora", "Classic")
         val SUBTITLE_COLORS = listOf("White", "Yellow", "Cyan", "Green", "Pink")

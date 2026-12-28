@@ -674,6 +674,7 @@ object L10n {
         "Crimson" to "قرمزي",
         "Royal" to "ملكي",
         "Mono" to "أحادي",
+        "Midnight Aurora" to "شفق منتصف الليل",
         "Indigo" to "نيلي",
         "Teal" to "أخضر مزرق",
         "Violet" to "بنفسجي",

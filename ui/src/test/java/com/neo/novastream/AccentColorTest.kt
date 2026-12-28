@@ -16,7 +16,39 @@ class AccentColorTest {
 
     @After
     fun restoreSignature() {
-        NovaColors.applyTheme("indigo", "Nova")
+        NovaColors.applyTheme("midnight", "Nova")
+    }
+
+    @Test
+    fun midnightAuroraIsFirstDefaultWithExactPreviewStops() {
+        assertEquals("midnight", AppSettings.ACCENTS.first())
+        val palette = NovaColors.accentPalette("midnight")
+        assertEquals(
+            listOf(
+                Color(0xFF06142E), Color(0xFF2438A6),
+                Color(0xFF6D28D9), Color(0xFF0D7A68),
+            ),
+            palette.stops,
+        )
+        // Dark single-color roles brighten for readability;
+        // gradient stops above stay exact.
+        assertEquals(Color(0xFF8B7CF6), palette.startRole)
+        assertEquals(Color(0xFFA855F7), palette.midRole)
+        assertEquals(Color(0xFF2DD4BF), palette.endRole)
+        // Mint is edge/glow only, never a filled gradient stop.
+        assertEquals(Color(0xFF3EE6B0), palette.glow)
+        val light = NovaColors.accentPalette("midnight", dark = false)
+        assertEquals(palette.stops, light.stops)
+        assertEquals(Color(0xFF2438A6), light.startRole)
+        assertEquals(Color(0xFF6D28D9), light.midRole)
+        assertEquals(Color(0xFF0D7A68), light.endRole)
+        assertEquals(Color(0xFF0D7A68), light.glow)
+        assertTrue(Color(0xFF3EE6B0) !in palette.stops)
+        // Unknown stored values land on the new default.
+        assertEquals(palette, NovaColors.accentPalette("bogus"))
+        NovaColors.applyAccent("midnight")
+        assertEquals(palette.stops, NovaColors.accentColors)
+        assertEquals(palette.glow, NovaColors.auroraGlowColor)
     }
 
     @Test
@@ -28,7 +60,7 @@ class AccentColorTest {
     }
 
     @Test
-    fun everyAccentHasDistinctVisibleTrio() {
+    fun everyAccentHasDistinctVisibleStops() {
         val trios = AppSettings.ACCENTS.map { NovaColors.accentTrio(it) }
         assertEquals(trios.size, trios.distinct().size)
         trios.drop(1).forEach { assertNotEquals(trios[0], it) }
@@ -103,11 +135,12 @@ class AccentColorTest {
 
     @Test
     fun nebulaDefaultAndStoredChoicesPreserved() {
-        // Defaults: Nebula Silk design, Nova pack, indigo accent.
+        // Defaults: Nebula Silk design, Nova pack, Midnight Aurora.
         val defaults = AppSettings()
         assertEquals("Nebula Silk", defaults.designTheme)
         assertEquals("Nova", defaults.themePack)
-        assertEquals("indigo", defaults.accent)
+        assertEquals("midnight", defaults.accent)
+        assertEquals(3, defaults.schemaVersion)
     }
 
     @Test

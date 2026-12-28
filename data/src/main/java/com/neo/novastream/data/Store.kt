@@ -939,7 +939,7 @@ class Store(rawContext: Context) {
             ),
             Keys.SETTINGS to json.encodeToString(
                 AppSettings.serializer(),
-                settings.copy(schemaVersion = 2),
+                settings.copy(schemaVersion = 3),
             ),
             Keys.VIEWER_PROFILES to encodeList(
                 viewerProfiles.take(200), ViewerProfile.serializer(),
@@ -1039,7 +1039,7 @@ class Store(rawContext: Context) {
             ),
             Keys.SETTINGS to json.encodeToString(
                 AppSettings.serializer(),
-                settings.copy(schemaVersion = 2),
+                settings.copy(schemaVersion = 3),
             ),
             Keys.VIEWER_PROFILES to encodeList(
                 viewers.take(200), ViewerProfile.serializer(),
@@ -1206,7 +1206,7 @@ class Store(rawContext: Context) {
 
     suspend fun saveSettings(settings: AppSettings) {
         context.dataStore.edit {
-            it[Keys.SETTINGS] = json.encodeToString(AppSettings.serializer(), settings.copy(schemaVersion = 2))
+            it[Keys.SETTINGS] = json.encodeToString(AppSettings.serializer(), settings.copy(schemaVersion = 3))
         }
     }
 

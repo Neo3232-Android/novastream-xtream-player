@@ -324,6 +324,17 @@ class BacklogATest {
             """{"gridColumns":"not-a-number","accent":"rose"}""",
         )
         assertEquals("rose", settings.accent)
+        // Schema <3: old default indigo migrates to Midnight
+        // Aurora; explicit accents and schema 3 indigo stick.
+        val migrated = StoreRecovery.salvageSettings(
+            json, """{"accent":"indigo","schemaVersion":2}""",
+        )
+        assertEquals("midnight", migrated.accent)
+        assertEquals(3, migrated.schemaVersion)
+        val explicit = StoreRecovery.salvageSettings(
+            json, """{"accent":"indigo","schemaVersion":3}""",
+        )
+        assertEquals("indigo", explicit.accent)
 
         val map = StoreRecovery.salvageStringMap(
             json, """{"a":"1","b":2,"c":"3"}""",

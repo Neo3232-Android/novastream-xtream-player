@@ -490,7 +490,8 @@ suspend fun AppViewModel.importBackup(preview: BackupPreview): Result<Int> =
                 themePack = backup.settings.themePack
                     .takeIf { it in AppSettings.THEME_PACKS } ?: "Nova",
                 accent = backup.settings.accent
-                    .takeIf { it in AppSettings.ACCENTS } ?: "indigo",
+                    .takeIf { it in AppSettings.ACCENTS }
+                    ?: AppSettings.DEFAULT_ACCENT,
                 designTheme = backup.settings.designTheme
                     .takeIf { it in AppSettings.DESIGN_THEMES }
                     ?: "Nebula Silk",
