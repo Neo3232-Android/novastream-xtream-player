@@ -2271,6 +2271,12 @@ private fun UpdateProgressSection(state: UpdateState) {
         // Stylish gradient progress bar (download,
         // then staging progress
         // before the Android installer pops up).
+        val animatedFraction by animateFloatAsState(
+            targetValue = state.updateProgressFraction
+                .coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 250),
+            label = "updateProgress",
+        )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2289,9 +2295,7 @@ private fun UpdateProgressSection(state: UpdateState) {
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(
-                        (state.updateProgress.coerceIn(0, 100)) / 100f
-                    )
+                    .fillMaxWidth(animatedFraction)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(50))
                     .background(NovaColors.accentGradient)
@@ -2305,7 +2309,20 @@ private fun UpdateProgressSection(state: UpdateState) {
                 } else {
                     "Downloading update… "
                 }) + state.updateProgress
-                    .coerceIn(0, 100) + "%",
+                    .coerceIn(0, 100) + "%" +
+                    if (!installing &&
+                        state.updateSpeedBytesPerSec > 0
+                    ) {
+                        " · " + "%.1f".format(
+                            java.util.Locale.US,
+                            state.updateSpeedBytesPerSec /
+                                1048576.0,
+                        ) + " MB/s" +
+                            if (state.updateEtaSeconds >= 0) {
+                                " · " +
+                                    state.updateEtaSeconds + "s left"
+                            } else ""
+                    } else "",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = Color.White,

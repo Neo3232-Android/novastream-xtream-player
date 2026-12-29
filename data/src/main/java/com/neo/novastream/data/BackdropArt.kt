@@ -132,6 +132,8 @@ object BackdropArt {
         val cast: List<String> = emptyList(),
         val genres: List<String> = emptyList(),
         val posters: List<String> = emptyList(),
+        val runtimeSecs: Long = 0L,
+        val plot: String = "",
     )
 
     fun itemSignals(item: StreamItem): ItemSignals =
@@ -141,6 +143,8 @@ object BackdropArt {
                 CatalogQuery.parseCastNames(item.cast),
             genres = CatalogQuery.splitGenres(item.genre),
             posters = listOf(item.icon, item.backdrop),
+            runtimeSecs = item.durationSecs,
+            plot = item.plot,
         )
 
     private fun metaNames(meta: JsonObject, vararg keys: String): List<String> =
@@ -187,10 +191,37 @@ object BackdropArt {
         fun posterKey(url: String): String =
             url.substringBefore('?').trim().lowercase()
                 .substringAfterLast('/')
+        // Exact poster filename is identity evidence, not a
+        // weak hint: provider art for these titles is the
+        // candidate's TMDB poster file. It must clear the
+        // winner threshold on its own (Ritual/Delirium).
         if (poster.isNotBlank() && signals.posters.any {
                 it.isNotBlank() && posterKey(it) == posterKey(poster)
             }
-        ) score += 25
+        ) score += 60
+        val runtime = (meta["runtime"] as? JsonPrimitive)
+            ?.content.orEmpty()
+        val runtimeMins = Regex("""(?:(\d+)h)?\s*(\d+)min""")
+            .find(runtime)?.let {
+                (it.groupValues[1].toIntOrNull() ?: 0) * 60 +
+                    (it.groupValues[2].toIntOrNull() ?: 0)
+            } ?: 0
+        if (signals.runtimeSecs > 0 && runtimeMins > 0 &&
+            kotlin.math.abs(signals.runtimeSecs / 60 - runtimeMins) <= 3
+        ) score += 35
+        val description = (meta["description"] as? JsonPrimitive)
+            ?.content.orEmpty()
+        if (signals.plot.isNotBlank() && description.isNotBlank()) {
+            fun words(text: String) = text.lowercase()
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.length > 3 }.toSet()
+            val wanted = words(signals.plot)
+            val offered = words(description)
+            if (wanted.isNotEmpty() &&
+                wanted.intersect(offered).size >=
+                maxOf(4, wanted.size / 4)
+            ) score += 50
+        }
         val genres = metaNames(meta, "genre", "genres")
             .flatMap { CatalogQuery.splitGenres(it) }
             .map { CatalogQuery.normalizeGenre(it) }.toSet()

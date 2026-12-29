@@ -50,8 +50,15 @@ object TmdbRatings {
 
     fun loadCached(cached: Map<String, String>) {
         val migrated = cached.mapValues { (_, v) ->
-            if (v.startsWith("!") && '|' !in v) {
-                "?" + v.drop(1)
+            // Expire on load: v1.2.372 converted poisoned
+            // misses to same-day ambiguous stamps, which then
+            // blocked the very retry the update was meant to
+            // allow. Visible titles resolve immediately once;
+            // a still-ambiguous result restamps today.
+            if ((v.startsWith("!") || v.startsWith("?")) &&
+                '|' !in v
+            ) {
+                "?0"
             } else v
         }
         val incoming = migrated.filterKeys { it !in resolved }

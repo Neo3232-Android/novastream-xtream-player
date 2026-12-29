@@ -204,20 +204,12 @@ private suspend fun AppViewModel.surfaceInstallResult(): Boolean {
  */
 suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     if (_updateState.value.updateChecking) return
-    if (surfaceInstallResult()) return
-    // Batch D: automatic checks wait on metered data while
-    // Data saver is on; a manual tap always checks.
-    if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
+    // Surface install result, but never let it swallow the
+    // automatic check for this foreground.
+    surfaceInstallResult()
+    // Manifest check is a tiny ETag request; Data saver
+    // still gates the APK download, not discovering updates.
     val now = System.currentTimeMillis()
-    // Audit2 #43: seed the in-memory de-dupe from the persisted
-    // last check (written every check, previously never read), so
-    // a process restart inside the de-dupe window does not burn
-    // another GitHub request.
-    if (!manual && lastAutoUpdateCheckMs == 0L) {
-        lastAutoUpdateCheckMs = runCatching {
-            store.updateLastCheck.first()
-        }.getOrDefault(0L)
-    }
     if (!UpdaterFlow.autoCheckDue(
             manual, now, lastAutoUpdateCheckMs,
         )
@@ -380,7 +372,14 @@ fun AppViewModel.downloadAndInstallUpdate() {
     ) return
     val app = getApplication<Application>()
     _updateState.update {
-        it.copy(updateProgress = 0, updateStatus = "Downloading…")
+        it.copy(
+                updateProgress = 0, updateProgressFraction = 0f,
+                updateDownloadedBytes = 0L,
+                updateTotalBytes = latest.apkSize,
+                updateSpeedBytesPerSec = 0L,
+                updateEtaSeconds = -1L,
+                updateStatus = "Downloading…",
+            )
     }
     updateDownloadJob = viewModelScope.launch {
         // Batch D: the APK download waits on metered data while
@@ -399,8 +398,18 @@ fun AppViewModel.downloadAndInstallUpdate() {
             return@launch
         }
         val file = try {
-            Updater.downloadApk(app, latest) { percent ->
-                _updateState.update { it.copy(updateProgress = percent) }
+            Updater.downloadApk(app, latest) { progress ->
+                _updateState.update {
+                    it.copy(
+                        updateProgress = progress.percent,
+                        updateProgressFraction = progress.fraction,
+                        updateDownloadedBytes = progress.bytes,
+                        updateTotalBytes = progress.total,
+                        updateSpeedBytesPerSec =
+                            progress.speedBytesPerSec,
+                        updateEtaSeconds = progress.etaSeconds,
+                    )
+                }
             }
         } catch (e: CancellationException) {
             // "Later" cancelled us; dismissUpdate already reset UI.

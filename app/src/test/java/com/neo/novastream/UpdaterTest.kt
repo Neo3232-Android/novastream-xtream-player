@@ -243,3 +243,21 @@ class UpdaterTest {
         Updater.resetForTest()
     }
 }
+
+class UpdaterProgressTest {
+    @org.junit.Test fun progressMonotonicSpeedEta() {
+        var now = 0L
+        val tracker = Updater.ProgressTracker(1000L) { now }
+        assertEquals(0L, tracker.update(0L).bytes)
+        now = 1000L
+        val half = tracker.update(500L)
+        assertEquals(500L, half.speedBytesPerSec)
+        assertEquals(1L, half.etaSeconds)
+        now = 2000L
+        // Regression (segment restart) never moves bar back.
+        assertEquals(500L, tracker.update(100L).bytes)
+        now = 3000L
+        assertEquals(1000L, tracker.update(1000L).bytes)
+        assertEquals(0L, tracker.update(1000L).etaSeconds)
+    }
+}

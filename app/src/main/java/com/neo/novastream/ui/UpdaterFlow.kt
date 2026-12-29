@@ -10,9 +10,12 @@ package com.neo.novastream.ui
  */
 internal object UpdaterFlow {
 
-    /** Automatic checks at most every 6 hours (manifest is
-     *  cheap, API quota is not); manual always runs. */
-    const val AUTO_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L
+    /** Automatic check every launch/foreground; only a
+     *  60s in-memory de-dupe stops launch+resume double-fire.
+     *  Manifest is tiny/ETag-cached, API is fallback only.
+     *  The old 6h persisted throttle made Mohammed miss
+     *  releases until manual check. */
+    const val AUTO_DEDUPE_MS: Long = 60_000L
 
     /** A "Later" tap suppresses the auto-pop this long
      *  (the update badge remains either way). */

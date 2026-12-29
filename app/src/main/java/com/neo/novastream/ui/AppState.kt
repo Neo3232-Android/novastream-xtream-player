@@ -174,6 +174,11 @@ data class UpdateState(
     val updateChecking: Boolean = false,
     /** Download/install progress 0..100, -1 = idle / unknown. */
     val updateProgress: Int = -1,
+    val updateProgressFraction: Float = 0f,
+    val updateDownloadedBytes: Long = 0L,
+    val updateTotalBytes: Long = 0L,
+    val updateSpeedBytesPerSec: Long = 0L,
+    val updateEtaSeconds: Long = -1L,
     /** True from staging through the system-installer
      *  session: dialog shows staging progress, then Android
      *  installer pops up (v1.2.237, Mohammed's flow). */

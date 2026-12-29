@@ -133,14 +133,55 @@ class RatingAmbiguityTest {
         TmdbRatings.loadCached(mapOf(key to "!$oldDay"))
         assertTrue(ImdbRatings.needsResolve(item))
         assertTrue(TmdbRatings.needsResolve(item))
+        // Same-day ambiguous stamp blocks background retry,
+        // but reloading (app update) expires it immediately.
         ImdbRatings.recordAmbiguous(item)
         TmdbRatings.recordAmbiguous(item)
         assertFalse(ImdbRatings.needsResolve(item))
         assertFalse(TmdbRatings.needsResolve(item))
+        val stampedImdb = ImdbRatings.resolved[key]!!
+        val stampedTmdb = TmdbRatings.resolved[key]!!
+        ImdbRatings.resolved.remove(key)
+        TmdbRatings.resolved.remove(key)
+        ImdbRatings.loadCached(mapOf(key to stampedImdb))
+        TmdbRatings.loadCached(mapOf(key to stampedTmdb))
+        assertTrue(ImdbRatings.needsResolve(item))
+        assertTrue(TmdbRatings.needsResolve(item))
         assertTrue(
             ImdbRatings.resolved[key]!!.startsWith("?"),
         )
         ImdbRatings.resolved.remove(key)
         TmdbRatings.resolved.remove(key)
+    }
+}
+
+class RatingPosterSignalTest {
+    @Test fun `exact poster disambiguates ritual and delirium`() {
+        val ritualSignals = BackdropArt.ItemSignals(
+            posters = listOf(
+                "https://image.tmdb.org/t/p/w500/h88yVKhgPAaPNEllDqsuhpQOJeL.jpg",
+            ),
+            genres = listOf("Drama"),
+        )
+        // Fixture metas need poster fields like live TMDB search.
+        val root = JsonUtil.json.parseToJsonElement(
+            """{"metas":[
+              {"name":"Ritual","type":"movie","releaseInfo":"2000",
+               "imdbRating":"7.5","id":"tmdb:39056",
+               "imdb_id":"tt0269856","genre":["Drama"],
+               "poster":"https://image.tmdb.org/t/p/w500/h88yVKhgPAaPNEllDqsuhpQOJeL.jpg"},
+              {"name":"Ritual","type":"movie","releaseInfo":"2000",
+               "imdbRating":"5.9","id":"tmdb:378181",
+               "imdb_id":"tt0210952","genre":["Drama"],
+               "poster":"https://image.tmdb.org/t/p/w500/vahbRvxqpTspqvFgWPoS9ThfODd.jpg"}
+            ]}""",
+        ) as JsonObject
+        assertEquals(
+            7.5,
+            TmdbRatings.matchTmdb(
+                root, "Ritual", 2000, ritualSignals,
+            )!!.first,
+            0.001,
+        )
     }
 }

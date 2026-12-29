@@ -14,6 +14,7 @@ import android.provider.Settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -749,10 +750,50 @@ object Updater {
      * complete-but-corrupt file is deleted so resume cannot
      * loop on bad bytes. Progress 0..100, seeded from disk.
      */
+    data class DownloadProgress(
+        val bytes: Long,
+        val total: Long,
+        val speedBytesPerSec: Long,
+        val etaSeconds: Long,
+    ) {
+        val fraction: Float get() =
+            if (total > 0) (bytes.toFloat() / total).coerceIn(0f, 1f)
+            else 0f
+        val percent: Int get() = (fraction * 100).toInt()
+    }
+
+    /** Pure monotonic progress + EMA speed/ETA (tested). */
+    class ProgressTracker(
+        private val total: Long,
+        private val nowMs: () -> Long = System::currentTimeMillis,
+    ) {
+        private var maxBytes = 0L
+        private var lastBytes = 0L
+        private var lastMs = nowMs()
+        private var speed = 0.0
+        @Synchronized fun update(bytes: Long): DownloadProgress {
+            val now = nowMs()
+            maxBytes = maxOf(maxBytes, bytes.coerceAtLeast(0L))
+            val dt = now - lastMs
+            if (dt >= 100 && maxBytes > lastBytes) {
+                val instant = (maxBytes - lastBytes) * 1000.0 / dt
+                speed = if (speed == 0.0) instant
+                else speed * 0.7 + instant * 0.3
+                lastBytes = maxBytes; lastMs = now
+            }
+            val eta = if (speed > 0 && total > maxBytes) {
+                ((total - maxBytes) / speed).toLong()
+            } else if (total in 1..maxBytes) 0L else -1L
+            return DownloadProgress(
+                maxBytes, total, speed.toLong(), eta,
+            )
+        }
+    }
+
     suspend fun downloadApk(
         context: Context,
         release: ReleaseInfo,
-        onProgress: (Int) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
     ): File? = downloadMutex.withLock {
         downloadApkLocked(context, release, onProgress)
     }
@@ -760,13 +801,13 @@ object Updater {
     private suspend fun downloadApkLocked(
         context: Context,
         release: ReleaseInfo,
-        onProgress: (Int) -> Unit,
+        onProgress: (DownloadProgress) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
         try {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             val target = File(dir, "Streamora-${release.versionName}.apk")
             if (target.exists() && digestMatches(target, release)) {
-                onProgress(100)
+                onProgress(DownloadProgress(release.apkSize, release.apkSize, 0L, 0L))
                 return@withContext target
             }
             // Drop other versions' partials; keep this version's.
@@ -805,22 +846,23 @@ object Updater {
                         tmp.copyTo(target, overwrite = true); tmp.delete()
                     }
                     deleteSegments(tmp)
-                    onProgress(100)
+                    onProgress(DownloadProgress(release.apkSize, release.apkSize, 0L, 0L))
                     return@withContext target
                 }
                 // Complete but corrupt: never resume bad bytes.
                 tmp.delete(); deleteSegments(tmp); metaFile.delete()
             }
             val received = java.util.concurrent.atomic.AtomicLong(0)
-            val lastPercent = java.util.concurrent.atomic.AtomicInteger(-1)
-            fun report() {
-                val total = release.apkSize
-                val percent = if (total > 0) {
-                    ((received.get() * 100) / total).toInt()
-                        .coerceIn(0, 100)
-                } else -1
-                if (lastPercent.getAndSet(percent) != percent) {
-                    onProgress(percent)
+            val tracker = ProgressTracker(release.apkSize)
+            val lastReportMs = java.util.concurrent.atomic.AtomicLong(0)
+            fun report(force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                val last = lastReportMs.get()
+                if (!force && now - last < 100 &&
+                    received.get() < release.apkSize
+                ) return
+                if (lastReportMs.compareAndSet(last, now) || force) {
+                    onProgress(tracker.update(received.get()))
                 }
             }
             val parallelOk = release.apkSize > 1024L * 1024 &&
@@ -849,7 +891,7 @@ object Updater {
                 tmp.delete()
             }
             deleteSegments(tmp); metaFile.delete()
-            onProgress(100)
+            onProgress(DownloadProgress(release.apkSize, release.apkSize, 0L, 0L))
             target
         } catch (e: CancellationException) {
             // "Later" / process death: partials stay for resume.
@@ -1002,7 +1044,8 @@ object Updater {
                         } catch (e: Exception) {
                             // Bytes written stay on disk and stay
                             // counted: the retry resumes from them.
-                            if (++attempt >= 3) throw e
+                            if (++attempt >= 5) throw e
+                            delay(250L * (1L shl attempt))
                         }
                     }
                 }
@@ -1023,8 +1066,23 @@ object Updater {
         false
     }
 
-    /** Single-stream fallback, resumable from the .part length. */
+    /** Single-stream fallback, resumable + retrying. */
     private suspend fun downloadSingle(
+        release: ReleaseInfo,
+        tmp: File,
+        received: java.util.concurrent.atomic.AtomicLong,
+        report: () -> Unit,
+    ): Boolean {
+        repeat(5) { attempt ->
+            if (downloadSingleOnce(release, tmp, received, report)) {
+                return true
+            }
+            if (attempt < 4) delay(250L * (1L shl attempt))
+        }
+        return false
+    }
+
+    private suspend fun downloadSingleOnce(
         release: ReleaseInfo,
         tmp: File,
         received: java.util.concurrent.atomic.AtomicLong,
@@ -1065,7 +1123,7 @@ object Updater {
                             received.set(existing); report(); true
                         } else {
                             tmp.delete()
-                            downloadSingle(
+                            downloadSingleOnce(
                                 release, tmp, received, report,
                             )
                         }
