@@ -475,4 +475,50 @@ class FeaturedColorToolTest {
             FeaturedColorTool.decodePalette(raw)?.first,
         )
     }
+
+    @Test fun explicitPanelRendersOrangeNotPlum() {
+        // Colour Engine curated/derived panels carry
+        // an explicit rendered panel colour: vivid
+        // orange (OKLCH 40/0.50) must render orange,
+        // not the warm-art plum companion. Extracted
+        // warm art keeps the plum panel exactly.
+        val orangePanel = com.neo.novastream.ui.colour
+            .Oklch.vividPanel(40f, 0.50f)
+        val colors = FeaturedColorTool
+            .titleCardColorsForPanel(orangePanel)
+        val topHue = com.neo.novastream.ui.colour
+            .OkLab.of(colors.panel[0]).hue
+        assertTrue("panel hue $topHue", topHue in 25f..60f)
+        // Gradient mean is the judged panel colour.
+        val mean = com.neo.novastream.ui.colour.OkLab(
+            colors.panel.map {
+                com.neo.novastream.ui.colour.OkLab.of(it).l
+            }.average().toFloat(),
+            colors.panel.map {
+                com.neo.novastream.ui.colour.OkLab.of(it).a
+            }.average().toFloat(),
+            colors.panel.map {
+                com.neo.novastream.ui.colour.OkLab.of(it).b
+            }.average().toFloat(),
+        )
+        assertTrue(
+            "mean DeltaE " +
+                mean.deltaE(
+                    com.neo.novastream.ui.colour
+                        .OkLab.of(orangePanel),
+                ),
+            mean.deltaE(
+                com.neo.novastream.ui.colour
+                    .OkLab.of(orangePanel),
+            ) < 0.03f,
+        )
+        // Warm extracted art still renders plum.
+        val warm = FeaturedColorTool
+            .titleCardPanelRepresentative(
+                Color.hsl(40f, 0.85f, 0.5f),
+            )
+        val warmHue = com.neo.novastream.ui.colour
+            .OkLab.of(warm).hue
+        assertTrue("warm panel hue $warmHue", warmHue > 300f)
+    }
 }
