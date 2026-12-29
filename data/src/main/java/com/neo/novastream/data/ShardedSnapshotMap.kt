@@ -1,6 +1,8 @@
 package com.neo.novastream.data
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotApplyConflictException
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 
 /**
@@ -33,6 +35,45 @@ class ShardedSnapshotMap<V>(
         shard(key).put(key, value)
     override fun remove(key: String): V? = shard(key).remove(key)
     override fun clear() = shards.forEach { it.clear() }
+
+    /**
+     * Bulk write as ONE snapshot apply (one invalidation wave
+     * instead of a reader notification per entry), but never
+     * crash on apply conflict. v1.2.375 crash: cache load ran
+     * withMutableSnapshot { putAll(thousands) } on IO while a
+     * concurrent writer touched the same shard; the long apply
+     * window made SnapshotApplyConflictException kill the app
+     * (DefaultDispatcher, ImdbRatings.loadCached). A conflict
+     * applies nothing, so retrying the idempotent block is
+     * safe; after a few conflicts fall back to direct global
+     * writes, which cannot conflict. Bulk loads stay batched
+     * in the common case and can never crash the process.
+     */
+    fun putAllBatched(entries: Map<String, V>) {
+        if (entries.isEmpty()) return
+        applyBatched { putAll(entries) }
+    }
+
+    /** Bulk remove, same conflict-safe batching as above. */
+    fun removeAllBatched(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        applyBatched { keys.forEach { remove(it) } }
+    }
+
+    private fun applyBatched(block: () -> Unit) {
+        repeat(3) {
+            try {
+                Snapshot.withMutableSnapshot(block)
+                return
+            } catch (e: SnapshotApplyConflictException) {
+                // Concurrent writer won this apply; nothing was
+                // applied, retry against the newer global state.
+            }
+        }
+        // Still contended: direct writes go to the global
+        // snapshot one by one and cannot conflict.
+        block()
+    }
     override val size: Int get() = shards.sumOf { it.size }
     override fun isEmpty(): Boolean = shards.all { it.isEmpty() }
     /**

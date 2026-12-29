@@ -49,7 +49,10 @@ class HomePerfBatch3Test {
             "data/src/main/java/com/neo/novastream/data/" +
                 "ArtRecord.kt",
         )
-        assertTrue(source.contains("withMutableSnapshot"))
+        // Conflict-safe batched publish (v1.2.376): raw
+        // withMutableSnapshot bulk applies crashed on
+        // concurrent writers; the batched helper retries.
+        assertTrue(source.contains("putAllBatched"))
     }
 
     @Test

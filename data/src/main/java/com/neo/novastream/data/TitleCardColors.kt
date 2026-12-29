@@ -49,8 +49,7 @@ object TitleCardColors {
                 it !in resolved
         }
         if (incoming.isEmpty()) return
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot { resolved.putAll(incoming) }
+        resolved.putAllBatched(incoming)
         incoming.keys.forEach { index(it) }
         trimToCap()
     }
@@ -72,10 +71,7 @@ object TitleCardColors {
             .filter { !it.startsWith("assign|") }
         val evict = (assignKeys + poolKeys)
             .take(excess)
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                evict.forEach { resolved.remove(it) }
-            }
+        resolved.removeAllBatched(evict)
         evict.forEach { key ->
             val identity = key.split('|').take(2)
                 .joinToString("|")

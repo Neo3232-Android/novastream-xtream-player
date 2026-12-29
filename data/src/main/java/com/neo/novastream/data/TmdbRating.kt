@@ -70,8 +70,7 @@ object TmdbRatings {
                 (resolved[k]?.startsWith("?") == true &&
                     v.contains("|tt"))
         }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot { resolved.putAll(incoming) }
+        resolved.putAllBatched(incoming)
         trimToCap()
     }
 
@@ -84,10 +83,7 @@ object TmdbRatings {
             Long.MAX_VALUE,
         )
         val evict = resolved.keys.filter { it !in kept }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                evict.forEach { resolved.remove(it) }
-            }
+        resolved.removeAllBatched(evict)
     }
 
     /** Cached TMDB rating for an item, null when unknown/miss. */

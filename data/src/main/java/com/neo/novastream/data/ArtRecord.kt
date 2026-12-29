@@ -1030,10 +1030,7 @@ object ArtRecordSnapshot {
             ArtRecords.isOtherProfileKey(it, id)
         }
         if (stale.isNotEmpty()) {
-            androidx.compose.runtime.snapshots.Snapshot
-                .withMutableSnapshot {
-                    stale.forEach { records.remove(it) }
-                }
+            records.removeAllBatched(stale)
         }
     }
 
@@ -1046,10 +1043,7 @@ object ArtRecordSnapshot {
             it.startsWith(prefix)
         }
         if (stale.isNotEmpty()) {
-            androidx.compose.runtime.snapshots.Snapshot
-                .withMutableSnapshot {
-                    stale.forEach { records.remove(it) }
-                }
+            records.removeAllBatched(stale)
         }
     }
 
@@ -1062,10 +1056,7 @@ object ArtRecordSnapshot {
         // ~60k records. One mutable snapshot = one invalidation
         // wave for Home's first frame instead of a snapshot
         // write (and reader notification) per record.
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                list.forEach { records[it.identityKey] = it }
-            }
+        records.putAllBatched(list.associateBy { it.identityKey })
         trimToCap()
     }
 
@@ -1077,10 +1068,7 @@ object ArtRecordSnapshot {
             records.values.toList(),
         )
         if (evict.isEmpty()) return
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                evict.forEach { records.remove(it) }
-            }
+        records.removeAllBatched(evict)
     }
 
     fun markLoaded() {

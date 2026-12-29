@@ -71,8 +71,7 @@ object ChannelLogos {
     fun loadCached(cached: Map<String, String>) {
         val incoming = safeEntries(cached)
             .filterKeys { it !in resolved }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot { resolved.putAll(incoming) }
+        resolved.putAllBatched(incoming)
         trimToCap()
     }
 
@@ -92,10 +91,7 @@ object ChannelLogos {
             .sortedBy { if (it.value.isBlank()) 0 else 1 }
             .take(resolved.size - (MAX_ENTRIES - 500))
             .map { it.key }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                evict.forEach { resolved.remove(it) }
-            }
+        resolved.removeAllBatched(evict)
     }
 
     /** Cached logo for a channel name, "" when unknown/miss. */

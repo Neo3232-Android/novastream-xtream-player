@@ -33,4 +33,41 @@ class SlowScrollPerfTest {
         m.putAll(mapOf("x" to "y"))
         assertEquals("y", m["x"])
     }
+
+    /**
+     * v1.2.375 crash regression: bulk cache load applied a
+     * mutable snapshot on a background thread while another
+     * writer touched the same shards, and
+     * SnapshotApplyConflictException killed the app.
+     * putAllBatched/removeAllBatched must absorb conflicts
+     * (retry, then direct writes) and never throw, with every
+     * entry landing despite a hammering concurrent writer.
+     */
+    @Test fun batchedBulkWriteSurvivesConcurrentWriter() {
+        val m = ShardedSnapshotMap<String>()
+        val stop = java.util.concurrent.atomic.AtomicBoolean(false)
+        val writer = Thread {
+            var i = 0
+            while (!stop.get()) {
+                m["hot${i % 64}"] = "w$i"
+                i++
+            }
+        }
+        writer.start()
+        try {
+            repeat(5) { round ->
+                val bulk = (0 until 4_000).associate {
+                    "bulk$round-$it" to "v$it"
+                }
+                m.putAllBatched(bulk)
+                assertEquals("v3999", m["bulk$round-3999"])
+                m.removeAllBatched(bulk.keys.take(1_000))
+                assertEquals(null, m["bulk$round-0"])
+                assertEquals("v3999", m["bulk$round-3999"])
+            }
+        } finally {
+            stop.set(true)
+            writer.join(5_000)
+        }
+    }
 }

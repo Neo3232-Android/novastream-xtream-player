@@ -66,8 +66,7 @@ object ImdbRatings {
                 (resolved[k]?.startsWith("?") == true &&
                     v.contains("|tt"))
         }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot { resolved.putAll(incoming) }
+        resolved.putAllBatched(incoming)
         trimToCap()
     }
 
@@ -81,10 +80,7 @@ object ImdbRatings {
             Long.MAX_VALUE,
         )
         val evict = resolved.keys.filter { it !in kept }
-        androidx.compose.runtime.snapshots.Snapshot
-            .withMutableSnapshot {
-                evict.forEach { resolved.remove(it) }
-            }
+        resolved.removeAllBatched(evict)
     }
 
     /** Cached IMDb rating for an item, null when unknown/miss. */
