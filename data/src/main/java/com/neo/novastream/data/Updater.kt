@@ -528,9 +528,17 @@ object Updater {
                 val builder = Request.Builder().url(url)
                     .header("User-Agent", userAgent())
                     .header("Accept", "application/vnd.github+json")
+                if (page == 1 && releasesEtag.isNotBlank()) {
+                    builder.header("If-None-Match", releasesEtag)
+                }
                 val (outcome, linkNext) = apiClient
                     .newCall(builder.build()).execute().use { r ->
                         when {
+                            r.code == 304 &&
+                                releasesCache.isNotEmpty() ->
+                                FetchOutcome(
+                                    releases = releasesCache,
+                                ) to null
                             !r.isSuccessful -> {
                                 val body = BoundedBody.readString(
                                     r.body, 64L * 1024,
