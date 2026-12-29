@@ -450,6 +450,7 @@ object BridgeSync {
             liveNowDismissedKeys = current.liveNowDismissedKeys,
             homeRowOrder = current.homeRowOrder,
             followedActors = current.followedActors,
+            followedActorAlerts = current.followedActorAlerts,
             fontScale = decoded.fontScale.coerceIn(0.85f, 1.6f),
             skipIntroSeconds = decoded.skipIntroSeconds.coerceIn(10, 180),
             downloadScheduleStartHour =
@@ -517,6 +518,9 @@ object BridgeSync {
                         .orEmpty()
                     if (photo.isBlank()) value else "$value|$photo"
                 },
+            followedActorAlerts = decoded.followedActorAlerts
+                .filter { it.count { c -> c == '|' } >= 5 }
+                .distinct().take(300),
             homeHiddenRows = decoded.homeHiddenRows.take(50),
             liveNowDismissedKeys = sanitizeDismissedKeys(
                 decoded.liveNowDismissedKeys,

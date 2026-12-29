@@ -1009,6 +1009,7 @@ object L10n {
         "Enter the full room code from the host." to "أدخل رمز الغرفة الكامل من المضيف.",
         "Finding similar titles…" to "جارٍ البحث عن عناوين مشابهة…",
         "Following" to "تتابعه",
+        "New from Following" to "عناوين جديدة من الممثلين الذين تتابعهم",
         "For Chromecast and Google TV." to "لـ Chromecast وGoogle TV.",
         "Incorrect PIN" to "رقم سري غير صحيح",
         "It stays in the app — no YouTube app needed." to "يبقى داخل التطبيق — لا حاجة لتطبيق YouTube.",

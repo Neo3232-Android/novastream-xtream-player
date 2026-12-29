@@ -491,6 +491,63 @@ class MediumLaterTest {
         )
     }
 
+    @Test
+    fun followedActorAlerts() {
+        val followed = MediumLater.decodeFollowed(
+            MediumLater.toggleFollowed(
+                emptyList(), "Keanu Reeves", "",
+            ),
+        )
+        val fresh = item("9", "New Film", year = "2026-01-01")
+            .copy(cast = "Keanu Reeves, Someone Else")
+        val copy4k = item("10", "New Film 4K", year = "2026-01-01")
+            .copy(cast = "Reeves Keanu")
+        val other = item("11", "Other", year = "2026-01-01")
+            .copy(cast = "Keanu Other")
+        val detected = MediumLater.detectFollowedAlerts(
+            "p1", followed, listOf(fresh, copy4k, other),
+            emptyList(), nowMs = 1000L,
+        )
+        // One alert: quality copies collapse, surname-only
+        // ("Keanu Other") never matches.
+        assertEquals(1, detected.size)
+        assertEquals(
+            1, MediumLater.unseenFollowedAlerts(detected, "p1").size,
+        )
+        assertTrue(
+            MediumLater.unseenFollowedAlerts(detected, "p2").isEmpty(),
+        )
+        // Never re-alert, seen or unseen.
+        assertTrue(
+            MediumLater.detectFollowedAlerts(
+                "p1", followed, listOf(fresh), detected, 2000L,
+            ).isEmpty(),
+        )
+        val seen = MediumLater.markFollowedAlertsSeen(detected, "p1")
+        assertTrue(
+            MediumLater.unseenFollowedAlerts(seen, "p1").isEmpty(),
+        )
+        assertTrue(
+            MediumLater.detectFollowedAlerts(
+                "p1", followed, listOf(fresh), seen, 3000L,
+            ).isEmpty(),
+        )
+        // Adult-hidden titles never alert.
+        val adult = item("12", "Adult Film", year = "2026-01-01")
+            .copy(cast = "Keanu Reeves", isAdult = true)
+        assertTrue(
+            MediumLater.detectFollowedAlerts(
+                "p1", followed, listOf(adult), emptyList(), 4000L,
+                hideAdult = true,
+            ).isEmpty(),
+        )
+        // Merge keeps seen over unseen (sync-safe).
+        val merged = MediumLater.mergeFollowedAlerts(seen, detected)
+        assertTrue(
+            MediumLater.unseenFollowedAlerts(merged, "p1").isEmpty(),
+        )
+    }
+
     // ---- Account link parse ----
     @Test
     fun accountLinkParse() {

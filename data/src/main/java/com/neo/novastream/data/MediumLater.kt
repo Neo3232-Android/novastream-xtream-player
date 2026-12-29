@@ -905,6 +905,132 @@ object MediumLater {
         return decodeFollowed(encoded).any { it.personKey == key }
     }
 
+    // ---- Followed-actor new-title alerts (B My List Badge) ----
+
+    data class FollowedAlert(
+        val profileId: String,
+        val personKey: String,
+        val identity: String,
+        val itemKey: String,
+        val seen: Boolean,
+        val alertedAtMs: Long,
+    ) {
+        fun encode(): String = listOf(
+            profileId, personKey, identity, itemKey,
+            if (seen) "1" else "0", alertedAtMs.toString(),
+        ).joinToString("|") { it.replace("|", " ") }
+        val dedupeKey: String get() = "$profileId|$personKey|$identity"
+    }
+
+    fun decodeFollowedAlerts(encoded: List<String>): List<FollowedAlert> =
+        encoded.mapNotNull { raw ->
+            val p = raw.split("|")
+            if (p.size < 6 || p[1].isBlank() || p[2].isBlank()) null
+            else FollowedAlert(
+                p[0], p[1], p[2], p[3], p[4] == "1",
+                p[5].toLongOrNull() ?: 0L,
+            )
+        }.distinctBy { it.dedupeKey }
+
+    fun mergeFollowedAlerts(
+        current: List<String>, detected: List<String>,
+    ): List<String> {
+        val byKey = LinkedHashMap<String, FollowedAlert>()
+        (decodeFollowedAlerts(current) +
+            decodeFollowedAlerts(detected)).forEach {
+            // Seen state wins: an alert already acknowledged on
+            // any device/profile copy never re-alerts.
+            val old = byKey[it.dedupeKey]
+            byKey[it.dedupeKey] = when {
+                old == null -> it
+                old.seen && !it.seen -> old
+                else -> it
+            }
+        }
+        return byKey.values.sortedByDescending { it.alertedAtMs }
+            .take(300).map { it.encode() }
+    }
+
+    /**
+     * Detect alerts from genuinely-new title copies (the catalog
+     * diff's newTitleKeys). Identity+year dedupe means quality
+     * copies, duplicates, re-uploads and remaps of a known title
+     * never alert; existing seen/unseen alerts never re-alert.
+     * Cast matching is exact personKey or token-order equality
+     * (the cast-index keys), never surname-only.
+     */
+    fun detectFollowedAlerts(
+        profileId: String,
+        followed: List<FollowedActor>,
+        newItems: List<StreamItem>,
+        existingEncoded: List<String>,
+        nowMs: Long,
+        hideAdult: Boolean = false,
+        hiddenKeys: Set<String> = emptySet(),
+    ): List<String> {
+        if (profileId.isBlank() || followed.isEmpty() ||
+            newItems.isEmpty()
+        ) return emptyList()
+        val existing = decodeFollowedAlerts(existingEncoded)
+            .map { it.dedupeKey }.toSet()
+        fun tokenKey(key: String) =
+            key.split(' ').filter { it.isNotBlank() }
+                .sorted().joinToString(" ")
+        val byToken = followed.groupBy { tokenKey(it.personKey) }
+        val out = ArrayList<FollowedAlert>()
+        val representatives = Discovery.groupVersions(
+            newItems.filter {
+                Visibility.isVisible(it, hideAdult, hiddenKeys)
+            },
+        ).map { it.representative }
+        for (item in representatives) {
+            val castKeys = LinkedHashSet<String>()
+            item.castMembers.forEach {
+                castKeys += CatalogQuery.personKey(it.name)
+            }
+            CatalogQuery.parseCastNames(item.cast).forEach {
+                castKeys += CatalogQuery.personKey(it)
+            }
+            val matched = LinkedHashSet<FollowedActor>()
+            for (key in castKeys) {
+                if (key.isBlank()) continue
+                byToken[tokenKey(key)]?.let { matched += it }
+            }
+            if (matched.isEmpty()) continue
+            val identity = "${item.type}|" +
+                Discovery.identityKey(item).replace("|", " ") +
+                "|" + (CatalogQuery.yearOf(item)?.toString() ?: "")
+            // Identity itself contains separators; store it
+            // flattened so the encoded form stays 6 fields.
+            val flatIdentity = identity.replace("|", "~")
+            for (actor in matched) {
+                val alert = FollowedAlert(
+                    profileId, actor.personKey, flatIdentity,
+                    Taste.itemKey(item), seen = false,
+                    alertedAtMs = nowMs,
+                )
+                if (alert.dedupeKey !in existing &&
+                    out.none { it.dedupeKey == alert.dedupeKey }
+                ) out += alert
+            }
+        }
+        return out.map { it.encode() }
+    }
+
+    fun unseenFollowedAlerts(
+        encoded: List<String>, profileId: String,
+    ): List<FollowedAlert> = decodeFollowedAlerts(encoded)
+        .filter { it.profileId == profileId && !it.seen }
+        .sortedByDescending { it.alertedAtMs }
+
+    fun markFollowedAlertsSeen(
+        encoded: List<String>, profileId: String,
+    ): List<String> = decodeFollowedAlerts(encoded).map {
+        if (it.profileId == profileId && !it.seen) {
+            it.copy(seen = true).encode()
+        } else it.encode()
+    }
+
     // ---------------- Account link / QR payload parse ----------------
 
     data class ParsedAccount(

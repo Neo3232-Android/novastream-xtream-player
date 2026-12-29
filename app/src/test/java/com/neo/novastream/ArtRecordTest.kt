@@ -616,10 +616,10 @@ class ArtRecordTest {
         val search = ui("SearchScreen.kt")
         assertTrue(search.contains("ArtImage("))
         assertFalse(search.contains("PosterImage("))
-        // My List grid (Actor/Kids in same file stay old art).
+        // My List grid + New from Following row (Actor/Kids stay old art).
         val feature = ui("FeatureScreens.kt")
         assertEquals(
-            1, Regex("useArtRecord = true").findAll(feature).count(),
+            2, Regex("useArtRecord = true").findAll(feature).count(),
         )
         // Downloads grid + movie row + downloaded-episode
         // still (batch 4 one-URL EpisodeStillImage).

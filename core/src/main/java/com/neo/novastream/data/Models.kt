@@ -515,6 +515,8 @@ data class AppSettings(
     val homeRowOrder: List<String> = emptyList(),
     /** Followed people, encoded "personKey|Name|photoUrl". */
     val followedActors: List<String> = emptyList(),
+    /** Followed-actor new-title alerts, encoded per viewer. */
+    val followedActorAlerts: List<String> = emptyList(),
     /** App language: "" = system, else "en" / "ar". */
     val appLanguage: String = "",
     /** Reduce motion: calms bouncy/ambient animation (opt-in). */

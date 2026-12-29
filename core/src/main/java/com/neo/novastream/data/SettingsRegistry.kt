@@ -46,7 +46,7 @@ object SettingsRegistry {
         "subtitleBold", "subtitleOutline", "preferredAudioLanguage",
         "preferredSubtitleLanguage", "myListSort", "myListFilter",
         "myListPinnedKeys", "homeHiddenRows", "liveNowDismissedKeys",
-        "homeRowOrder", "followedActors",
+        "homeRowOrder", "followedActors", "followedActorAlerts",
     ) + viewerOnlyFields
 
     val secretFields = setOf(

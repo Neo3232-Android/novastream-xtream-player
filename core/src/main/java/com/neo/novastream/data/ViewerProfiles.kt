@@ -60,6 +60,7 @@ data class ViewerSettings(
     val homeRowOrder: List<String> = emptyList(),
     /** Followed people, encoded "personKey|Name|photoUrl". */
     val followedActors: List<String> = emptyList(),
+    val followedActorAlerts: List<String> = emptyList(),
 ) {
     /** Overlay this viewer's subset onto the global settings. */
     fun applyTo(global: AppSettings): AppSettings = global.copy(
@@ -81,6 +82,7 @@ data class ViewerSettings(
         liveNowDismissedKeys = liveNowDismissedKeys,
         homeRowOrder = homeRowOrder,
         followedActors = followedActors,
+        followedActorAlerts = followedActorAlerts,
     )
 
     companion object {
@@ -105,6 +107,7 @@ data class ViewerSettings(
             liveNowDismissedKeys = settings.liveNowDismissedKeys,
             homeRowOrder = settings.homeRowOrder,
             followedActors = settings.followedActors,
+            followedActorAlerts = settings.followedActorAlerts,
         )
 
         /**
@@ -444,6 +447,7 @@ object ViewerProfiles {
                 ),
                 homeRowOrder = s.homeRowOrder.take(50),
                 followedActors = s.followedActors.take(200),
+                followedActorAlerts = s.followedActorAlerts.take(300),
             ),
         )
     }

@@ -3272,7 +3272,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 suppressed,
                         suppressedBadgeKeys = suppressed,
                     )
-                    mergedDiff to stampUpdate.baseline
+                    // Followed-actor alerts (B My List Badge):
+                    // genuinely-new titles only (diff newTitleKeys
+                    // = identity unknown to the baseline, so
+                    // re-uploads/remaps/copies never alert),
+                    // matched against followed cast off-main.
+                    val detectedAlerts = if (
+                        profileId == stateAtPublish.activeProfileId &&
+                        mergedDiff.newTitleKeys.isNotEmpty()
+                    ) {
+                        val followed = MediumLater.decodeFollowed(
+                            stateAtPublish.settings.followedActors,
+                        )
+                        if (followed.isEmpty()) emptyList() else {
+                            val newItems = (catalog.vod +
+                                catalog.series).filter {
+                                Taste.itemKey(it) in
+                                    mergedDiff.newTitleKeys
+                            }
+                            MediumLater.detectFollowedAlerts(
+                                profileId, followed, newItems,
+                                stateAtPublish.settings
+                                    .followedActorAlerts,
+                                System.currentTimeMillis(),
+                                hideAdult, hiddenKeys,
+                            )
+                        }
+                    } else emptyList()
+                    Triple(mergedDiff, stampUpdate.baseline,
+                        detectedAlerts)
                 }
                 // Merge browse/acknowledge writes that landed
                 // while the badge pass computed, instead of
@@ -3383,6 +3411,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // pass must not delay cleared NEW leaving the grid
                 // (snapshot-painted cards read this diff).
                 _state.update { it.copy(catalogDiff = mergedDiff) }
+                if (deferred.third.isNotEmpty() &&
+                    _state.value.activeProfileId == profileId
+                ) {
+                    updateSettings {
+                        it.copy(
+                            followedActorAlerts =
+                                MediumLater.mergeFollowedAlerts(
+                                    it.followedActorAlerts,
+                                    deferred.third,
+                                ),
+                        )
+                    }
+                }
                 val versions = withContext(Dispatchers.Default) {
                     Discovery.versionsByItemKey(catalog)
                 }

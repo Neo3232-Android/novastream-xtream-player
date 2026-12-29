@@ -626,6 +626,47 @@ fun MyListScreen(
     val followedActors = remember(state.settings.followedActors) {
         MediumLater.decodeFollowed(state.settings.followedActors)
     }
+    // Followed-actor alerts (B My List Badge): snapshot the
+    // unseen alerts on entry so the section + badges show this
+    // visit, then mark seen — opening My List is opening the
+    // section, so badges clear for the next visit.
+    val unseenAlerts = remember(state.activeProfileId) {
+        MediumLater.unseenFollowedAlerts(
+            state.settings.followedActorAlerts,
+            state.activeProfileId,
+        )
+    }
+    val alertCounts = remember(unseenAlerts) {
+        unseenAlerts.groupingBy { it.personKey }.eachCount()
+    }
+    val alertItems = remember(unseenAlerts, state.itemIndex) {
+        val seenIdentities = HashSet<String>()
+        unseenAlerts.mapNotNull { alert ->
+            val item = state.itemIndex[alert.itemKey]
+                ?: return@mapNotNull null
+            if (!Visibility.isVisible(
+                    item, adultHidden(state), hiddenKeys(state),
+                )
+            ) return@mapNotNull null
+            if (!seenIdentities.add(alert.identity)) {
+                return@mapNotNull null
+            }
+            item
+        }
+    }
+    LaunchedEffect(unseenAlerts) {
+        if (unseenAlerts.isNotEmpty()) {
+            vm.updateSettings {
+                it.copy(
+                    followedActorAlerts =
+                        MediumLater.markFollowedAlertsSeen(
+                            it.followedActorAlerts,
+                            state.activeProfileId,
+                        ),
+                )
+            }
+        }
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         OverlayHeader("My List", onBack)
         if (followedActors.isNotEmpty()) {
@@ -645,11 +686,52 @@ fun MyListScreen(
                     key = { it.personKey },
                     contentType = { "followed" },
                 ) { actor ->
-                    NovaChip(actor.name, false, neonGlow = true) {
+                    val newCount = alertCounts[actor.personKey] ?: 0
+                    NovaChip(
+                        if (newCount > 0) {
+                            "${actor.name} · $newCount NEW"
+                        } else actor.name,
+                        newCount > 0, neonGlow = true,
+                    ) {
                         onOpenActor(
                             CastMember(actor.name, photoUrl = actor.photoUrl)
                         )
                     }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+        if (alertItems.isNotEmpty()) {
+            Text(L10n.t("New from Following"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(
+                    alertItems,
+                    key = { "alert_${it.type}_${it.id}" },
+                    contentType = { "followedAlert" },
+                ) { item ->
+                    ItemGridCard(
+                        useArtRecord = true,
+                        item = item,
+                        isFavorite = "${item.type}_${item.id}" in
+                            state.favoriteKeys,
+                        onClick = { onOpenItem(item, alertItems) },
+                        onToggleFavorite = {
+                            vm.toggleFavorite(item)
+                        },
+                        watched = "${item.type}_${item.id}" in
+                            state.watchedKeys,
+                        badgeLabel = "NEW",
+                        modifier = Modifier.width(118.dp),
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
