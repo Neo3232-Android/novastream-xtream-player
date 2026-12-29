@@ -187,6 +187,9 @@ fun ItemGridCard(
     // Actor/Kids keep PosterImage for now.
     useArtRecord: Boolean = false,
     gridColumns: Int = 3,
+    // v5 list-scoped colour session:
+    // screen+category+sort+columns.
+    colorSession: String = "grid",
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -206,7 +209,9 @@ fun ItemGridCard(
     var artPalette by remember(identity, artColour) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peek(identity)
+                TitleCardColorAssignment.peek(
+                    identity, colorSession,
+                )
             } else {
                 null
             },
@@ -228,10 +233,13 @@ fun ItemGridCard(
     val onArtColor: ((FeaturedPalette, String) -> Unit)? =
         if (artColour) {
             { sampled, key ->
-                val assigned = TitleCardColorAssignment
-                    .assign(key, sampled, index, gridColumns)
-                if (artPalette != assigned) {
-                    artPalette = assigned
+                TitleCardColorAssignment.submit(
+                    key, sampled, index,
+                    gridColumns, colorSession,
+                ) { assigned ->
+                    if (artPalette != assigned) {
+                        artPalette = assigned
+                    }
                 }
             }
         } else {

@@ -244,24 +244,173 @@ class TitleCardColorTest {
         val teal = Color.hsl(175f, 0.7f, 0.4f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         TitleCardColorAssignment.assign(
-            "VOD|avengers|1|c4",
+            "VOD|avengers|1|c5",
             palette(listOf(green, red)), 4, 3,
         )
         val under = TitleCardColorAssignment.assign(
-            "VOD|turkish|2|c4",
+            "VOD|turkish|2|c5",
             palette(listOf(teal, red)), 7, 3,
         )
         assertEquals(red, under.primary)
     }
 
-    @Test fun cacheKeyIsV4() {
+    @Test fun outOfOrderBelowFirstStillDistinct() {
+        // Series screenshot shape: Esref (index 3,
+        // below) samples FIRST and takes green; Only
+        // Murders (index 0, above) arrives later and
+        // must spend a non-green family (all-8 check).
+        val green = Color.hsl(140f, 0.7f, 0.4f)
+        val teal = Color.hsl(175f, 0.7f, 0.4f)
+        val blue = Color.hsl(220f, 0.8f, 0.45f)
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        val esref = TitleCardColorAssignment.assign(
+            "SERIES|esref|1|c5",
+            palette(listOf(teal, blue)), 3, 3, "series",
+        )
+        val only = TitleCardColorAssignment.assign(
+            "SERIES|only|2|c5",
+            palette(listOf(green, red)), 0, 3, "series",
+        )
+        assertNotEquals(
+            FeaturedColorTool.perceptualFamilyOf(
+                esref.primary,
+            ),
+            FeaturedColorTool.perceptualFamilyOf(
+                only.primary,
+            ),
+        )
+        assertEquals(red, only.primary)
+    }
+
+    @Test fun seriesScreenshotShapeNoTouchingFamily() {
+        // 3x3, sampled in scrambled async order.
+        val green = Color.hsl(140f, 0.7f, 0.4f)
+        val teal = Color.hsl(175f, 0.7f, 0.4f)
+        val blue = Color.hsl(220f, 0.8f, 0.45f)
+        val violet = Color.hsl(275f, 0.7f, 0.45f)
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        val rose = Color.hsl(335f, 0.75f, 0.45f)
+        val plum = Color.hsl(300f, 0.7f, 0.4f)
+        val orange = Color.hsl(25f, 0.85f, 0.45f)
+        val charcoal = Color.hsl(0f, 0f, 0.3f)
+        // Real sampler pools are top-8 distinct-family;
+        // five here so a non-clashing family exists.
+        val cards = listOf(
+            listOf(green, red, blue, violet, rose),
+            listOf(red, violet, blue, green, rose),
+            listOf(violet, blue, red, green, rose),
+            listOf(teal, blue, violet, red, rose),
+            listOf(teal, blue, violet, red, green),
+            listOf(teal, green, violet, blue, rose),
+            listOf(rose, plum, blue, green, violet),
+            listOf(plum, blue, green, red, violet),
+            listOf(red, orange, violet, blue, green),
+        )
+        val order = listOf(4, 0, 8, 3, 6, 1, 7, 2, 5)
+        val solved = arrayOfNulls<Color>(9)
+        // Async sampling order is scrambled; buffered
+        // window solve runs in index order.
+        for (i in order) {
+            TitleCardColorAssignment.submit(
+                "SERIES|s$i|$i|c5", palette(cards[i]),
+                i, 3, "series-shot",
+            ) { solved[i] = it.primary }
+        }
+        TitleCardColorAssignment.flush("series-shot")
+        for (i in 0 until 9) {
+            for (j in 0 until 9) {
+                if (i >= j) continue
+                val dr = kotlin.math.abs(i / 3 - j / 3)
+                val dc = kotlin.math.abs(i % 3 - j % 3)
+                if (dr <= 1 && dc <= 1) {
+                    val fi = FeaturedColorTool
+                        .perceptualFamilyOf(solved[i]!!)
+                    val fj = FeaturedColorTool
+                        .perceptualFamilyOf(solved[j]!!)
+                    assertTrue(
+                        "touching $i/$j family $fi hues " +
+                            solved.map {
+                                FeaturedColorTool
+                                    .renderedHueOf(it!!)
+                            },
+                        fi < 0 || fj < 0 || fi != fj,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test fun persistedRestoreYieldsToNeighbour() {
+        // Restored pool: primary green already taken
+        // by neighbour -> spends blue, not a pin.
+        val green = Color.hsl(140f, 0.7f, 0.4f)
+        val blue = Color.hsl(220f, 0.8f, 0.45f)
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        TitleCardColorAssignment.assign(
+            "VOD|n|1|c5", palette(listOf(green, red)),
+            0, 3, "restore",
+        )
+        val restoredPool = FeaturedColorTool
+            .decodeCandidates(
+                FeaturedColorTool
+                    .encodePaletteWithCandidates(
+                        green, blue,
+                        listOf(
+                            FeaturedColorCandidate(
+                                green, 1f,
+                            ),
+                            FeaturedColorCandidate(
+                                blue, 0.6f,
+                            ),
+                        ),
+                    ),
+            )
+        assertEquals(2, restoredPool.size)
+        val assigned = TitleCardColorAssignment.assign(
+            "VOD|r|2|c5",
+            FeaturedPalette(green, blue, restoredPool),
+            1, 3, "restore",
+        )
+        assertEquals(blue, assigned.primary)
+    }
+
+    @Test fun crossListIndexCollisionIsolated() {
+        // Same index, different lists: no shared
+        // placed/recent, each list solves its own.
+        val green = Color.hsl(140f, 0.7f, 0.4f)
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        val a = TitleCardColorAssignment.assign(
+            "SERIES|a|1|c5", palette(listOf(green, red)),
+            0, 3, "series|all|recent|3",
+        )
+        val b = TitleCardColorAssignment.assign(
+            "VOD|b|2|c5", palette(listOf(green, red)),
+            0, 3, "movies|all|recent|3",
+        )
+        assertEquals(green, a.primary)
+        assertEquals(green, b.primary)
+        assertEquals(
+            green,
+            TitleCardColorAssignment.peek(
+                "SERIES|a", "series|all|recent|3",
+            )?.primary,
+        )
+        assertEquals(
+            null,
+            TitleCardColorAssignment.peek(
+                "SERIES|a", "movies|all|recent|3",
+            ),
+        )
+    }
+
+    @Test fun cacheKeyIsV5() {
         val item = StreamItem(
             id = "1", name = "King 2026",
             type = ContentType.VOD,
         )
         assertTrue(
             titleCardColorKey(item, "artA")
-                .endsWith("|c4"),
+                .endsWith("|c5"),
         )
     }
 }

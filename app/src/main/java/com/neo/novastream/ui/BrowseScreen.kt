@@ -806,6 +806,10 @@ fun BrowseScreen(
                     // Batch 3/6: record art, reserved 2:3.
                     useArtRecord = true,
                     gridColumns = slice.settings.gridColumns.coerceIn(2, 6),
+                    colorSession = "browse|" + type + "|" +
+                        selectedCategory.orEmpty() + "|" +
+                        sort + "|" + query + "|" +
+                        slice.settings.gridColumns,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {

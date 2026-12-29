@@ -902,6 +902,8 @@ fun SearchScreen(
             SearchResultCard(
                 item = item,
                 index = index,
+                colorSession = "search|" + query +
+                    "|" + item.type + "|3",
                 isFavorite = "${item.type}_${item.id}" in
                     slice.favoriteKeys,
                 watched = "${item.type}_${item.id}" in
@@ -1441,6 +1443,7 @@ internal fun SearchResultCard(
     watched: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    colorSession: String = "search",
 ) {
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
@@ -1451,7 +1454,9 @@ internal fun SearchResultCard(
     var artPalette by remember(identity, artColour) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peek(identity)
+                TitleCardColorAssignment.peek(
+                    identity, colorSession,
+                )
             } else {
                 null
             },
@@ -1522,11 +1527,13 @@ internal fun SearchResultCard(
                 modifier = Modifier.fillMaxSize(),
                 onArtColor = if (artColour) {
                     { sampled, key ->
-                        val assigned =
-                            TitleCardColorAssignment
-                                .assign(key, sampled, index, 3)
-                        if (artPalette != assigned) {
-                            artPalette = assigned
+                        TitleCardColorAssignment.submit(
+                            key, sampled, index, 3,
+                            colorSession,
+                        ) { assigned ->
+                            if (artPalette != assigned) {
+                                artPalette = assigned
+                            }
                         }
                     }
                 } else {

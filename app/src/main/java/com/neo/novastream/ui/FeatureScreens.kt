@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -670,11 +671,13 @@ fun ActorScreen(
                     )
                 }
                 else -> {
-                    items(
+                    gridItemsIndexed(
                         filtered.take(visibleCount),
-                        key = { "actor_${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { item ->
+                        key = { _, it ->
+                            "actor_${it.type}_${it.id}"
+                        },
+                        contentType = { _, _ -> "card" },
+                    ) { index, item ->
                         // Batch 4 (audit #17): stable lambdas
                         // so cards can skip recomposition.
                         val onClick = remember(item, filtered) {
@@ -685,6 +688,14 @@ fun ActorScreen(
                         }
                         ItemGridCard(
                             item = item,
+                            index = index,
+                            gridColumns = state.settings
+                                .gridColumns.coerceIn(2, 6),
+                            colorSession = "actor|" +
+                                person.name + "|" +
+                                typeFilter + "|" + sortMode +
+                                "|" + query + "|" +
+                                state.settings.gridColumns,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
                             onClick = onClick,
@@ -914,7 +925,8 @@ fun MyListScreen(
                 ) { item ->
                     ItemGridCard(
                         useArtRecord = true,
-                        gridColumns = state.settings.gridColumns.coerceIn(2, 6),
+                        gridColumns = 64,
+                        colorSession = "mylist|alerts",
                         item = item,
                         isFavorite = "${item.type}_${item.id}" in
                             state.favoriteKeys,
@@ -1024,7 +1036,7 @@ fun MyListScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(view, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
+            gridItemsIndexed(view, key = { _, it -> "${it.type}_${it.id}" }, contentType = { _, _ -> "card" }) { index, streamItem ->
                 val pinned = MediumLater.pinnedKey(
                     state.activeProfileId, streamItem,
                 ) in state.settings.myListPinnedKeys
@@ -1038,6 +1050,11 @@ fun MyListScreen(
                     ItemGridCard(
                         // Batch 3/6: My List record art.
                         useArtRecord = true,
+                        index = index,
+                        colorSession = "mylist|" +
+                            state.settings.myListSort + "|" +
+                            state.settings.myListFilter +
+                            "|" + state.settings.gridColumns,
                         gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                         item = streamItem,
                         isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,

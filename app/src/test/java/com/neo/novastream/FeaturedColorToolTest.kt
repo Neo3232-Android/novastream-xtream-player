@@ -448,4 +448,29 @@ class FeaturedColorToolTest {
             )
         }
     }
+
+    @Test fun candidatePoolEncodeDecodeRoundTrips() {
+        // v5: persisted pool, restored colour is a
+        // candidate not a pin.
+        val green = Color.hsl(140f, 0.7f, 0.4f)
+        val blue = Color.hsl(220f, 0.8f, 0.45f)
+        val raw = FeaturedColorTool
+            .encodePaletteWithCandidates(
+                green, blue,
+                listOf(
+                    com.neo.novastream.ui
+                        .FeaturedColorCandidate(green, 1f),
+                    com.neo.novastream.ui
+                        .FeaturedColorCandidate(blue, 0.6f),
+                ),
+            )
+        val pool = FeaturedColorTool.decodeCandidates(raw)
+        assertEquals(2, pool.size)
+        assertEquals(green, pool[0].color)
+        assertEquals(blue, pool[1].color)
+        assertEquals(
+            green,
+            FeaturedColorTool.decodePalette(raw)?.first,
+        )
+    }
 }

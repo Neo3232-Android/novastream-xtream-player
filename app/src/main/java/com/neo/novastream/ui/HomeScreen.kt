@@ -1370,6 +1370,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row1",
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                             onClick = remember(streamItem.id) {
@@ -1430,6 +1431,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row2",
                             item = item,
                             isFavorite = cardKey in state.favoriteKeys,
                             onClick = remember(item.id, diffItems) {
@@ -1488,6 +1490,7 @@ fun HomeScreen(
                                 ItemGridCard(
                                     useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row3",
                                     item = item,
                                     isFavorite = "${item.type}_${item.id}" in
                                         state.favoriteKeys,
@@ -1553,6 +1556,7 @@ fun HomeScreen(
                                         ItemGridCard(
                                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row4",
                                             item = item,
                                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                                             onClick = remember(item.id, rowItems) {
@@ -1598,6 +1602,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row5",
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.recentlyAdded) {
@@ -1635,6 +1640,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row6",
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.topRated) {
@@ -1679,6 +1685,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row7",
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
@@ -1733,6 +1740,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row8",
                             item = streamItem,
                             isFavorite = vm.isFavorite(streamItem),
                             onClick = remember(streamItem.id) {
@@ -1782,6 +1790,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row9",
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, collection.items) {
@@ -1825,6 +1834,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
+                            colorSession = "home|row10",
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.spotlightItems) {

@@ -1,5 +1,8 @@
 package com.neo.novastream.ui
 
+import android.os.Handler
+import android.os.Looper
+
 
 import kotlinx.coroutines.flow.first
 import androidx.compose.animation.core.Animatable
@@ -404,14 +407,23 @@ fun PosterImage(
                 val key = titleCardColorKey(
                     fallbackItem, effectiveUrl,
                 )
-                val decoded = FeaturedColorTool.decodePalette(
-                    UiData.bridge.titleCardColor(key),
-                )
+                val raw = UiData.bridge.titleCardColor(key)
+                val decoded = FeaturedColorTool
+                    .decodePalette(raw)
                 if (decoded != null) {
                     sampledColorKey[0] = effectiveUrl
+                    val pool = FeaturedColorTool
+                        .decodeCandidates(raw)
                     onArtColor(
                         FeaturedPalette(
                             decoded.first, decoded.second,
+                            pool.ifEmpty {
+                                listOf(
+                                    FeaturedColorCandidate(
+                                        decoded.first, 1f,
+                                    ),
+                                )
+                            },
                         ),
                         key,
                     )
@@ -778,13 +790,24 @@ private fun ArtDecisionImage(
     if (onArtColor != null && artColorPersisted) {
         LaunchedEffect(decision.cacheKey) {
             val key = titleCardColorKey(item, decision.cacheKey)
-            val decoded = FeaturedColorTool.decodePalette(
-                UiData.bridge.titleCardColor(key),
-            )
+            val raw = UiData.bridge.titleCardColor(key)
+            val decoded = FeaturedColorTool
+                .decodePalette(raw)
             if (decoded != null) {
                 sampledColorKey[0] = decision.cacheKey
+                val pool = FeaturedColorTool
+                    .decodeCandidates(raw)
                 onArtColor(
-                    FeaturedPalette(decoded.first, decoded.second),
+                    FeaturedPalette(
+                        decoded.first, decoded.second,
+                        pool.ifEmpty {
+                            listOf(
+                                FeaturedColorCandidate(
+                                    decoded.first, 1f,
+                                ),
+                            )
+                        },
+                    ),
                     key,
                 )
             }
@@ -945,51 +968,82 @@ data class FeaturedPalette(
  *  poster identity. Art identity change = new key =
  *  re-sample; same poster never recolours. */
 fun titleCardColorKey(item: StreamItem, artKey: String): String =
-    "${item.type}|${item.id}|${artKey.hashCode()}|c4"
+    "${item.type}|${item.id}|${artKey.hashCode()}|c5"
 
 /**
- * Perceptual-family neighbour-distinct assignment v4
- * (Mohammed 2026-12-29): assigned once per
- * title+poster, persisted under |c4 (old clustered
- * colours are not pins), never reshuffled by scroll/
- * back/tab/insertion. Grid neighbours (left, above,
- * above-left, above-right) never share a perceptual
- * family — green/teal/cyan is one family — and hue
- * distance is >=75 degrees whenever a real poster
- * candidate allows it. Candidate pool is the top 8
- * distinct-family real art colours; never invented.
+ * Title-card colour assignment v5 (Mohammed
+ * 2026-12-29, Series screenshot: Only Murders green
+ * above Esref green, Whispers teal beside American
+ * Dad teal). v4 failed because assignment ran in
+ * sampling-completion order checking only scan-order
+ * neighbours, restored colours were single-primary
+ * pins, pins were global/neighbour-blind, and
+ * placed/recent were global maps keyed only by index
+ * (cross-list collisions).
+ *
+ * v5: list-scoped sessions (screen+category+sort+
+ * columns); candidate pool (top 8, weights) is
+ * persisted under |c5 and a restored colour enters
+ * as a candidate, never a pin; neighbour check
+ * covers ALL 8 directions against cards already
+ * solved in this session, so a below/right card
+ * solved first still forces the later above/left
+ * card to spend a different family; shown cards
+ * never recolour, insertion resolves unshown only;
+ * same session+title+poster paints identically on
+ * scroll/back/tab/reopen. Never same perceptual
+ * family touching when a candidate allows it,
+ * >=75 degrees preferred, max-distance + lightness
+ * fallback. Neutral -> one 350ms fade (card side).
  */
 object TitleCardColorAssignment {
     private const val MAX = 512
     private const val WINDOW = 12
-    private val byKey =
-        object : LinkedHashMap<String, FeaturedPalette>(
-            64, 0.75f, true,
+    private const val MAX_SESSIONS = 24
+
+    private class Session {
+        val placed = LinkedHashMap<Int, FeaturedPalette>()
+        val recent = ArrayDeque<FeaturedPalette>()
+        val solvedByKey =
+            LinkedHashMap<String, FeaturedPalette>()
+        val solvedByIdentity =
+            LinkedHashMap<String, FeaturedPalette>()
+        val pending = mutableListOf<Pending>()
+        var flushScheduled = false
+    }
+
+    private class Pending(
+        val key: String,
+        val sampled: FeaturedPalette,
+        val index: Int,
+        val columns: Int,
+        val callbacks: MutableList<(FeaturedPalette) -> Unit>,
+    )
+
+    private val handler: Handler? by lazy {
+        runCatching {
+            Handler(Looper.getMainLooper())
+        }.getOrNull()
+    }
+
+    private val sessions =
+        object : LinkedHashMap<String, Session>(
+            16, 0.75f, true,
         ) {
             override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<
-                    String, FeaturedPalette,
-                >,
-            ) = size > MAX
+                e: MutableMap.MutableEntry<String, Session>,
+            ) = size > MAX_SESSIONS
         }
-    private val byIdentity =
-        object : LinkedHashMap<String, FeaturedPalette>(
-            64, 0.75f, true,
-        ) {
-            override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<
-                    String, FeaturedPalette,
-                >,
-            ) = size > MAX
-        }
-    // Grid placements by index (scan order) + recent
-    // window for soft visible-family avoidance.
-    private val placed = LinkedHashMap<Int, FeaturedPalette>()
-    private val recent = ArrayDeque<FeaturedPalette>()
+
+    private fun session(name: String): Session =
+        sessions.getOrPut(name) { Session() }
 
     @Synchronized
-    fun peek(identity: String): FeaturedPalette? =
-        byIdentity[identity]
+    fun peek(
+        identity: String,
+        session: String = "default",
+    ): FeaturedPalette? =
+        sessions[session]?.solvedByIdentity?.get(identity)
 
     @Synchronized
     fun assign(
@@ -997,10 +1051,12 @@ object TitleCardColorAssignment {
         sampled: FeaturedPalette,
         index: Int = -1,
         columns: Int = 3,
+        session: String = "default",
     ): FeaturedPalette {
-        byKey[key]?.let { pinned ->
-            place(index, columns, pinned)
-            return pinned
+        val s = session(session)
+        s.solvedByKey[key]?.let { solved ->
+            place(s, index, solved)
+            return solved
         }
         val identity = key.split('|').take(2)
             .joinToString("|")
@@ -1016,9 +1072,15 @@ object TitleCardColorAssignment {
             listOf(
                 FeaturedColorCandidate(sampled.primary, 1f),
             )
-        }.take(8)
-        val neighbours = neighbourPalettes(index, columns)
-        val chosen = choose(options, neighbours)
+        }.take(8) + FeaturedColorCandidate(
+            // Charcoal last resort: a card surrounded
+            // by every family (preview: Whispers snow
+            // poster) goes neutral instead of touching
+            // a same-family neighbour.
+            Color.hsl(0f, 0f, 0.30f), 0.05f,
+        )
+        val neighbours = neighbourPalettes(s, index, columns)
+        val chosen = choose(s, options, neighbours)
         val secondary = sampled.secondary?.takeIf {
             FeaturedColorTool.isAllowedCandidate(it)
         } ?: options.firstOrNull {
@@ -1029,56 +1091,75 @@ object TitleCardColorAssignment {
             secondary = secondary,
             candidates = options,
         )
-        byKey[key] = assigned
-        byIdentity[identity] = assigned
-        place(index, columns, assigned)
+        s.solvedByKey[key] = assigned
+        s.solvedByIdentity[identity] = assigned
+        trim(s.solvedByKey); trim(s.solvedByIdentity)
+        place(s, index, assigned)
         UiData.bridge.saveTitleCardColor(
             key,
-            FeaturedColorTool.encodePalette(
+            FeaturedColorTool.encodePaletteWithCandidates(
                 assigned.primary, assigned.secondary,
+                options,
             ),
         )
         return assigned
     }
 
+    private fun trim(
+        map: LinkedHashMap<String, FeaturedPalette>,
+    ) {
+        while (map.size > MAX) {
+            map.remove(map.keys.first())
+        }
+    }
+
     private fun place(
+        s: Session,
         index: Int,
-        columns: Int,
         palette: FeaturedPalette,
     ) {
         if (index >= 0) {
-            placed[index] = palette
-            while (placed.size > MAX) {
-                placed.remove(placed.keys.first())
+            s.placed[index] = palette
+            while (s.placed.size > MAX) {
+                s.placed.remove(s.placed.keys.first())
             }
         }
-        recent.remove(palette)
-        recent.addLast(palette)
-        while (recent.size > WINDOW) recent.removeFirst()
+        s.recent.remove(palette)
+        s.recent.addLast(palette)
+        while (s.recent.size > WINDOW) s.recent.removeFirst()
     }
 
+    /** All 8 directions: cards solved below/right
+     *  first (async sampling) still constrain this
+     *  card. This is the v4 hole. */
     private fun neighbourPalettes(
+        s: Session,
         index: Int,
         columns: Int,
     ): List<FeaturedPalette> {
-        if (index < 0) return recent.toList()
+        if (index < 0) return s.recent.toList()
         val cols = columns.coerceIn(1, 64)
         val col = index % cols
         val positions = mutableListOf<Int>()
-        if (col > 0) positions += index - 1
-        if (index >= cols) {
-            positions += index - cols
-            if (col > 0) positions += index - cols - 1
-            if (col < cols - 1) positions += index - cols + 1
+        for (dr in -1..1) {
+            for (dc in -1..1) {
+                if (dr == 0 && dc == 0) continue
+                val c = col + dc
+                if (c !in 0 until cols) continue
+                val pos = index + dr * cols + dc
+                if (pos >= 0) positions += pos
+            }
         }
-        return positions.mapNotNull { placed[it] }
+        return positions.mapNotNull { s.placed[it] }
+            .distinct()
     }
 
     private fun choose(
+        s: Session,
         options: List<FeaturedColorCandidate>,
         neighbours: List<FeaturedPalette>,
     ): FeaturedColorCandidate {
-        if (neighbours.isEmpty() && recent.isEmpty()) {
+        if (neighbours.isEmpty() && s.recent.isEmpty()) {
             return options.first()
         }
         fun score(c: FeaturedColorCandidate): Float {
@@ -1087,9 +1168,6 @@ object TitleCardColorAssignment {
             val family = FeaturedColorTool
                 .perceptualFamilyOf(c.color)
             var value = c.weight
-            // Hard neighbours: same perceptual family
-            // is a huge penalty; <75 degrees penalized
-            // by shortfall. Charcoal never clashes.
             for (n in neighbours) {
                 val nFamily = FeaturedColorTool
                     .perceptualFamilyOf(n.primary)
@@ -1104,8 +1182,6 @@ object TitleCardColorAssignment {
                     if (d < 75f) {
                         value -= (75f - d) / 25f
                     }
-                    // Far-but-close repeats must at
-                    // least differ in lightness.
                     val lightGap = kotlin.math.abs(
                         FeaturedColorTool.hslOf(c.color)
                             .lightness -
@@ -1117,21 +1193,19 @@ object TitleCardColorAssignment {
                     }
                 }
             }
-            // Visible window soft-hard: avoid repeating
-            // a family already on screen.
-            for (n in recent) {
+            for (n in s.recent) {
                 if (n in neighbours) continue
                 val nFamily = FeaturedColorTool
                     .perceptualFamilyOf(n.primary)
                 if (family >= 0 && family == nFamily) {
-                    value -= 0.35f
+                    value -= 0.15f
                 }
                 val nHue = FeaturedColorTool
                     .renderedHueOf(n.primary)
                 if (hue != null && nHue != null) {
                     val d = FeaturedColorTool
                         .hueDistance(hue, nHue)
-                    if (d < 45f) value -= (45f - d) / 90f
+                    if (d < 45f) value -= (45f - d) / 180f
                 }
             }
             return value
@@ -1140,12 +1214,81 @@ object TitleCardColorAssignment {
             ?: options.first()
     }
 
+    /**
+     * Buffered visible-window solve: candidates are
+     * collected briefly (poster sampling is async and
+     * out of order), then solved in deterministic
+     * index order against all-8 neighbours. Cards
+     * stay neutral until solved, then one 350ms fade.
+     * Already-solved cards callback immediately
+     * (scroll/back/tab instant, never recoloured).
+     */
+    fun submit(
+        key: String,
+        sampled: FeaturedPalette,
+        index: Int,
+        columns: Int,
+        session: String,
+        callback: (FeaturedPalette) -> Unit,
+    ) {
+        var immediate: FeaturedPalette? = null
+        var flushNow = false
+        synchronized(this) {
+            val s = session(session)
+            immediate = s.solvedByKey[key]
+            if (immediate == null) {
+                val existing = s.pending
+                    .firstOrNull { it.key == key }
+                if (existing != null) {
+                    existing.callbacks += callback
+                } else {
+                    s.pending += Pending(
+                        key, sampled, index, columns,
+                        mutableListOf(callback),
+                    )
+                }
+                // Visible window + next rows ready:
+                // solve now instead of waiting.
+                flushNow = s.pending.size >=
+                    (columns.coerceIn(1, 6) * 4)
+                if (!flushNow && !s.flushScheduled) {
+                    s.flushScheduled = true
+                    handler?.postDelayed(
+                        { flush(session) }, 450,
+                    )
+                }
+            }
+        }
+        immediate?.let(callback)
+        if (flushNow) flush(session)
+    }
+
+    fun flush(session: String) {
+        val ready: List<Pending>
+        synchronized(this) {
+            val s = sessions[session] ?: return
+            s.flushScheduled = false
+            ready = s.pending.sortedWith(
+                compareBy(
+                    { if (it.index < 0) Int.MAX_VALUE
+                        else it.index },
+                    { it.key },
+                ),
+            )
+            s.pending.clear()
+        }
+        for (p in ready) {
+            val solved = assign(
+                p.key, p.sampled, p.index,
+                p.columns, session,
+            )
+            p.callbacks.forEach { it(solved) }
+        }
+    }
+
     @Synchronized
     fun clearForTest() {
-        byKey.clear()
-        byIdentity.clear()
-        placed.clear()
-        recent.clear()
+        sessions.clear()
     }
 }
 

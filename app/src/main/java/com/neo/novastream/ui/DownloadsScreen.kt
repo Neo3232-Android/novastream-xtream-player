@@ -76,6 +76,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -1627,7 +1628,7 @@ L10n.date(entry.createdAt),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(groups, key = { it.key }, contentType = { "card" }) { group ->
+                    gridItemsIndexed(groups, key = { _, it -> it.key }, contentType = { _, _ -> "card" }) { index, group ->
                         val catalogItem =
                             state.itemIndex["${group.type}_${group.itemId}"]
                         val cardItem = catalogItem ?: StreamItem(
@@ -1644,6 +1645,9 @@ L10n.date(entry.createdAt),
                             ItemGridCard(
                                 // Batch 3/6: record art.
                                 useArtRecord = true,
+                                index = index,
+                                colorSession = "downloads|" +
+                                    state.settings.gridColumns,
                                 gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                                 item = remember(group.key, group.title, group.poster, cardItem) {
                                     cardItem.copy(

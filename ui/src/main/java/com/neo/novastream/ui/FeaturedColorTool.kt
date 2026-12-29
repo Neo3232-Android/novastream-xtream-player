@@ -592,6 +592,45 @@ object FeaturedColorTool {
             (secondary?.let { hex(it) } ?: "")
     }
 
+    /** v5: persist the whole candidate pool (top 8,
+     *  weights) so a restored colour is a candidate
+     *  that can yield to a neighbour, never a pin. */
+    fun encodePaletteWithCandidates(
+        primary: Color,
+        secondary: Color?,
+        candidates: List<FeaturedColorCandidate>,
+    ): String {
+        fun hex(c: Color): String =
+            "%08x".format(c.value.toLong() ushr 32)
+        val pool = candidates.take(8).joinToString(";") {
+            hex(it.color) + ":" +
+                "%.3f".format(it.weight)
+        }
+        return encodePalette(primary, secondary) +
+            "|" + pool
+    }
+
+    fun decodeCandidates(
+        raw: String?,
+    ): List<FeaturedColorCandidate> {
+        val pool = raw?.substringAfter('|', "")
+            .orEmpty()
+        if (pool.isBlank()) return emptyList()
+        return pool.split(";").mapNotNull { part ->
+            val bits = part.split(":")
+            val color = bits.getOrNull(0)
+                ?.toLongOrNull(16)?.let {
+                    Color((it shl 32).toULong())
+                } ?: return@mapNotNull null
+            FeaturedColorCandidate(
+                color,
+                bits.getOrNull(1)?.toFloatOrNull()
+                    ?.takeIf { it > 0f && it <= 2f }
+                    ?: 0.5f,
+            )
+        }.take(8)
+    }
+
     fun decodePalette(raw: String?): Pair<Color, Color?>? {
         if (raw.isNullOrBlank()) return null
         val parts = raw.split(",")
