@@ -416,7 +416,18 @@ private fun FeaturedStyleRow(
                     .align(Alignment.Center)
                     .width(if (classic) 92.dp else 68.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF7F1D1D)),
+                    .background(Color(0xFF7F1D1D))
+                    .border(
+                        1.2.dp,
+                        Brush.linearGradient(
+                            listOf(
+                                Color(0xFFFCA5A5),
+                                Color(0xFFDC2626),
+                                Color(0xFFFCA5A5),
+                            ),
+                        ),
+                        RoundedCornerShape(12.dp),
+                    ),
             ) {
                 Box(
                     Modifier.fillMaxWidth().height(31.dp).background(

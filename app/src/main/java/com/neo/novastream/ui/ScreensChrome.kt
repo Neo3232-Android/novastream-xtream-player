@@ -1431,16 +1431,19 @@ fun HeroCarousel(
                     artPalette.secondary,
                 )
             }
-            val borderBrush = remember(
-                NovaColors.Magenta, NovaColors.Violet,
-                NovaColors.Cyan,
-            ) {
+            // Outline follows Featured card/poster colour,
+            // never app accent (Mohammed 2026-12-29).
+            // Tilted ghosts softer alpha than Classic.
+            val rimColors = remember(artPalette) {
+                FeaturedColorTool.rimColors(
+                    artPalette.primary,
+                    artPalette.secondary,
+                )
+            }
+            val borderBrush = remember(rimColors, classic) {
+                val alpha = if (classic) 0.92f else 0.72f
                 Brush.linearGradient(
-                    listOf(
-                        NovaColors.Magenta.copy(alpha = 0.85f),
-                        NovaColors.Violet.copy(alpha = 0.7f),
-                        NovaColors.Cyan.copy(alpha = 0.85f),
-                    ),
+                    rimColors.map { it.copy(alpha = alpha) },
                 )
             }
             // One cached panel brush shared by the outer card

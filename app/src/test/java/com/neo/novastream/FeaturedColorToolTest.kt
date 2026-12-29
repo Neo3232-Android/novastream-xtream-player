@@ -86,6 +86,32 @@ class FeaturedColorToolTest {
     }
 
     @Test
+    fun `rim follows poster colour never accent`() {
+        val warm = FeaturedColorTool.rimColors(hex(0xFFD0962B))
+        assertEquals(3, warm.size)
+        warm.forEach {
+            assertTrue(
+                hueDistance(
+                    FeaturedColorTool.hslOf(it).hue, 331f,
+                ) <= 6f,
+            )
+        }
+        val red = FeaturedColorTool.rimColors(hex(0xFFA81014))
+        assertTrue(
+            hueDistance(
+                FeaturedColorTool.hslOf(red[0]).hue, 358f,
+            ) <= 4f,
+        )
+        val grey = FeaturedColorTool.rimColors(
+            Color.hsl(0f, 0f, 0.13f),
+        )
+        assertEquals(3, grey.size)
+        assertTrue(
+            FeaturedColorTool.hslOf(grey[0]).saturation < 0.07f,
+        )
+    }
+
+    @Test
     fun `proxies red and law order slate stay exact`() {
         val proxiesRed = hex(0xFFA81014)
         val slate = hex(0xFF475B6E)

@@ -196,14 +196,54 @@ object Diagnostics {
     fun pendingCrashReport(): String? =
         crashFile?.let { readCrashReport(it, System.currentTimeMillis()) }
 
+    /** Crash sheet on open: only until Mohammed acts once
+     *  (Not now/Share/Copy/dismiss). Report itself stays
+     *  readable in Settings until Delete or a new crash. */
+    fun unseenCrashReport(): String? =
+        crashFile?.let {
+            unseenCrashReport(it, System.currentTimeMillis())
+        }
+
+    fun markCrashReportSeen() {
+        crashFile?.let { markCrashReportSeen(it) }
+    }
+
     fun deleteCrashReport() {
         crashFile?.let { file ->
             runCatching { file.delete() }
             runCatching { File(file.path + ".tmp").delete() }
+            runCatching { seenFile(file).delete() }
+        }
+    }
+
+    fun seenFile(file: File): File = File(file.path + ".seen")
+
+    private fun crashIdentity(file: File): String =
+        runCatching {
+            val text = file.readText()
+            "${file.lastModified()}:${file.length()}:" +
+                text.hashCode()
+        }.getOrDefault("")
+
+    fun unseenCrashReport(file: File, nowMs: Long): String? {
+        val report = readCrashReport(file, nowMs) ?: return null
+        val seen = runCatching {
+            seenFile(file).takeIf { it.exists() }?.readText()
+        }.getOrNull()
+        return if (seen == crashIdentity(file)) null else report
+    }
+
+    fun markCrashReportSeen(file: File) {
+        if (!file.exists()) return
+        runCatching {
+            seenFile(file).writeText(crashIdentity(file))
         }
     }
 
     fun writeCrashReport(file: File, text: String) {
+        // A new crash is unseen again, even if the old
+        // report was marked seen.
+        runCatching { seenFile(file).delete() }
         val bounded = text.take(MAX_CRASH_CHARS)
         val temp = File(file.path + ".tmp")
         temp.writeText(bounded)
@@ -217,6 +257,7 @@ object Diagnostics {
         if (!file.exists()) return null
         if (nowMs - file.lastModified() >= RETENTION_MS) {
             runCatching { file.delete() }
+            runCatching { seenFile(file).delete() }
             return null
         }
         val text = runCatching { file.readText() }.getOrDefault("")

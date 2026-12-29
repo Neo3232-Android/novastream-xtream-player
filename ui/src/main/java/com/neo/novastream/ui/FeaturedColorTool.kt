@@ -223,6 +223,43 @@ object FeaturedColorTool {
         return listOf(vivid, companion, vivid)
     }
 
+    /**
+     * Featured card outline/rim (Mohammed 2026-12-29):
+     * follows the Featured card/poster colour, never the
+     * app accent. Warm = A plum family, non-warm = poster
+     * palette, grey = neutral. Three stops always.
+     */
+    fun rimColors(
+        color: Color,
+        secondary: Color? = null,
+    ): List<Color> {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) {
+            val grey = Color.hsl(0f, 0f, 0.55f)
+            return listOf(grey, Color.hsl(0f, 0f, 0.35f), grey)
+        }
+        if (isWarm(hsl.hue)) {
+            val base = warmPanelHue(hsl.hue)
+            val light = Color.hsl(base + 25f, 0.634f, 0.722f)
+            val deep = Color.hsl(base + 21f, 0.615f, 0.42f)
+            return listOf(light, deep, light)
+        }
+        val vivid = Color.hsl(
+            hsl.hue,
+            hsl.saturation.coerceIn(0.55f, 0.90f),
+            0.58f,
+        )
+        val companion = secondary?.takeIf {
+            isAllowedCandidate(it)
+        }?.let { seamColor(it) }
+            ?: Color.hsl(
+                hsl.hue,
+                hsl.saturation.coerceIn(0.45f, 0.80f),
+                0.38f,
+            )
+        return listOf(vivid, companion, vivid)
+    }
+
     /** Every rendered stop must classify ALLOWED. */
     fun rendersAllowed(color: Color): Boolean =
         panelStops(color).all {

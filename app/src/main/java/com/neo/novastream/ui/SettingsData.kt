@@ -698,8 +698,7 @@ private fun DiagnosticsReportSheet(
                 GradientButton(
                     text = "Share report…",
                     modifier = Modifier.weight(1f),
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_SEND)
+                    onClick = {                        val intent = Intent(Intent.ACTION_SEND)
                             .apply {
                                 type = "text/plain"
                                 putExtra(
@@ -794,12 +793,13 @@ private fun DiagnosticsReportSection(
 }
 
 /** Next successful open: show the saved crash report first.
- *  Share/Copy/Not now/Delete are Mohammed's tap only; Not now
- *  keeps it in Settings under Diagnostics report. */
+ *  Share/Copy/Not now/Delete are Mohammed's tap only; any
+ *  action marks it seen so the sheet never repeats on later
+ *  opens, while the report stays in Settings Diagnostics. */
 @Composable
 internal fun PendingCrashReportHost() {
     var report by remember {
-        mutableStateOf(Diagnostics.pendingCrashReport())
+        mutableStateOf(Diagnostics.unseenCrashReport())
     }
     report?.let { text ->
         CrashReportSheet(
@@ -820,7 +820,10 @@ internal fun CrashReportSheet(
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            Diagnostics.markCrashReportSeen()
+            onDismiss()
+        },
         sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
         ),
@@ -929,6 +932,7 @@ internal fun CrashReportSheet(
                     text = "Share report…",
                     modifier = Modifier.weight(1f),
                     onClick = {
+                        Diagnostics.markCrashReportSeen()
                         val intent = Intent(Intent.ACTION_SEND)
                             .apply {
                                 type = "text/plain"
@@ -954,6 +958,7 @@ internal fun CrashReportSheet(
                     text = "Copy report",
                     modifier = Modifier.weight(1f),
                     onClick = {
+                        Diagnostics.markCrashReportSeen()
                         clipboard.setText(AnnotatedString(report))
                         NovaToast.makeText(
                             context, "Report copied",
@@ -969,7 +974,10 @@ internal fun CrashReportSheet(
                 GlassButton(
                     text = "Not now",
                     modifier = Modifier.weight(1f),
-                    onClick = onDismiss,
+                    onClick = {
+                        Diagnostics.markCrashReportSeen()
+                        onDismiss()
+                    },
                 )
                 GlassButton(
                     text = "Delete report",
