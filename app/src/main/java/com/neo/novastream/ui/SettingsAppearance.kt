@@ -384,6 +384,7 @@ private fun TitleCardStyleRow(
     onClick: () -> Unit,
 ) {
     val art = style == TitleCardStyle.ART_COLOUR
+    val accent = style == TitleCardStyle.ACCENT
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -412,23 +413,24 @@ private fun TitleCardStyleRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Mini Full Art card: art panel + outline, no glow;
-        // Classic keeps the dark panel + accent outline.
+        // Mini card: Accent follows selected accent tokens,
+        // Art shows poster panel, Classic dark panel. No glow.
         Column(
             modifier = Modifier
                 .width(64.dp)
                 .height(74.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(
-                    if (art) {
-                        Brush.verticalGradient(
+                    when {
+                        accent ->
+                            NovaColors.accentCardPanelBrush
+                        art -> Brush.verticalGradient(
                             listOf(
                                 Color(0xFF7F1D1D),
                                 Color(0xFF450A0A),
                             ),
                         )
-                    } else {
-                        Brush.verticalGradient(
+                        else -> Brush.verticalGradient(
                             listOf(
                                 Color(0xFF11162B),
                                 Color(0xFF11162B),
@@ -436,14 +438,25 @@ private fun TitleCardStyleRow(
                         )
                     },
                 )
-                .border(
-                    if (art) 2.dp else 1.dp,
-                    if (art) {
-                        Color(0xFFF87171)
+                .then(
+                    if (accent) {
+                        Modifier.border(
+                            1.5.dp,
+                            NovaColors
+                                .accentCardOutlineBrush,
+                            RoundedCornerShape(12.dp),
+                        )
                     } else {
-                        NovaColors.Cyan
+                        Modifier.border(
+                            if (art) 2.dp else 1.dp,
+                            if (art) {
+                                Color(0xFFF87171)
+                            } else {
+                                NovaColors.Cyan
+                            },
+                            RoundedCornerShape(12.dp),
+                        )
                     },
-                    RoundedCornerShape(12.dp),
                 ),
         ) {
             Box(
@@ -455,10 +468,11 @@ private fun TitleCardStyleRow(
                     Modifier.width(40.dp).height(6.dp)
                         .clip(RoundedCornerShape(50))
                         .background(
-                            if (art) {
-                                Color(0xFFFECDD3)
-                            } else {
-                                Color.White
+                            when {
+                                accent -> NovaColors
+                                    .accentCardColors.title
+                                art -> Color(0xFFFECDD3)
+                                else -> Color.White
                             },
                         ),
                 )
@@ -476,10 +490,13 @@ private fun TitleCardStyleRow(
         ) {
             Text(
                 L10n.t(
-                    if (art) {
-                        "Art Colour Cards"
-                    } else {
-                        "Classic Cards"
+                    when (style) {
+                        TitleCardStyle.ACCENT ->
+                            "Accent Cards"
+                        TitleCardStyle.ART_COLOUR ->
+                            "Art Colour Cards"
+                        TitleCardStyle.CLASSIC ->
+                            "Classic Cards"
                     },
                 ),
                 style = MaterialTheme.typography.titleMedium,
@@ -490,14 +507,17 @@ private fun TitleCardStyleRow(
             )
             FeaturedStyleSubtitle(
                 L10n.t(
-                    if (art) {
-                        "Poster colours on every title card, no glow"
-                    } else {
-                        "Dark panels, accent outline"
+                    when (style) {
+                        TitleCardStyle.ACCENT ->
+                            "Calm panels that follow your accent, no glow"
+                        TitleCardStyle.ART_COLOUR ->
+                            "Poster colours on every title card, no glow"
+                        TitleCardStyle.CLASSIC ->
+                            "Dark panels, accent outline"
                     },
                 ),
             )
-            if (art) {
+            if (accent) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))

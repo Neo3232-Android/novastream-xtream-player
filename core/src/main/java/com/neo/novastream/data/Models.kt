@@ -12,9 +12,10 @@ enum class StartSection { HOME, LIVE, VOD, SERIES }
 /** Home Featured look (Mohammed 2026-12-28): Classic old
  *  full-width card is default; Tilted is current ghost-card look. */
 enum class FeaturedCardStyle { CLASSIC, TILTED }
-/** Title cards (Mohammed 2026-12-29): Art Colour is
- *  the new default; Classic is the previous dark panel. */
-enum class TitleCardStyle { ART_COLOUR, CLASSIC }
+/** Title cards (Mohammed 2026-12-29): Accent Cards is
+ *  the calm premium default; Art Colour keeps the OKLCH
+ *  poster engine; Classic is the previous dark panel. */
+enum class TitleCardStyle { ACCENT, ART_COLOUR, CLASSIC }
 
 @androidx.compose.runtime.Immutable
 @Serializable
@@ -445,12 +446,13 @@ data class AppSettings(
     val designTheme: String = "Nebula Silk",
     val featuredCardStyle: FeaturedCardStyle =
         FeaturedCardStyle.CLASSIC,
-    // Missing in stored JSON from older builds decodes
-    // to ART_COLOUR: existing installs migrate once to
-    // the new default; an explicit Classic choice is
-    // stored and sticks after that.
+    // Accent Cards default (Mohammed 2026-12-29).
+    // Schema-5 migration moves the old Art Colour
+    // default once; explicit Classic sticks, and an
+    // explicit Art Colour choice after migration is
+    // stored (non-default) and sticks.
     val titleCardStyle: TitleCardStyle =
-        TitleCardStyle.ART_COLOUR,
+        TitleCardStyle.ACCENT,
     val amoledBlack: Boolean = false,
     val fontScale: Float = 1f,
     val dataSaver: Boolean = false,
@@ -463,7 +465,7 @@ data class AppSettings(
     // Legacy-decode sentinel: encodeDefaults=false omitted the
     // old default (2) from stored JSON, so missing must decode
     // as 2 for the schema-4 accent migration to fire. Store
-    // writes explicit 4 on every save. Do not "tidy" to 4.
+    // writes explicit 5 on every save. Do not "tidy".
     val schemaVersion: Int = 2,
     val resumeLastLive: Boolean = false,
     val autoNextEpisode: Boolean = true,

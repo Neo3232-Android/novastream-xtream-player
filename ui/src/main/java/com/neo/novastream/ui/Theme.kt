@@ -56,8 +56,16 @@ object DesignPrefs {
     // backdrop is #000000 (pixels off), not artwork over black.
     var amoledBlack: Boolean by mutableStateOf(false)
     // Title-card style mirror (Mohammed 2026-12-29):
-    // Art Colour default, Classic previous dark panel.
-    var titleCardArtColour: Boolean by mutableStateOf(true)
+    // Accent Cards calm premium default; Art Colour
+    // keeps the OKLCH engine; Classic dark panel.
+    var titleCardStyle: TitleCardStyle by
+        mutableStateOf(TitleCardStyle.ACCENT)
+    val titleCardArtColour: Boolean
+        get() = titleCardStyle ==
+            TitleCardStyle.ART_COLOUR
+    val titleCardAccent: Boolean
+        get() = titleCardStyle ==
+            TitleCardStyle.ACCENT
 }
 
 /** Global animation preference, mirrored from settings (read by components). */
@@ -252,6 +260,140 @@ object NovaColors {
         Brush.linearGradient(accentColorsContrastSafe)
     )
 
+    /** Accent Cards (Mohammed 2026-12-29): calm premium
+     *  title-card panel/outline/title/meta derived once
+     *  from the selected accent (or wallpaper/dynamic
+     *  palette). Shared brushes: every card reads the
+     *  same tokens, zero per-card colour work. Deep
+     *  Ocean dark is the exact approved preview. */
+    data class AccentCardColors(
+        val panel: List<Color>,
+        val outline: List<Color>,
+        val title: Color,
+        val meta: Color,
+    )
+    var accentCardColors: AccentCardColors by mutableStateOf(
+        accentCardColorsFor(
+            accentPalette("deepocean", dark = true),
+            dark = true, amoled = false,
+        ),
+    )
+    var accentCardPanelBrush: Brush by mutableStateOf(
+        Brush.verticalGradient(accentCardColors.panel),
+    )
+    var accentCardOutlineBrush: Brush by mutableStateOf(
+        Brush.linearGradient(accentCardColors.outline),
+    )
+    private var accentPaletteCurrent: AccentPalette =
+        accentPalette("deepocean", dark = true)
+    private var accentDark: Boolean = true
+    private var accentAmoled: Boolean = false
+
+    private fun refreshAccentCard() {
+        val next = accentCardColorsFor(
+            accentPaletteCurrent, accentDark,
+            accentAmoled && accentDark,
+        )
+        if (next == accentCardColors) return
+        accentCardColors = next
+        accentCardPanelBrush =
+            Brush.verticalGradient(next.panel)
+        accentCardOutlineBrush =
+            Brush.linearGradient(next.outline)
+    }
+
+    /** Pure derivation, unit-tested for every accent,
+     *  dynamic palette, light and AMOLED: title >= 7:1,
+     *  meta >= 4.5:1 against every panel stop. */
+    internal fun accentCardColorsFor(
+        palette: AccentPalette,
+        dark: Boolean,
+        amoled: Boolean,
+    ): AccentCardColors {
+        val deepOcean = palette.stops == listOf(
+            Color(0xFF061E3A), Color(0xFF075985),
+            Color(0xFF0369A1), Color(0xFF0E7490),
+        )
+        if (deepOcean && dark && !amoled) {
+            return AccentCardColors(
+                panel = listOf(
+                    Color(0xFF07233D), Color(0xFF09304E),
+                    Color(0xFF0A3A59), Color(0xFF0A4256),
+                ),
+                outline = listOf(
+                    Color(0xFF38BDF8), Color(0xFF22D3EE),
+                    Color(0xFF67E8F9),
+                ),
+                title = Color(0xFFEAF7FF),
+                meta = Color(0xFFA9D6EE),
+            )
+        }
+        fun readable(
+            start: Color, panel: List<Color>,
+            floor: Float, toward: Color,
+        ): Color {
+            var c = start
+            var f = 0f
+            while (panel.minOf { contrastRatio(c, it) } <
+                floor && f < 1f
+            ) {
+                f += 0.04f
+                c = start.blend(toward, f.coerceAtMost(1f))
+            }
+            return c
+        }
+        val panel = if (dark) {
+            palette.stops.map { stop ->
+                var c = if (amoled) {
+                    stop.blend(Color.Black, 0.86f)
+                } else {
+                    stop.blend(Color(0xFF05050A), 0.58f)
+                }
+                var f = 0.58f
+                while (!amoled &&
+                    relativeLuminance(c) > 0.04f && f < 0.92f
+                ) {
+                    f += 0.04f
+                    c = stop.blend(Color(0xFF05050A), f)
+                }
+                c
+            }
+        } else {
+            palette.stops.mapIndexed { i, stop ->
+                stop.blend(
+                    Color.White, 0.90f - i * 0.02f,
+                )
+            }
+        }
+        val outline = listOf(
+            palette.startRole, palette.midRole,
+            palette.glow,
+        ).map { c ->
+            if (dark) c else readable(
+                c, panel, 3f, Color.Black,
+            )
+        }
+        val title = readable(
+            if (dark) {
+                palette.glow.blend(Color.White, 0.86f)
+            } else {
+                palette.startRole.blend(Color.Black, 0.55f)
+            },
+            panel, 7f,
+            if (dark) Color.White else Color.Black,
+        )
+        val meta = readable(
+            if (dark) {
+                palette.glow.blend(Color.White, 0.45f)
+            } else {
+                palette.midRole.blend(Color.Black, 0.35f)
+            },
+            panel, 4.5f,
+            if (dark) Color.White else Color.Black,
+        )
+        return AccentCardColors(panel, outline, title, meta)
+    }
+
     /** Darken [color] until white text on it is >= 4.5:1. */
     fun contrastSafeForWhite(color: Color): Color {
         // Relative luminance ceiling for 4.5:1 with white:
@@ -293,6 +435,8 @@ object NovaColors {
     )
 
     private fun setAccents(palette: AccentPalette) {
+        accentPaletteCurrent = palette
+        refreshAccentCard()
         val colors = palette.stops
         // Perf (v1.2.76): NovaStreamTheme runs on every UiState tick;
         // rewriting brushes (no structural equals) invalidated every
@@ -515,6 +659,7 @@ object NovaColors {
 
     /** Accent highlights only — surfaces/backdrop untouched. */
     fun applyAccent(accent: String, dark: Boolean = true) {
+        accentDark = dark
         setAccents(accentPalette(accent, dark))
     }
 
@@ -530,6 +675,8 @@ object NovaColors {
      */
     fun applyPack(pack: String, amoled: Boolean = false) {
         val key = pack + "|" + amoled
+        accentAmoled = amoled
+        refreshAccentCard()
         if (appliedPack == key) return
         appliedPack = key
         val p = packPalette(pack)
@@ -627,6 +774,7 @@ object NovaColors {
      * theme-pack surfaces/mood stay in charge of background/cards.
      */
     fun applyDynamic(scheme: androidx.compose.material3.ColorScheme, dark: Boolean) {
+        accentDark = dark
         setAccents(listOf(scheme.primary, scheme.tertiary, scheme.secondary))
     }
 
@@ -974,8 +1122,8 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"
-    DesignPrefs.titleCardArtColour =
-        settings.titleCardStyle == TitleCardStyle.ART_COLOUR
+    DesignPrefs.titleCardStyle =
+        settings.titleCardStyle
     val dark = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false

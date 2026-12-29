@@ -501,6 +501,22 @@ suspend fun AppViewModel.importBackup(preview: BackupPreview): Result<Int> =
                         backup.settings.accent
                     else -> AppSettings.DEFAULT_ACCENT
                 },
+                // Schema-5 title-card default: old Art
+                // Colour default migrates to Accent once;
+                // explicit Classic / schema-5 Art sticks.
+                titleCardStyle = if (
+                    backup.settings.schemaVersion < 5 &&
+                    backup.settings.titleCardStyle ==
+                        com.neo.novastream.data
+                            .TitleCardStyle.ART_COLOUR
+                ) {
+                    com.neo.novastream.data
+                        .TitleCardStyle.ACCENT
+                } else {
+                    backup.settings.titleCardStyle
+                },
+                schemaVersion = backup.settings
+                    .schemaVersion.coerceAtLeast(5),
                 designTheme = backup.settings.designTheme
                     .takeIf { it in AppSettings.DESIGN_THEMES }
                     ?: "Nebula Silk",

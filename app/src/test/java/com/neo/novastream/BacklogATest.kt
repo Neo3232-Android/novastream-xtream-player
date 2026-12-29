@@ -330,19 +330,19 @@ class BacklogATest {
             json, """{"accent":"indigo","schemaVersion":2}""",
         )
         assertEquals("deepocean", migrated.accent)
-        assertEquals(4, migrated.schemaVersion)
+        assertEquals(5, migrated.schemaVersion)
         // Real old installs omit schemaVersion entirely
         // (encodeDefaults=false, 2 was the default).
         val legacy = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo"}""",
         )
         assertEquals("deepocean", legacy.accent)
-        assertEquals(4, legacy.schemaVersion)
+        assertEquals(5, legacy.schemaVersion)
         val explicit = StoreRecovery.salvageSettings(
             json, """{"accent":"indigo","schemaVersion":3}""",
         )
         assertEquals("indigo", explicit.accent)
-        assertEquals(4, explicit.schemaVersion)
+        assertEquals(5, explicit.schemaVersion)
         // Removed Midnight default migrates once; explicit
         // other accents, dynamic colour and unknown fallback.
         val midnight = StoreRecovery.salvageSettings(

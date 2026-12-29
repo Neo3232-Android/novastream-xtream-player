@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.ui.NovaColors
 import com.neo.novastream.ui.accentColor
+import com.neo.novastream.ui.contrastRatio
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -145,7 +146,7 @@ class AccentColorTest {
         assertEquals("deepocean", defaults.accent)
         // Legacy-decode sentinel (see Models.kt): missing
         // schemaVersion in old JSON decodes as 2 so the
-        // migration fires; Store writes explicit 4.
+        // migration fires; Store writes explicit 5.
         assertEquals(2, defaults.schemaVersion)
     }
 
@@ -174,5 +175,92 @@ class AccentColorTest {
         assertEquals(Color(0xFF8B5CF6), accentColor("violet"))
         assertEquals(Color(0xFFEC4899), accentColor("rose"))
         assertEquals(Color(0xFF2DD4BF), accentColor("teal"))
+    }
+
+    @Test
+    fun accentCardsExactDeepOceanPreview() {
+        val colors = NovaColors.accentCardColorsFor(
+            NovaColors.accentPalette("deepocean", dark = true),
+            dark = true, amoled = false,
+        )
+        assertEquals(
+            listOf(
+                Color(0xFF07233D), Color(0xFF09304E),
+                Color(0xFF0A3A59), Color(0xFF0A4256),
+            ),
+            colors.panel,
+        )
+        assertEquals(
+            listOf(
+                Color(0xFF38BDF8), Color(0xFF22D3EE),
+                Color(0xFF67E8F9),
+            ),
+            colors.outline,
+        )
+        assertEquals(Color(0xFFEAF7FF), colors.title)
+        assertEquals(Color(0xFFA9D6EE), colors.meta)
+    }
+
+    @Test
+    fun accentCardsReadableEveryAccentDynamicLightAmoled() {
+        val palettes = AppSettings.ACCENTS.flatMap { accent ->
+            listOf(
+                NovaColors.accentPalette(accent, dark = true),
+                NovaColors.accentPalette(accent, dark = false),
+            )
+        } + listOf(
+            // Wallpaper/dynamic-shaped palettes, incl.
+            // bright and near-grey wallpaper colours.
+            NovaColors.AccentPalette(
+                listOf(
+                    Color(0xFFF59E0B), Color(0xFFEC4899),
+                    Color(0xFF22D3EE),
+                ),
+                Color(0xFFF59E0B), Color(0xFFEC4899),
+                Color(0xFF22D3EE), Color(0xFF22D3EE),
+            ),
+            NovaColors.AccentPalette(
+                listOf(
+                    Color(0xFF9CA3AF), Color(0xFFD1D5DB),
+                    Color(0xFF6B7280),
+                ),
+                Color(0xFF9CA3AF), Color(0xFFD1D5DB),
+                Color(0xFF6B7280), Color(0xFF6B7280),
+            ),
+        )
+        for (palette in palettes) {
+            for (dark in listOf(true, false)) {
+                for (amoled in listOf(false, true)) {
+                    if (!dark && amoled) continue
+                    val colors = NovaColors
+                        .accentCardColorsFor(
+                            palette, dark, amoled,
+                        )
+                    for (stop in colors.panel) {
+                        assertTrue(
+                            "title $palette dark=$dark " +
+                                "amoled=$amoled stop=$stop",
+                            contrastRatio(
+                                colors.title, stop,
+                            ) >= 7f,
+                        )
+                        assertTrue(
+                            "meta $palette dark=$dark " +
+                                "amoled=$amoled stop=$stop",
+                            contrastRatio(
+                                colors.meta, stop,
+                            ) >= 4.5f,
+                        )
+                    }
+                }
+            }
+        }
+        // Accent change recolours the shared tokens.
+        NovaColors.applyAccent("deepocean", dark = true)
+        val ocean = NovaColors.accentCardColors
+        NovaColors.applyAccent("rose", dark = true)
+        assertNotEquals(ocean, NovaColors.accentCardColors)
+        NovaColors.applyAccent("deepocean", dark = false)
+        assertNotEquals(ocean, NovaColors.accentCardColors)
     }
 }

@@ -212,6 +212,9 @@ fun ItemGridCard(
     // brand-new unseen starts neutral charcoal and
     // crossfades once when sampling lands. No glow.
     val artColour = DesignPrefs.titleCardArtColour && !isLive
+    // Accent Cards default: shared accent tokens only,
+    // zero Colour Engine work (Mohammed 2026-12-29).
+    val accentColour = DesignPrefs.titleCardAccent && !isLive
     // B3 single delivery: identity remembered (no
     // string build per recomposition), solved flow
     // remembered (no key string alloc per
@@ -265,10 +268,18 @@ fun ItemGridCard(
                 .fallbackPaletteForIdentity(identity)
         }
     }
-    val solvedFlow = remember(identity, colorSession) {
-        ColourEngine.solvedFlow(identity, colorSession)
+    // Solved-flow collection exists only in Art Colour
+    // mode: Accent/Classic default path creates no flow,
+    // no registration, no sampling, no geometry work.
+    var solvedPalette by remember(identity, colorSession) {
+        mutableStateOf<FeaturedPalette?>(null)
     }
-    val solvedPalette by solvedFlow.collectAsState()
+    if (artColour) {
+        LaunchedEffect(identity, colorSession) {
+            ColourEngine.solvedFlow(identity, colorSession)
+                .collect { solvedPalette = it }
+        }
+    }
     // Always coloured for Art Colour (solved,
     // assignment cache, or curated palette-v2
     // fallback): never charcoal.
@@ -383,6 +394,9 @@ fun ItemGridCard(
                     artBrush != null -> Modifier.background(
                         artBrush,
                     )
+                    accentColour -> Modifier.background(
+                        NovaColors.accentCardPanelBrush,
+                    )
                     dark && DesignPrefs.aurora ->
                         Modifier.background(NovaColors.auroraCardBrush(item.name))
                     dark -> Modifier.background(
@@ -395,6 +409,11 @@ fun ItemGridCard(
                 when {
                     artColors != null -> Modifier.border(
                         2.dp, artColors.outline, shape,
+                    )
+                    accentColour -> Modifier.border(
+                        1.5.dp,
+                        NovaColors.accentCardOutlineBrush,
+                        shape,
                     )
                     dark && DesignPrefs.aurora -> {
                         Modifier.border(1.dp, NovaColors.auroraRimBrush(item.name), shape)
@@ -651,7 +670,11 @@ fun ItemGridCard(
                     } else {
                         Text(
                             displayName,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (accentColour) {
+                                NovaColors.accentCardColors.title
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             style = if (isLive) {
                                 MaterialTheme.typography.titleSmall.copy(
                                     lineHeight = 17.sp,
@@ -683,8 +706,12 @@ fun ItemGridCard(
                         meta,
                         style = MaterialTheme.typography.bodySmall,
                         color = artColors?.meta
-                            ?: MaterialTheme.colorScheme
-                                .onSurfaceVariant,
+                            ?: if (accentColour) {
+                                NovaColors.accentCardColors.meta
+                            } else {
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

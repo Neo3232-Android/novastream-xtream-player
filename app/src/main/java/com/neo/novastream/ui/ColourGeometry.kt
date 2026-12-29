@@ -53,6 +53,10 @@ fun <T> ColourListEffect(
     columns: Int,
     identityOf: (T) -> String,
 ) {
+    // Accent Cards default / Classic: zero Colour
+    // Engine registration, geometry, solve or sampling
+    // work. Only Art Colour runs the engine.
+    if (!DesignPrefs.titleCardArtColour) return
     // Last registered generation for this call site:
     // source reference + session + columns. A new
     // session string (query/sort/category change)
@@ -100,6 +104,7 @@ fun ColourGridGeometryEffect(
     columns: Int,
     indexOffset: Int = 0,
 ) {
+    if (!DesignPrefs.titleCardArtColour) return
     LaunchedEffect(state, session, columns, indexOffset) {
         snapshotFlow {
             val visible = state.layoutInfo.visibleItemsInfo
@@ -132,6 +137,7 @@ fun ColourListGeometryEffect(
     columns: Int,
     indexOffset: Int = 0,
 ) {
+    if (!DesignPrefs.titleCardArtColour) return
     LaunchedEffect(state, session, columns, indexOffset) {
         snapshotFlow {
             val visible = state.layoutInfo.visibleItemsInfo
@@ -174,6 +180,7 @@ fun ColourGridGeometryEffectResolved(
     key: Any?,
     resolve: (key: Any?, layoutIndex: Int) -> ColourGeometryTarget?,
 ) {
+    if (!DesignPrefs.titleCardArtColour) return
     LaunchedEffect(state, key) {
         snapshotFlow {
             var signature = 0L

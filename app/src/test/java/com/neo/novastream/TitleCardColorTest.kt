@@ -43,26 +43,40 @@ class TitleCardColorTest {
             },
         )
 
-    @Test fun artColourIsNewDefaultAndClassicSticks() {
+    @Test fun accentIsNewDefaultMigrationSticks() {
         assertEquals(
-            TitleCardStyle.ART_COLOUR,
+            TitleCardStyle.ACCENT,
             AppSettings().titleCardStyle,
         )
-        // Older stored JSON without the field migrates
-        // once to the new default.
-        val migrated = Json { ignoreUnknownKeys = true }
-            .decodeFromString<AppSettings>("{}")
+        val json = com.neo.novastream.data.JsonUtil.json
+        // Old Art Colour default (schema 4, field omitted
+        // as then-default) migrates once to Accent.
+        val migrated = com.neo.novastream.data
+            .StoreRecovery.salvageSettings(
+                json, """{"schemaVersion":4}""",
+            )
         assertEquals(
-            TitleCardStyle.ART_COLOUR,
+            TitleCardStyle.ACCENT,
             migrated.titleCardStyle,
         )
-        // Explicit Classic choice is preserved.
-        val classic = Json { ignoreUnknownKeys = true }
-            .decodeFromString<AppSettings>(
-                """{"titleCardStyle":"CLASSIC"}""",
+        assertEquals(5, migrated.schemaVersion)
+        // Explicit Classic sticks through migration.
+        val classic = com.neo.novastream.data
+            .StoreRecovery.salvageSettings(
+                json,
+                """{"titleCardStyle":"CLASSIC","schemaVersion":4}""",
             )
         assertEquals(
             TitleCardStyle.CLASSIC, classic.titleCardStyle,
+        )
+        // Explicit Art Colour after migration sticks.
+        val art = com.neo.novastream.data
+            .StoreRecovery.salvageSettings(
+                json,
+                """{"titleCardStyle":"ART_COLOUR","schemaVersion":5}""",
+            )
+        assertEquals(
+            TitleCardStyle.ART_COLOUR, art.titleCardStyle,
         )
         assertEquals(
             "appearance",
@@ -72,6 +86,45 @@ class TitleCardColorTest {
             SettingsRegistry.SyncClass.GLOBAL,
             SettingsRegistry.classify("titleCardStyle"),
         )
+    }
+
+    @Test fun accentDefaultZeroColourEngineWork() {
+        // Default path gate: registration/geometry return
+        // before any engine call; cards collect solved
+        // flow and pass sampling callbacks only in Art
+        // Colour mode, so counters stay zero by
+        // construction in Accent/Classic.
+        fun src(path: String) = listOf(
+            java.io.File(path),
+            java.io.File("../$path"),
+            java.io.File("../../$path"),
+        ).first { it.exists() }.readText()
+        val geometry = src(
+            "app/src/main/java/com/neo/novastream/" +
+                "ui/ColourGeometry.kt",
+        )
+        assertEquals(
+            4,
+            geometry.split(
+                "if (!DesignPrefs.titleCardArtColour) return",
+            ).size - 1,
+        )
+        val cards = src(
+            "ui/src/main/java/com/neo/novastream/" +
+                "ui/ComponentsCards.kt",
+        )
+        assertTrue(cards.contains("if (artColour) {"))
+        assertTrue(
+            cards.contains(
+                "NovaColors.accentCardPanelBrush",
+            ),
+        )
+        assertEquals(0, ColourEngine.diagnostics.solveCount)
+        assertEquals(
+            0, ColourEngine.registrationsApplied.get(),
+        )
+        assertEquals(0, ColourEngine.persistCount.get())
+        assertEquals(0, ColourEngine.deliveryCount.get())
     }
 
     @Test fun sameTitleSameColourAcrossRecomposition() {

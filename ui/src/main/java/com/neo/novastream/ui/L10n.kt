@@ -702,6 +702,8 @@ object L10n {
         "Applies to Home Featured only. Animation v2 bounce stays the same." to "ينطبق على المميز في الرئيسية فقط. تبقى حركة Animation v2 كما هي.",
         "Title card style" to "نمط بطاقات العناوين",
         "Pick how title cards look everywhere." to "اختر شكل بطاقات العناوين في كل مكان.",
+        "Accent Cards" to "بطاقات بلون التمييز",
+        "Calm panels that follow your accent, no glow" to "لوحات هادئة تتبع لون التمييز، بدون توهج",
         "Art Colour Cards" to "بطاقات بألوان الملصق",
         "Poster colours on every title card, no glow" to "ألوان الملصق على كل بطاقة، بدون توهج",
         "Classic Cards" to "البطاقات الكلاسيكية",

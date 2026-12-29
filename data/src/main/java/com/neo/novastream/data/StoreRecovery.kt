@@ -263,6 +263,13 @@ object StoreRecovery {
     }
 
     /**
+     * Schema 5: Accent Cards becomes the title-card default
+     * (Mohammed 2026-12-29). The old Art Colour default
+     * (schema <= 4, stored omitted as the then-default)
+     * migrates once to Accent; explicit Classic sticks.
+     * After migration an explicit Art Colour choice is
+     * non-default, stored, and sticks at schema 5.
+     *
      * Schema 4: Deep Ocean Glow replaces the removed Midnight
      * Aurora as the default accent. Midnight (schema <= 3) and
      * the older indigo default (schema < 3) migrate once; an
@@ -286,7 +293,16 @@ object StoreRecovery {
                     settings.accent
                 else -> AppSettings.DEFAULT_ACCENT
             },
-            schemaVersion = settings.schemaVersion.coerceAtLeast(4),
+            titleCardStyle = if (
+                settings.schemaVersion < 5 &&
+                settings.titleCardStyle ==
+                    TitleCardStyle.ART_COLOUR
+            ) {
+                TitleCardStyle.ACCENT
+            } else {
+                settings.titleCardStyle
+            },
+            schemaVersion = settings.schemaVersion.coerceAtLeast(5),
         )
 
     fun salvageStringMap(json: Json, raw: String?): Map<String, String> {

@@ -1496,6 +1496,8 @@ internal fun SearchResultCard(
     val shape = RoundedCornerShape(16.dp)
     val artColour = DesignPrefs.titleCardArtColour &&
         item.type != ContentType.LIVE
+    val accentColour = DesignPrefs.titleCardAccent &&
+        item.type != ContentType.LIVE
     // B3 single delivery, same as ItemGridCard:
     // remembered identity/flow, solved flow only,
     // warm card gets no sampling callbacks.
@@ -1535,10 +1537,15 @@ internal fun SearchResultCard(
                 .fallbackPaletteForIdentity(identity)
         }
     }
-    val solvedFlow = remember(identity, colorSession) {
-        ColourEngine.solvedFlow(identity, colorSession)
+    var solvedPalette by remember(identity, colorSession) {
+        mutableStateOf<FeaturedPalette?>(null)
     }
-    val solvedPalette by solvedFlow.collectAsState()
+    if (artColour) {
+        LaunchedEffect(identity, colorSession) {
+            ColourEngine.solvedFlow(identity, colorSession)
+                .collect { solvedPalette = it }
+        }
+    }
     val artPalette = if (artColour) {
         solvedPalette ?: solvedAtEntry ?: fallbackPalette
     } else {
@@ -1614,13 +1621,22 @@ internal fun SearchResultCard(
             .fillMaxWidth()
             .cardMotion(index, interaction, item, 0.94f, animateEntrance)
             .then(
-                if (artColors != null) {
-                    Modifier
+                when {
+                    artColors != null -> Modifier
                         .clip(shape)
                         .background(artBrush!!)
                         .border(2.dp, artColors.outline, shape)
-                } else {
-                    Modifier
+                    accentColour -> Modifier
+                        .clip(shape)
+                        .background(
+                            NovaColors.accentCardPanelBrush,
+                        )
+                        .border(
+                            1.5.dp,
+                            NovaColors.accentCardOutlineBrush,
+                            shape,
+                        )
+                    else -> Modifier
                 },
             )
             .semantics {
@@ -1718,12 +1734,23 @@ internal fun SearchResultCard(
         } else {
             Text(
                 item.name,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (accentColour) {
+                    NovaColors.accentCardColors.title
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.height(40.dp),
+                modifier = Modifier.height(40.dp)
+                    .then(
+                        if (accentColour) {
+                            Modifier.padding(horizontal = 8.dp)
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
         val year = remember(item.releaseDate, item.name) {
@@ -1740,7 +1767,7 @@ internal fun SearchResultCard(
             modifier = Modifier
                 .height(20.dp)
                 .then(
-                    if (artColors != null) {
+                    if (artColors != null || accentColour) {
                         Modifier.padding(
                             start = 8.dp, end = 8.dp,
                             bottom = 8.dp,
@@ -1754,7 +1781,12 @@ internal fun SearchResultCard(
                 listOf(typeLabel, year).filter { it.isNotBlank() }
                     .joinToString(" · "),
                 color = artColors?.meta
-                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    ?: if (accentColour) {
+                        NovaColors.accentCardColors.meta
+                    } else {
+                        MaterialTheme.colorScheme
+                            .onSurfaceVariant
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
