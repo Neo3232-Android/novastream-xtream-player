@@ -2105,7 +2105,7 @@ fun HomeScreen(
                 val seeAllGridState =
                     androidx.compose.foundation.lazy.grid
                         .rememberLazyGridState()
-                    ColourListEffect(
+                ColourListEffect(
                     "home|seeall|" + title + "|" +
                         state.settings.gridColumns,
                     items.map { "${it.type}|${it.id}" },
