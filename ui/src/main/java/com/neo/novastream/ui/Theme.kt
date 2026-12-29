@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.ThemeMode
+import com.neo.novastream.data.TitleCardStyle
 
 /** Data-saver preference mirrored from settings (poster sizing, hero autoplay). */
 object DataSaverPrefs { var enabled: Boolean by mutableStateOf(false) }
@@ -54,6 +55,9 @@ object DesignPrefs {
     // true-black box and skips the nebula bitmap entirely, so the
     // backdrop is #000000 (pixels off), not artwork over black.
     var amoledBlack: Boolean by mutableStateOf(false)
+    // Title-card style mirror (Mohammed 2026-12-29):
+    // Art Colour default, Classic previous dark panel.
+    var titleCardArtColour: Boolean by mutableStateOf(true)
 }
 
 /** Global animation preference, mirrored from settings (read by components). */
@@ -970,6 +974,8 @@ fun NovaStreamTheme(settings: AppSettings, content: @Composable () -> Unit) {
     DataSaverPrefs.enabled = settings.dataSaver
     DesignPrefs.aurora = settings.designTheme != "Classic"
     DesignPrefs.nebulaSilk = settings.designTheme == "Nebula Silk"
+    DesignPrefs.titleCardArtColour =
+        settings.titleCardStyle == TitleCardStyle.ART_COLOUR
     val dark = when (settings.themeMode) {
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false

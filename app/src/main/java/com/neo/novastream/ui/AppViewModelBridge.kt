@@ -306,6 +306,7 @@ fun AppViewModel.diagnosticsExport(): String {
         settingsSummary = mapOf(
             "designTheme" to s.designTheme,
             "featuredCardStyle" to s.featuredCardStyle.name,
+            "titleCardStyle" to s.titleCardStyle.name,
             "themePack" to s.themePack,
             "accent" to s.accent,
             "streamFormat" to s.streamFormat.name,

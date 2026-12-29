@@ -106,6 +106,14 @@ object DataUiBridge : UiDataBridge {
     override fun markArtSuspect(item: StreamItem) =
         ArtRecordResolver.markSuspect(item)
 
+    override fun titleCardColor(key: String): String? =
+        TitleCardColors.resolved[key]
+
+    override fun saveTitleCardColor(
+        key: String,
+        value: String,
+    ) = TitleCardColors.save(key, value)
+
     // Badge/visible-art class offset 150 (v1.2.316).
     override suspend fun awaitBackgroundIdle() =
         BackgroundWorkGate.awaitIdleStrict(staggerMs = 150L)

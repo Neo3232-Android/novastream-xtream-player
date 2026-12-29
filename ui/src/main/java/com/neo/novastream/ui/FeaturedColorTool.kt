@@ -471,6 +471,107 @@ object FeaturedColorTool {
         )
     }
 
+
+    /** Title-card Full Art colours (Mohammed approved
+     *  preview 2026-12-29): stronger art panel, art
+     *  outline, readable Featured-mechanic gradient
+     *  title. No glow. Warm = plum/peach harmony,
+     *  grey = neutral charcoal. */
+    data class TitleCardColors(
+        val panel: List<Color>,
+        val outline: Color,
+        val titleFill: List<Color>,
+        val titleOutline: List<Color>,
+        val meta: Color,
+    )
+
+    fun titleCardColors(color: Color): TitleCardColors {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) {
+            return TitleCardColors(
+                panel = listOf(
+                    Color.hsl(0f, 0f, 0.22f),
+                    Color.hsl(0f, 0f, 0.12f),
+                ),
+                outline = Color.hsl(0f, 0f, 0.62f),
+                titleFill = listOf(
+                    Color.hsl(0f, 0f, 0.96f),
+                    Color.hsl(0f, 0f, 0.82f),
+                ),
+                titleOutline = listOf(
+                    Color.hsl(0f, 0f, 0.30f),
+                    Color.hsl(0f, 0f, 0.20f),
+                ),
+                meta = Color.hsl(0f, 0f, 0.82f),
+            )
+        }
+        val warm = isWarm(hsl.hue)
+        val panelHue = if (warm) {
+            warmPanelHue(hsl.hue) + 14f
+        } else {
+            hsl.hue
+        }
+        val titleHue = if (warm) {
+            warmPanelHue(hsl.hue) + 25f
+        } else {
+            hsl.hue
+        }
+        return TitleCardColors(
+            panel = listOf(
+                Color.hsl(panelHue, 0.78f, 0.30f),
+                Color.hsl(panelHue, 0.72f, 0.14f),
+            ),
+            outline = Color.hsl(panelHue, 0.85f, 0.62f),
+            titleFill = listOf(
+                Color.hsl(titleHue, 0.35f, 0.96f),
+                Color.hsl(titleHue, 0.65f, 0.82f),
+            ),
+            titleOutline = listOf(
+                Color.hsl(panelHue, 0.70f, 0.30f),
+                Color.hsl(panelHue, 0.70f, 0.20f),
+            ),
+            meta = Color.hsl(titleHue, 0.45f, 0.84f),
+        )
+    }
+
+    /** Rendered family for neighbour-distinct checks:
+     *  warm art renders plum, so plum is its family. */
+    fun renderedFamilyOf(color: Color): Int {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) return -1
+        val hue = if (isWarm(hsl.hue)) {
+            warmPanelHue(hsl.hue)
+        } else {
+            hsl.hue
+        }
+        return (hue / 30f).toInt() % 12
+    }
+
+    /** Encode assigned primary/secondary for the
+     *  persisted per-title cache (ARGB hex). */
+    fun encodePalette(
+        primary: Color,
+        secondary: Color?,
+    ): String {
+        fun hex(c: Color): String =
+            "%08x".format(c.value.toLong() ushr 32)
+        return hex(primary) + "," +
+            (secondary?.let { hex(it) } ?: "")
+    }
+
+    fun decodePalette(raw: String?): Pair<Color, Color?>? {
+        if (raw.isNullOrBlank()) return null
+        val parts = raw.split(",")
+        fun parse(s: String): Color? =
+            s.toLongOrNull(16)?.let {
+                Color((it shl 32).toULong())
+            }
+        val primary = parts.getOrNull(0)?.let { parse(it) }
+            ?: return null
+        return primary to parts.getOrNull(1)
+            ?.takeIf { it.isNotBlank() }?.let { parse(it) }
+    }
+
     /** 30-degree family bucket; duplicates are family
      * repeats, not just identical hues. */
     fun familyOf(color: Color): Int =

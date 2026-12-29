@@ -1,11 +1,12 @@
 package com.neo.novastream.ui
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +59,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -192,6 +195,47 @@ fun ItemGridCard(
     val displayName = remember(item.name, isLive) {
         if (isLive) cleanLiveChannelName(item.name) else item.name
     }
+    // Title-card Art Colour (Mohammed 2026-12-29):
+    // assigned once per title+poster, persisted,
+    // instant on scroll/back/tab from process cache;
+    // brand-new unseen starts neutral charcoal and
+    // crossfades once when sampling lands. No glow.
+    val artColour = DesignPrefs.titleCardArtColour && !isLive
+    val identity = "${item.type}|${item.id}"
+    var artPalette by remember(identity, artColour) {
+        mutableStateOf(
+            if (artColour) {
+                TitleCardColorAssignment.peek(identity)
+            } else {
+                null
+            },
+        )
+    }
+    val animatedPrimary by animateColorAsState(
+        targetValue = artPalette?.primary
+            ?: Color.hsl(0f, 0f, 0.13f),
+        animationSpec = tween(350),
+        label = "titleCardArtColour",
+    )
+    val artColors = if (artColour) {
+        remember(animatedPrimary) {
+            FeaturedColorTool.titleCardColors(animatedPrimary)
+        }
+    } else {
+        null
+    }
+    val onArtColor: ((FeaturedPalette, String) -> Unit)? =
+        if (artColour) {
+            { sampled, key ->
+                val assigned = TitleCardColorAssignment
+                    .assign(key, sampled)
+                if (artPalette != assigned) {
+                    artPalette = assigned
+                }
+            }
+        } else {
+            null
+        }
     val cardDescription = remember(
         item.name, item.type, badgeLabel, watched, isFavorite,
         L10n.arabic,
@@ -224,6 +268,9 @@ fun ItemGridCard(
             .clip(shape)
             .then(
                 when {
+                    artColors != null -> Modifier.background(
+                        Brush.verticalGradient(artColors.panel),
+                    )
                     dark && DesignPrefs.aurora ->
                         Modifier.background(NovaColors.auroraCardBrush(item.name))
                     dark -> Modifier.background(
@@ -233,14 +280,20 @@ fun ItemGridCard(
                 }
             )
             .then(
-                if (dark && DesignPrefs.aurora) {
-                    Modifier.border(1.dp, NovaColors.auroraRimBrush(item.name), shape)
-                } else {
-                    Modifier.border(
-                        1.dp,
-                        if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
-                        shape,
+                when {
+                    artColors != null -> Modifier.border(
+                        2.dp, artColors.outline, shape,
                     )
+                    dark && DesignPrefs.aurora -> {
+                        Modifier.border(1.dp, NovaColors.auroraRimBrush(item.name), shape)
+                    }
+                    else -> {
+                        Modifier.border(
+                            1.dp,
+                            if (dark) NovaColors.glassBorderSoft else NovaColors.lightOutlineVariant,
+                            shape,
+                        )
+                    }
                 }
             )
             .novaFocusRing(shape)
@@ -269,6 +322,8 @@ fun ItemGridCard(
                         slot = ArtSlot.POSTER_GRID,
                         title = displayName,
                         modifier = Modifier.fillMaxWidth(),
+                        onArtColor = onArtColor,
+                        artColorPersisted = artColour,
                     )
                 } else {
                     PosterImage(
@@ -279,6 +334,7 @@ fun ItemGridCard(
                         naturalAspect = naturalAspect && !isLive,
                         fallbackArt = !isLive,
                         fallbackItem = item,
+                        onArtColor = onArtColor,
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(
@@ -469,21 +525,36 @@ fun ItemGridCard(
                             )
                         }
                     }
-                    Text(
-                        displayName,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = if (isLive) {
-                            MaterialTheme.typography.titleSmall.copy(
-                                lineHeight = 17.sp,
-                            )
-                        } else {
-                            MaterialTheme.typography.titleSmall
-                        },
-                        fontWeight = FontWeight.Bold,
-                        maxLines = if (isLive) 3 else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
+                    if (artColors != null) {
+                        TitleGradientText(
+                            text = displayName,
+                            fillBrush = Brush.linearGradient(
+                                artColors.titleFill,
+                            ),
+                            outlineBrush = Brush.linearGradient(
+                                artColors.titleOutline,
+                            ),
+                            style = MaterialTheme.typography
+                                .titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Text(
+                            displayName,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = if (isLive) {
+                                MaterialTheme.typography.titleSmall.copy(
+                                    lineHeight = 17.sp,
+                                )
+                            } else {
+                                MaterialTheme.typography.titleSmall
+                            },
+                            fontWeight = FontWeight.Bold,
+                            maxLines = if (isLive) 3 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 val meta = remember(item.releaseDate, item.genre) {
                     listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
@@ -497,11 +568,13 @@ fun ItemGridCard(
                     modifier = Modifier.heightIn(min = 18.dp),
                 ) {
                     // IMDb chip lives in the meta row — never covering art.
-                    ImdbRatingBadge(item)
+                    ImdbRatingBadge(item, artOutline = artColors?.outline)
                     Text(
                         meta,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = artColors?.meta
+                            ?: MaterialTheme.colorScheme
+                                .onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -509,6 +582,49 @@ fun ItemGridCard(
                 }
             }
         }
+    }
+}
+
+/** Readable Featured-mechanic title: near-white art
+ *  gradient fill, thin darker gradient outline,
+ *  Arabic letter-spacing 0. Two lines, ellipsis. */
+@Composable
+fun TitleGradientText(
+    text: String,
+    fillBrush: Brush,
+    outlineBrush: Brush,
+    style: androidx.compose.ui.text.TextStyle,
+    modifier: Modifier = Modifier,
+    maxLines: Int = 2,
+) {
+    val safeStyle = style.arabicTrackingSafe(text)
+    Box(
+        modifier = modifier.clearAndSetSemantics {
+            contentDescription = text
+        },
+    ) {
+        Text(
+            text,
+            color = Color.Unspecified,
+            style = safeStyle.copy(
+                brush = outlineBrush,
+                drawStyle = Stroke(
+                    width = 1.6f,
+                    join = StrokeJoin.Round,
+                ),
+            ),
+            fontWeight = FontWeight.Bold,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text,
+            color = Color.Unspecified,
+            style = safeStyle.copy(brush = fillBrush),
+            fontWeight = FontWeight.Bold,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

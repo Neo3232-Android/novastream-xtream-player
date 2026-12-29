@@ -133,6 +133,7 @@ class Store(rawContext: Context) {
         val FILMOGRAPHY = stringPreferencesKey("filmography_v1")
         val TRAILER_CACHE = stringPreferencesKey("trailer_cache_v1")
         val CHANNEL_LOGOS = stringPreferencesKey("channel_logos_v1")
+        val TITLE_CARD_COLORS = stringPreferencesKey("title_card_colors_v1")
         // v2 (v1.2.119): v1 cached network failures as 30-day
         // misses, hiding real ratings; bump refetches displayed
         // titles (network failures no longer cache as misses).
@@ -716,6 +717,11 @@ class Store(rawContext: Context) {
 
     suspend fun saveChannelLogos(map: Map<String, String>) =
         saveStringMap(Keys.CHANNEL_LOGOS, map, 5000, cache = true, maxBytes = 2L * 1024 * 1024)
+
+    val titleCardColors: Flow<Map<String, String>> get() = stringMapFlow(Keys.TITLE_CARD_COLORS, cache = true)
+
+    suspend fun saveTitleCardColors(map: Map<String, String>) =
+        saveStringMap(Keys.TITLE_CARD_COLORS, map, 5000, cache = true, maxBytes = 2L * 1024 * 1024)
 
     // 20k cap (v1.2.122): rating prefetch caches Home + recent
     // catalog titles so chips are instant while scrolling; the

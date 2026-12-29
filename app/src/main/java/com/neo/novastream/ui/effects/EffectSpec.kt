@@ -90,25 +90,26 @@ object EffectPresets {
         val stops = normalizedEffectColors(colors)
         // Equal Light + Wider (Mohammed B 2026-12-29):
         // dark hues (light-stop perceived luminance below
-        // Digger pink #E58BB4) spread 22 -> 30dp with
+        // Digger pink #E58BB4) spread 22 -> 26dp (narrowed
+        // from 30dp at Mohammed request 2026-12-29) with
         // blur scaled proportionally (sharpness 1.1 ->
-        // 0.81); bright hues unchanged. Cached spec per
+        // 0.93); bright hues unchanged. Cached spec per
         // colour set, no per-frame work.
         val wide = perceivedLuminance(stops[0]) <
             perceivedLuminance(Color(0xFFE58BB4))
-        val spread = if (wide) 30f else 22f
+        val spread = if (wide) 26f else 22f
         return EffectSpec(
             colors = stops,
             cornerRadiusDp = 36f,
             spreadDp = spread,
-            bloomSpreadDp = if (wide) 38f else 30f,
+            bloomSpreadDp = if (wide) 33f else 30f,
             neighbourFadeDp = spread,
-            layerPadDp = if (wide) 56f else 48f,
+            layerPadDp = if (wide) 52f else 48f,
             idleAlphaMin = 0.82f,
             idleAlphaMax = 0.90f,
             innerPassAlphaFactor = 0.8f,
             innerPassSpreadFactor = 0.5f,
-            falloffSharpness = if (wide) 0.81f else 1.1f,
+            falloffSharpness = if (wide) 0.93f else 1.1f,
         )
     }
 

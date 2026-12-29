@@ -631,13 +631,22 @@ private fun featuredHueDistance(a: Float, b: Float): Float {
  */
 internal fun featuredUniqueAssignment(
     candidates: List<List<FeaturedColorCandidate>>,
+    // Pinned choices (Mohammed 2026-12-29): a shown
+    // card never recolours when a new title inserts
+    // or another palette samples; only unpinned
+    // titles search around the pinned colours.
+    forced: List<Int?> = emptyList(),
 ): Pair<List<Int>, List<Float>> {
     val n = candidates.size
     if (n == 0) return emptyList<Int>() to emptyList()
     val hues = candidates.map { options ->
         options.map { featuredArtHue(it.color) }
     }
-    if (n == 1) return listOf(0) to listOf(hues[0][0])
+    if (n == 1) {
+        val only = forced.getOrNull(0)
+            ?.coerceIn(0, candidates[0].lastIndex) ?: 0
+        return listOf(only) to listOf(hues[0][only])
+    }
     // Full circle now (red/orange/olive are real hues):
     // 30 degrees separates a typical six-title list.
     val separation = minOf(30f, 330f / n)
@@ -667,7 +676,15 @@ internal fun featuredUniqueAssignment(
             bestChoices = current.toList()
             return
         }
-        val order = candidates[i].indices.sortedBy { choice ->
+        val pinnedChoice = forced.getOrNull(i)
+            ?.takeIf { it in candidates[i].indices }
+        val order = (
+            if (pinnedChoice != null) {
+                listOf(pinnedChoice)
+            } else {
+                candidates[i].indices.toList()
+            }
+            ).sortedBy { choice ->
             rankCost(i, choice) + (0 until i).sumOf { j ->
                 pairCost(hues[j][current[j]], hues[i][choice])
                     .toDouble()
@@ -703,6 +720,7 @@ internal fun featuredUniqueAssignment(
 internal fun featuredSequencePalettes(
     items: List<StreamItem>,
     sampled: Map<String, FeaturedPalette>,
+    pins: Map<String, Color> = emptyMap(),
 ): List<FeaturedPalette> {
     if (items.isEmpty()) return emptyList()
     // Unsampled/Live: honest neutral charcoal until the
@@ -720,7 +738,19 @@ internal fun featuredSequencePalettes(
             listOf(FeaturedColorCandidate(charcoal, 0.45f))
         }
     }
-    val (choices, chosenHues) = featuredUniqueAssignment(candidates)
+    val forced = items.indices.map { i ->
+        val pin = pins["${items[i].type}_${items[i].id}"]
+            ?: return@map null
+        candidates[i].indexOfFirst { candidate ->
+            candidate.color == pin ||
+                featuredHueDistance(
+                    featuredArtHue(candidate.color),
+                    featuredArtHue(pin),
+                ) < 1f
+        }.takeIf { it >= 0 }
+    }
+    val (choices, chosenHues) =
+        featuredUniqueAssignment(candidates, forced)
     return items.indices.map { i ->
         val chosen = candidates[i][choices[i]]
         val chosenHue = chosenHues[i]
@@ -926,6 +956,33 @@ private object FeaturedColorCache {
 
     fun entry(itemsKey: String): Entry =
         entries.getOrPut(itemsKey) { Entry() }
+}
+
+/**
+ * Pinned Featured colours per title identity
+ * (Mohammed 2026-12-29): assigned once, never
+ * reshuffled by insertion/refresh/sample landing.
+ * Bounded; main-thread access only.
+ */
+internal object FeaturedAssignmentPins {
+    private val pins =
+        object : LinkedHashMap<String, Color>(64, 0.75f, true) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<String, Color>,
+            ) = size > 256
+        }
+
+    fun snapshot(): Map<String, Color> = pins.toMap()
+
+    fun pin(identity: String, color: Color) {
+        if (FeaturedColorTool.hslOf(color).saturation >=
+            0.07f
+        ) {
+            pins.putIfAbsent(identity, color)
+        }
+    }
+
+    fun clearForTest() = pins.clear()
 }
 
 /**
@@ -1299,10 +1356,21 @@ fun HeroCarousel(
                     return@collectLatest
                 }
                 kotlinx.coroutines.delay(90)
+                val pins = FeaturedAssignmentPins.snapshot()
                 val next = kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.Default,
                 ) {
-                    featuredSequencePalettes(items, sampled)
+                    featuredSequencePalettes(items, sampled, pins)
+                }
+                // Pin every sampled title's assigned colour
+                // once; later insertions search around it.
+                items.forEachIndexed { index, item ->
+                    val key = "${item.type}_${item.id}"
+                    if (sampled.containsKey(key)) {
+                        FeaturedAssignmentPins.pin(
+                            key, next[index].primary,
+                        )
+                    }
                 }
                 colorCache.assignedSampled = sampled
                 colorCache.assigned = next
@@ -1646,7 +1714,7 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
-                                onArtColor = { palette ->
+                                onArtColor = { palette, _ ->
                                     val key = "${item.type}_${item.id}"
                                     if (sampledPalettes[key] != palette) {
                                         sampledPalettes[key] = palette

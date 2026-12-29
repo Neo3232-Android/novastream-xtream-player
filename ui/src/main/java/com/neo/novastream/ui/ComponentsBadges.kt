@@ -170,7 +170,13 @@ fun OneRowShrinkText(
  * rating resolves. Server rating is never shown (v1.2.23).
  */
 @Composable
-fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
+fun ImdbRatingBadge(
+    item: StreamItem,
+    modifier: Modifier = Modifier,
+    // Title-card Art Colour: rating pill harmonized
+    // with the card outline, brand fill kept readable.
+    artOutline: Color? = null,
+) {
     if (item.type == ContentType.LIVE) return
     // Keys built once per card (v1.2.57): cacheKey() normalizes the
     // title; derivedStateOf x2 + an unconditional delay coroutine
@@ -232,6 +238,16 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             modifier = modifier
                 .clip(RoundedCornerShape(50))
                 .background(Color(0xFFF5C518))
+                .then(
+                    if (artOutline != null) {
+                        Modifier.border(
+                            1.dp, artOutline,
+                            RoundedCornerShape(50),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -260,12 +276,16 @@ fun ImdbRatingBadge(item: StreamItem, modifier: Modifier = Modifier) {
             modifier = modifier
                 .clip(RoundedCornerShape(50))
                 .background(Color(0xFF0D253F))
-                .border(1.dp, Color(0xFF01B4E4), RoundedCornerShape(50))
+                .border(
+                    1.dp,
+                    artOutline ?: Color(0xFF01B4E4),
+                    RoundedCornerShape(50),
+                )
                 .padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(L10n.t("TMDB"),
-                color = Color(0xFF01B4E4),
+                color = artOutline ?: Color(0xFF01B4E4),
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.ExtraBold,
                 maxLines = 1,

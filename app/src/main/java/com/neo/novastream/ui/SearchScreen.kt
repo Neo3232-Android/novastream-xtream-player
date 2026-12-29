@@ -7,6 +7,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -1444,10 +1445,49 @@ internal fun SearchResultCard(
     val interaction = remember { MutableInteractionSource() }
     val dark = LocalNovaDark.current
     val shape = RoundedCornerShape(16.dp)
+    val artColour = DesignPrefs.titleCardArtColour &&
+        item.type != ContentType.LIVE
+    val identity = "${item.type}|${item.id}"
+    var artPalette by remember(identity, artColour) {
+        mutableStateOf(
+            if (artColour) {
+                TitleCardColorAssignment.peek(identity)
+            } else {
+                null
+            },
+        )
+    }
+    val animatedPrimary by animateColorAsState(
+        targetValue = artPalette?.primary
+            ?: Color.hsl(0f, 0f, 0.13f),
+        animationSpec = tween(350),
+        label = "searchTitleCardArtColour",
+    )
+    val artColors = if (artColour) {
+        remember(animatedPrimary) {
+            FeaturedColorTool.titleCardColors(animatedPrimary)
+        }
+    } else {
+        null
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .cardMotion(index, interaction, item, 0.94f, animateEntrance)
+            .then(
+                if (artColors != null) {
+                    Modifier
+                        .clip(shape)
+                        .background(
+                            Brush.verticalGradient(
+                                artColors.panel,
+                            ),
+                        )
+                        .border(2.dp, artColors.outline, shape)
+                } else {
+                    Modifier
+                },
+            )
             .semantics {
                 contentDescription = item.name
                 role = Role.Button
@@ -1480,6 +1520,19 @@ internal fun SearchResultCard(
                 title = item.name,
                 reserveAspect = false,
                 modifier = Modifier.fillMaxSize(),
+                onArtColor = if (artColour) {
+                    { sampled, key ->
+                        val assigned =
+                            TitleCardColorAssignment
+                                .assign(key, sampled)
+                        if (artPalette != assigned) {
+                            artPalette = assigned
+                        }
+                    }
+                } else {
+                    null
+                },
+                artColorPersisted = artColour,
             )
             Column(
                 modifier = Modifier
@@ -1527,15 +1580,31 @@ internal fun SearchResultCard(
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(
-            item.name,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.height(40.dp),
-        )
+        if (artColors != null) {
+            TitleGradientText(
+                text = item.name,
+                fillBrush = Brush.linearGradient(
+                    artColors.titleFill,
+                ),
+                outlineBrush = Brush.linearGradient(
+                    artColors.titleOutline,
+                ),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier
+                    .height(40.dp)
+                    .padding(horizontal = 8.dp),
+            )
+        } else {
+            Text(
+                item.name,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.height(40.dp),
+            )
+        }
         val year = remember(item.releaseDate, item.name) {
             CatalogQuery.yearOf(item)?.toString().orEmpty()
         }
@@ -1547,12 +1616,24 @@ internal fun SearchResultCard(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.height(20.dp),
+            modifier = Modifier
+                .height(20.dp)
+                .then(
+                    if (artColors != null) {
+                        Modifier.padding(
+                            start = 8.dp, end = 8.dp,
+                            bottom = 8.dp,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             Text(
                 listOf(typeLabel, year).filter { it.isNotBlank() }
                     .joinToString(" · "),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = artColors?.meta
+                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1563,7 +1644,7 @@ internal fun SearchResultCard(
                 // yellow blob with wrapped letters (v1.2.146).
                 modifier = Modifier.weight(1f, fill = false),
             )
-            ImdbRatingBadge(item)
+            ImdbRatingBadge(item, artOutline = artColors?.outline)
         }
     }
 }

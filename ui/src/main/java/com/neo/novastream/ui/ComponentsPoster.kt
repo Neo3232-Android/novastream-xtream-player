@@ -272,6 +272,7 @@ fun PosterImage(
     fallbackArt: Boolean = false,
     fallbackItem: StreamItem? = null,
     providerArtTrusted: Boolean = true,
+    onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var failedUrls by remember(url, title, fallbackItem) {
@@ -392,6 +393,32 @@ fun PosterImage(
     var loadedCover by remember(identityKey) {
         mutableStateOf(false)
     }
+    val colorScope = rememberCoroutineScope()
+    val sampledColorKey = remember(identityKey) {
+        arrayOfNulls<String>(1)
+    }
+    // Persisted title-card colour first (instant).
+    if (onArtColor != null && !isLive && fallbackItem != null) {
+        LaunchedEffect(effectiveUrl) {
+            if (effectiveUrl.isNotBlank()) {
+                val key = titleCardColorKey(
+                    fallbackItem, effectiveUrl,
+                )
+                val decoded = FeaturedColorTool.decodePalette(
+                    UiData.bridge.titleCardColor(key),
+                )
+                if (decoded != null) {
+                    sampledColorKey[0] = effectiveUrl
+                    onArtColor(
+                        FeaturedPalette(
+                            decoded.first, decoded.second,
+                        ),
+                        key,
+                    )
+                }
+            }
+        }
+    }
     Box(
         modifier = modifier
             .then(
@@ -455,6 +482,36 @@ fun PosterImage(
                     }
                 },
                 onSuccess = { result ->
+                    // Sample the already-loaded small poster;
+                    // no extra download. Off Main, bounded
+                    // inside featuredArtColor.
+                    if (onArtColor != null && !isLive &&
+                        fallbackItem != null &&
+                        sampledColorKey[0] != effectiveUrl
+                    ) {
+                        val bitmap = (result.result.image as?
+                            coil3.BitmapImage)?.bitmap
+                        if (bitmap != null) {
+                            sampledColorKey[0] = effectiveUrl
+                            val item = fallbackItem
+                            val urlKey = effectiveUrl
+                            colorScope.launch {
+                                val color = withContext(
+                                    Dispatchers.Default,
+                                ) {
+                                    featuredArtColor(urlKey, bitmap)
+                                }
+                                if (color != null) {
+                                    onArtColor(
+                                        color,
+                                        titleCardColorKey(
+                                            item, urlKey,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
                     val size = result.painter.intrinsicSize
                     if (!isLive && size.width > 0 &&
                         size.height > 0 && size.width.isFinite() &&
@@ -556,7 +613,10 @@ fun ArtImage(
     // box aspect (Mohammed screenshot 2026-12-27).
     cropArt: Boolean = false,
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)? = null,
-    onArtColor: ((FeaturedPalette) -> Unit)? = null,
+    onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
+    // Title cards: deliver persisted assigned colour
+    // before bitmap sampling (instant/stable).
+    artColorPersisted: Boolean = false,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -591,6 +651,7 @@ fun ArtImage(
         cropAllArt = cropArt,
         onWideArtChanged = onWideArtChanged,
         onArtColor = onArtColor,
+        artColorPersisted = artColorPersisted,
     )
 }
 
@@ -642,7 +703,8 @@ private fun ArtDecisionImage(
     cropWideArt: Boolean,
     cropAllArt: Boolean,
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)?,
-    onArtColor: ((FeaturedPalette) -> Unit)?,
+    onArtColor: ((FeaturedPalette, String) -> Unit)?,
+    artColorPersisted: Boolean = false,
 ) {
     val slot = live.slot
     // Frozen per entry + slot; quality/Arabic copies of one
@@ -709,6 +771,24 @@ private fun ArtDecisionImage(
     }
     val sampledColorInFlight = remember(freezeKey, slot) {
         arrayOfNulls<String>(1)
+    }
+    // Accurate+instant: persisted assigned colour for
+    // this title+poster identity paints before any
+    // sampling; sampling then never recolours it.
+    if (onArtColor != null && artColorPersisted) {
+        LaunchedEffect(decision.cacheKey) {
+            val key = titleCardColorKey(item, decision.cacheKey)
+            val decoded = FeaturedColorTool.decodePalette(
+                UiData.bridge.titleCardColor(key),
+            )
+            if (decoded != null) {
+                sampledColorKey[0] = decision.cacheKey
+                onArtColor(
+                    FeaturedPalette(decoded.first, decoded.second),
+                    key,
+                )
+            }
+        }
     }
     val request = remember(decision.cacheKey, decode) {
         if (decision.url.isBlank()) null else artImageRequest(
@@ -794,9 +874,17 @@ private fun ArtDecisionImage(
                                         if (color != null) break
                                         if (attempt < 2) delay(250)
                                     }
+                                    // Grey/banned-only art: neutral
+                                    // is final for this entry; do
+                                    // not re-sample on recompose.
+                                    sampledColorKey[0] = key
                                     if (color != null) {
-                                        sampledColorKey[0] = key
-                                        onArtColor(color)
+                                        onArtColor(
+                                            color,
+                                            titleCardColorKey(
+                                                item, key,
+                                            ),
+                                        )
                                     }
                                 } finally {
                                     if (sampledColorInFlight[0] == key) {
@@ -853,6 +941,116 @@ data class FeaturedPalette(
     ),
 )
 
+/** Persisted title-card colour key: title identity +
+ *  poster identity. Art identity change = new key =
+ *  re-sample; same poster never recolours. */
+fun titleCardColorKey(item: StreamItem, artKey: String): String =
+    "${item.type}|${item.id}|${artKey.hashCode()}"
+
+/**
+ * Stable neighbour-distinct title-card assignment
+ * (Mohammed 2026-12-29): assigned once per
+ * title+poster identity, persisted, never reshuffled
+ * by scroll/back/tab/refresh/list insertion. A new
+ * title spends a next-best REAL art colour only to
+ * avoid the families of the last few assigned cards;
+ * shown cards never change. Bounded memory.
+ */
+object TitleCardColorAssignment {
+    private const val MAX = 512
+    private const val RECENT = 8
+    private val byKey =
+        object : LinkedHashMap<String, FeaturedPalette>(
+            64, 0.75f, true,
+        ) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<
+                    String, FeaturedPalette,
+                >,
+            ) = size > MAX
+        }
+    private val byIdentity =
+        object : LinkedHashMap<String, FeaturedPalette>(
+            64, 0.75f, true,
+        ) {
+            override fun removeEldestEntry(
+                e: MutableMap.MutableEntry<
+                    String, FeaturedPalette,
+                >,
+            ) = size > MAX
+        }
+    private val recentFamilies = ArrayDeque<Int>()
+
+    @Synchronized
+    fun peek(identity: String): FeaturedPalette? =
+        byIdentity[identity]
+
+    @Synchronized
+    fun assign(
+        key: String,
+        sampled: FeaturedPalette,
+    ): FeaturedPalette {
+        byKey[key]?.let { return it }
+        val identity = key.substringBeforeLast('|')
+        val sanitized = FeaturedColorTool.sanitize(
+            sampled.candidates,
+        )
+        // Yellow-dominant art (Seniors) spends its
+        // strongest non-yellow real family (blue
+        // secondary) instead of mustard; warm orange
+        // below hue 40 keeps the plum treatment.
+        val nonYellow = sanitized.filter {
+            val hsl = FeaturedColorTool.hslOf(it.color)
+            hsl.hue !in 40f..58f || hsl.saturation < 0.07f
+        }
+        val clean = nonYellow.ifEmpty { sanitized }
+        val options = clean.ifEmpty {
+            listOf(
+                FeaturedColorCandidate(sampled.primary, 1f),
+            )
+        }
+        val chosen = options.firstOrNull {
+            FeaturedColorTool.renderedFamilyOf(it.color) !in
+                recentFamilies
+        } ?: options.first()
+        val secondary = sampled.secondary?.takeIf {
+            FeaturedColorTool.isAllowedCandidate(it)
+        } ?: options.firstOrNull {
+            it.color != chosen.color
+        }?.color
+        val assigned = FeaturedPalette(
+            primary = chosen.color,
+            secondary = secondary,
+            candidates = options,
+        )
+        byKey[key] = assigned
+        byIdentity[identity] = assigned
+        val family = FeaturedColorTool
+            .renderedFamilyOf(chosen.color)
+        if (family >= 0) {
+            recentFamilies.remove(family)
+            recentFamilies.addLast(family)
+            while (recentFamilies.size > RECENT) {
+                recentFamilies.removeFirst()
+            }
+        }
+        UiData.bridge.saveTitleCardColor(
+            key,
+            FeaturedColorTool.encodePalette(
+                assigned.primary, assigned.secondary,
+            ),
+        )
+        return assigned
+    }
+
+    @Synchronized
+    fun clearForTest() {
+        byKey.clear()
+        byIdentity.clear()
+        recentFamilies.clear()
+    }
+}
+
 /** Bounded per-title cache of sampled Featured palettes. */
 private val featuredArtColors =
     java.util.Collections.synchronizedMap(
@@ -883,7 +1081,32 @@ private val featuredArtColors =
  * deterministic title-hue fallback. Cached by art cache
  * key (per title), so swiping back never re-samples.
  */
+private val artColorSamplingGate =
+    java.util.concurrent.Semaphore(2)
+
 internal fun featuredArtColor(
+    key: String,
+    bitmap: android.graphics.Bitmap,
+): FeaturedPalette? {
+    featuredArtColors[key + "|dom4"]?.let { return it }
+    // Bounded concurrency (Mohammed smart+fast): at
+    // most two poster samples at once, off Main; a
+    // timed-out caller retries, posters always win.
+    if (!artColorSamplingGate.tryAcquire(
+            1500,
+            java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
+    ) {
+        return null
+    }
+    try {
+        return featuredArtColorLocked(key, bitmap)
+    } finally {
+        artColorSamplingGate.release()
+    }
+}
+
+private fun featuredArtColorLocked(
     key: String,
     bitmap: android.graphics.Bitmap,
 ): FeaturedPalette? {

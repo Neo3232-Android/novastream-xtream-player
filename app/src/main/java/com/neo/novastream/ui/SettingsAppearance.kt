@@ -46,6 +46,7 @@ import com.neo.novastream.data.StartSection
 import com.neo.novastream.data.MediumLater
 import com.neo.novastream.data.ThemeMode
 import com.neo.novastream.data.FeaturedCardStyle
+import com.neo.novastream.data.TitleCardStyle
 import kotlinx.coroutines.delay
 
 @Composable
@@ -95,6 +96,26 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Text(
+            L10n.t("Title card style"),
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+        )
+        Text(
+            L10n.t("Pick how title cards look everywhere."),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TitleCardStyle.entries.forEach { style ->
+            TitleCardStyleRow(
+                style = style,
+                selected = settings.titleCardStyle == style,
+            ) {
+                vm.updateSettings {
+                    it.copy(titleCardStyle = style)
+                }
+            }
+        }
         HorizontalDivider(
             color = NovaColors.Violet.copy(alpha = 0.22f),
         )
@@ -355,6 +376,154 @@ internal fun SettingsAppearanceGroup(vm: AppViewModel, settings: AppSettings, re
     }
 }
 
+
+@Composable
+private fun TitleCardStyleRow(
+    style: TitleCardStyle,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val art = style == TitleCardStyle.ART_COLOUR
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                if (selected) {
+                    NovaColors.Violet.copy(alpha = 0.16f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                        .copy(alpha = 0.35f)
+                },
+            )
+            .border(
+                if (selected) 1.6.dp else 1.dp,
+                if (selected) {
+                    NovaColors.Magenta
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                },
+                RoundedCornerShape(24.dp),
+            )
+            .selectable(selected = selected, role = Role.RadioButton) {
+                onClick()
+            }
+            .padding(horizontal = 11.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Mini Full Art card: art panel + outline, no glow;
+        // Classic keeps the dark panel + accent outline.
+        Column(
+            modifier = Modifier
+                .width(64.dp)
+                .height(74.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (art) {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF7F1D1D),
+                                Color(0xFF450A0A),
+                            ),
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF11162B),
+                                Color(0xFF11162B),
+                            ),
+                        )
+                    },
+                )
+                .border(
+                    if (art) 2.dp else 1.dp,
+                    if (art) {
+                        Color(0xFFF87171)
+                    } else {
+                        NovaColors.Cyan
+                    },
+                    RoundedCornerShape(12.dp),
+                ),
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(38.dp)
+                    .background(Color(0xFF991B1B)),
+            )
+            Column(Modifier.padding(7.dp)) {
+                Box(
+                    Modifier.width(40.dp).height(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (art) {
+                                Color(0xFFFECDD3)
+                            } else {
+                                Color.White
+                            },
+                        ),
+                )
+                SpacerHeight(5.dp)
+                Box(
+                    Modifier.width(24.dp).height(9.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFF5C518)),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                L10n.t(
+                    if (art) {
+                        "Art Colour Cards"
+                    } else {
+                        "Classic Cards"
+                    },
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight =
+                    androidx.compose.ui.text.font.FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            FeaturedStyleSubtitle(
+                L10n.t(
+                    if (art) {
+                        "Poster colours on every title card, no glow"
+                    } else {
+                        "Dark panels, accent outline"
+                    },
+                ),
+            )
+            if (art) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(NovaColors.Magenta)
+                        .padding(
+                            horizontal = 10.dp, vertical = 3.dp,
+                        ),
+                ) {
+                    Text(
+                        L10n.t("Default").uppercase(),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight =
+                            androidx.compose.ui.text.font
+                                .FontWeight.ExtraBold,
+                    )
+                }
+            }
+        }
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            modifier = Modifier.size(44.dp),
+        )
+    }
+}
 
 @Composable
 private fun FeaturedStyleRow(

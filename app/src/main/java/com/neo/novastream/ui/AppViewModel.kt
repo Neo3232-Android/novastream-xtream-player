@@ -1629,6 +1629,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ChannelLogos.resolved.snapshotMap(),
             )
         }
+        // Title-card colours load immediately (like
+        // ratings) so cached cards paint exact colour
+        // first frame on reopen, never neutral->colour.
+        com.neo.novastream.data.TitleCardColors.persist =
+            debouncedPersistLazy {
+                metadataRepository.saveTitleCardColors(
+                    com.neo.novastream.data.TitleCardColors
+                        .resolved.snapshotMap(),
+                )
+            }
+        viewModelScope.launch {
+            com.neo.novastream.data.TitleCardColors.loadCached(
+                metadataRepository.titleCardColors.first(),
+            )
+        }
         ImdbRatings.persist = debouncedPersistLazy {
             metadataRepository.saveImdbRatings(
                 ImdbRatings.resolved.snapshotMap(),

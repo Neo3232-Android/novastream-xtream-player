@@ -63,6 +63,13 @@ interface UiDataBridge {
     fun requestArtRecord(item: StreamItem, urgent: Boolean = false)
     fun markArtSuspect(item: StreamItem)
 
+    // Persisted title-card art colour (Mohammed
+    // 2026-12-29): assigned once per title+poster
+    // identity, instant/stable on reopen/scroll/tab.
+    // Value is an opaque encoded palette from :ui.
+    fun titleCardColor(key: String): String? = null
+    fun saveTitleCardColor(key: String, value: String) = Unit
+
     // Background-work gate (scroll/poster idle)
     suspend fun awaitBackgroundIdle()
     suspend fun awaitNotScrolling()

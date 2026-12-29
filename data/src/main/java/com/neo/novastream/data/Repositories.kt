@@ -261,6 +261,7 @@ interface MetadataRepository {
     val filmography: Flow<Map<String, FilmographyCacheEntry>>
     val trailerCache: Flow<Map<String, String>>
     val channelLogos: Flow<Map<String, String>>
+    val titleCardColors: Flow<Map<String, String>>
     val imdbRatings: Flow<Map<String, String>>
     val tmdbRatings: Flow<Map<String, String>>
     val skipSegments: Flow<Map<String, String>>
@@ -274,6 +275,7 @@ interface MetadataRepository {
     suspend fun saveFilmography(map: Map<String, FilmographyCacheEntry>)
     suspend fun saveTrailerCache(map: Map<String, String>)
     suspend fun saveChannelLogos(map: Map<String, String>)
+    suspend fun saveTitleCardColors(map: Map<String, String>)
     suspend fun saveImdbRatings(map: Map<String, String>)
     suspend fun saveTmdbRatings(map: Map<String, String>)
     suspend fun saveSkipSegments(map: Map<String, String>)
@@ -298,6 +300,8 @@ class DefaultMetadataRepository(
         get() = store.trailerCache
     override val channelLogos: Flow<Map<String, String>>
         get() = store.channelLogos
+    override val titleCardColors: Flow<Map<String, String>>
+        get() = store.titleCardColors
     override val imdbRatings: Flow<Map<String, String>>
         get() = store.imdbRatings
     override val tmdbRatings: Flow<Map<String, String>>
@@ -327,6 +331,9 @@ class DefaultMetadataRepository(
 
     override suspend fun saveChannelLogos(map: Map<String, String>) =
         store.saveChannelLogos(map)
+
+    override suspend fun saveTitleCardColors(map: Map<String, String>) =
+        store.saveTitleCardColors(map)
 
     override suspend fun saveImdbRatings(map: Map<String, String>) =
         store.saveImdbRatings(map)

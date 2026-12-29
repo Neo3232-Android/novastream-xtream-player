@@ -82,7 +82,7 @@ class FeaturedGlowTest {
             )
         assertEquals(0.90f, spec.idleAlphaMax, 0.001f)
         // Grey is a dark hue: Equal Light + Wider spread.
-        assertEquals(30f, spec.spreadDp, 0.001f)
+        assertEquals(26f, spec.spreadDp, 0.001f)
         // Vertical reach equals sideways: all around.
         assertEquals(
             spec.spreadDp,
@@ -92,7 +92,7 @@ class FeaturedGlowTest {
         )
         assertEquals(0.8f, spec.innerPassAlphaFactor, 0.001f)
         assertEquals(0.5f, spec.innerPassSpreadFactor, 0.001f)
-        assertEquals(0.81f, spec.falloffSharpness, 0.001f)
+        assertEquals(0.93f, spec.falloffSharpness, 0.001f)
         // Grey two-colour palette still padded to 3 stops.
         assertEquals(3, spec.safeColors.size)
         // Two-pass falloff: strong at edge, zero at reach.
@@ -111,7 +111,7 @@ class FeaturedGlowTest {
     fun `equal light wider - dark hues spread bright unchanged`() {
         val presets = com.neo.novastream.ui.effects.EffectPresets
         // Dark blue light stop: perceived luminance below
-        // Digger pink -> wider 30dp, blur scaled.
+        // Digger pink -> wider 26dp (narrowed from 30), blur scaled.
         val blue = presets.strongArtBleed(
             listOf(
                 androidx.compose.ui.graphics.Color.hsl(
@@ -122,9 +122,9 @@ class FeaturedGlowTest {
                 ),
             ),
         )
-        assertEquals(30f, blue.spreadDp, 0.001f)
-        assertEquals(0.81f, blue.falloffSharpness, 0.001f)
-        assertEquals(30f, blue.neighbourFadeDp, 0.001f)
+        assertEquals(26f, blue.spreadDp, 0.001f)
+        assertEquals(0.93f, blue.falloffSharpness, 0.001f)
+        assertEquals(26f, blue.neighbourFadeDp, 0.001f)
         // Digger pink itself: bright, unchanged 22dp.
         val pink = presets.strongArtBleed(
             listOf(
