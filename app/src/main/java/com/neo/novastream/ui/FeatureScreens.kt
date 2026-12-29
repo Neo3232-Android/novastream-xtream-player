@@ -2,6 +2,8 @@ package com.neo.novastream.ui
 
 
 import androidx.biometric.BiometricManager
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,6 +49,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -67,6 +70,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +128,177 @@ private fun OverlayHeader(title: String, onBack: () -> Unit) {
 
 /** My List — the heart list (merged with favorites v1.2.8). */
 
+
+/**
+ * Actor filter pill picker (Mohammed, 2026-12-29): expanding
+ * grows ONE connected surface attached to the pill — same
+ * border, background and shared edge, no gap and no floating
+ * box. Only the outer corners are rounded; a divider inside
+ * separates the header from its options.
+ */
+@Composable
+private fun ActorConnectedPicker(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedId: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dark = LocalNovaDark.current
+    val shape = if (expanded) {
+        RoundedCornerShape(24.dp)
+    } else {
+        RoundedCornerShape(50)
+    }
+    val chevron by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = AnimationPrefs.springSpec(),
+        label = "actorPickerChevron",
+    )
+    val selectedLabel = options.firstOrNull { it.first == selectedId }
+        ?.second ?: options.first().second
+    Column(
+        modifier = modifier
+            .animateContentSize(
+                animationSpec = AnimationPrefs.springSpec(),
+            )
+            .clip(shape)
+            .background(
+                if (dark) {
+                    NovaColors.InkCardSoft.copy(alpha = 0.96f)
+                } else {
+                    NovaColors.lightSurface
+                },
+            )
+            .border(
+                1.dp,
+                NovaColors.auroraGlowColor.copy(alpha = 0.85f),
+                shape,
+            ),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (expanded) {
+                        Modifier.background(
+                            NovaColors.accentGradientContrastSafe,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable { onToggle() }
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text(
+                "${L10n.t(title)}: ${L10n.t(selectedLabel)}",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (expanded || dark) {
+                    NovaColors.TextPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = if (expanded || dark) {
+                    NovaColors.TextPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer { rotationZ = chevron },
+            )
+        }
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        NovaColors.auroraGlowColor.copy(alpha = 0.45f),
+                    ),
+            )
+            options.forEachIndexed { index, (id, label) ->
+                val selected = id == selectedId
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .then(
+                            if (selected) {
+                                Modifier.background(
+                                    NovaColors
+                                        .accentGradientContrastSafe,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable { onSelect(id) }
+                        .heightIn(min = 44.dp)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        L10n.t(label),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = if (selected) {
+                            FontWeight.Bold
+                        } else {
+                            FontWeight.Normal
+                        },
+                        color = if (selected || dark) {
+                            NovaColors.TextPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (selected) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = NovaColors.auroraGlowColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (index < options.lastIndex) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp)
+                            .height(1.dp)
+                            .background(
+                                if (dark) {
+                                    NovaColors.packOutlineVariant
+                                } else {
+                                    NovaColors.lightOutlineVariant
+                                },
+                            ),
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
+}
+
 /**
  * Actor/director page: photo header + their titles on this server, from
  * the persisted cast index plus catalog items whose known metadata names
@@ -142,6 +317,7 @@ fun ActorScreen(
     var sortMode by remember(person.name) { mutableStateOf("match") }
     var typeFilter by remember(person.name) { mutableStateOf("all") }
     var visibleCount by remember(person.name) { mutableIntStateOf(90) }
+    var openPicker by remember(person.name) { mutableStateOf<String?>(null) }
     val catalog = state.catalog
     val hideAdult = adultHidden(state)
     // Hot metadata slice collected at this leaf only.
@@ -405,34 +581,52 @@ fun ActorScreen(
                         Row(
                             horizontalArrangement =
                                 Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.horizontalScroll(
-                                rememberScrollState(),
-                            ),
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            listOf(
-                                "all" to "All",
-                                "movie" to "Movies",
-                                "series" to "Series",
-                            ).forEach { (id, label) ->
-                                NovaChip(label, typeFilter == id) {
+                            ActorConnectedPicker(
+                                title = "Type",
+                                options = listOf(
+                                    "all" to "All",
+                                    "movie" to "Movies",
+                                    "series" to "Series",
+                                ),
+                                selectedId = typeFilter,
+                                expanded = openPicker == "type",
+                                onToggle = {
+                                    openPicker =
+                                        if (openPicker == "type") null
+                                        else "type"
+                                },
+                                onSelect = { id ->
                                     typeFilter = id
                                     visibleCount = 90
-                                }
-                            }
-                            listOf(
-                                "match" to "Best match",
-                                "az" to "A–Z",
-                                "year" to "Newest",
-                                "rating" to "Top rated",
-                            ).forEach { (id, label) ->
-                                NovaChip(
-                                    "Sort: $label",
-                                    sortMode == id,
-                                ) {
+                                    openPicker = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ActorConnectedPicker(
+                                title = "Sort",
+                                options = listOf(
+                                    "match" to "Best match",
+                                    "az" to "A–Z",
+                                    "year" to "Newest",
+                                    "rating" to "Top rated",
+                                ),
+                                selectedId = sortMode,
+                                expanded = openPicker == "sort",
+                                onToggle = {
+                                    openPicker =
+                                        if (openPicker == "sort") null
+                                        else "sort"
+                                },
+                                onSelect = { id ->
                                     sortMode = id
                                     visibleCount = 90
-                                }
-                            }
+                                    openPicker = null
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
