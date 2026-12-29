@@ -994,6 +994,10 @@ object L10n {
         "Plays through your phone so your server login never reaches the TV. Keep Streamora open while casting." to "يُشغّل عبر هاتفك حتى لا تصل بيانات دخول خادمك إلى التلفاز أبدًا. أبقِ Streamora مفتوحًا أثناء البث.",
         "Couldn't check for updates (offline?)" to "تعذّر التحقق من التحديثات (غير متصل؟)",
         "You're on the latest version" to "أنت على أحدث إصدار",
+        "Couldn't reach the update server (network name lookup failed)" to "تعذّر الوصول إلى خادم التحديثات (فشل البحث عن اسم الشبكة)",
+        "Update check failed (secure connection error)" to "فشل التحقق من التحديثات (خطأ في الاتصال الآمن)",
+        "Update check timed out — try again" to "انتهت مهلة التحقق من التحديثات — حاول مجددًا",
+        "Update information was unreadable — try again later" to "كانت معلومات التحديث غير قابلة للقراءة — حاول لاحقًا",
         "Downloading…" to "جارٍ التنزيل…",
         "Download failed — check connection and try again" to "فشل التنزيل — تحقق من الاتصال وحاول مجددًا",
         "Allow Streamora to install updates, then tap Update again" to "اسمح لـ Streamora بتثبيت التحديثات، ثم اضغط تحديث مجددًا",
@@ -1720,6 +1724,12 @@ object L10n {
         Regex("""^Sending to (.+)…$""").matchEntire(text)?.let {
             return "جارٍ الإرسال إلى ${it.groupValues[1]}…"
         }
+
+        Regex("""^Update server error \((\d+)\) — try again later$""")
+            .matchEntire(text)?.let {
+                return "خطأ في خادم التحديثات (" +
+                    digits(it.groupValues[1]) + ") — حاول لاحقًا"
+            }
 
         Regex("""^GitHub rate limit — try again in ~(\d+) min$""")
             .matchEntire(text)?.let {

@@ -6,6 +6,9 @@ import com.neo.novastream.data.Updater
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Test
 
 class UpdaterTest {
@@ -150,5 +153,91 @@ class UpdaterTest {
             assertEquals(ranges[i - 1].last + 1, ranges[i].first)
         }
         assertEquals(1, Updater.segmentRanges(100L, 1).size)
+    }
+
+    @Test
+    fun manifestParseAndMalformed() {
+        val body = """{"releases":[{"version":"1.2.367","tag":"v1.2.367",
+          "title":"Streamora v1.2.367","notes":"- fix",
+          "apkUrl":"https://github.com/Neo3232-Android/streamora-downloads/releases/download/v1.2.367/Streamora.apk",
+          "apkSize":123,"apkDigest":"sha256:abc",
+          "publishedAt":"2026-12-29T00:00:00Z"}]}"""
+        val parsed = Updater.parseManifest(body)
+        assertEquals(listOf("1.2.367"), parsed.map { it.versionName })
+        assertEquals("sha256:abc", parsed[0].apkDigest)
+        assertTrue(Updater.parseManifest("{nope").isEmpty())
+        assertTrue(Updater.parseManifest("{}").isEmpty())
+    }
+
+    @Test
+    fun secondary403BacksOffAndTransportClassifies() {
+        val now = 1_700_000_000_000L
+        assertEquals(
+            now + 15 * 60_000L,
+            Updater.rateLimitedUntilMs(
+                403, "59", null, null, now,
+                "{\"message\":\"You have exceeded a secondary rate limit\"}",
+            ),
+        )
+        assertEquals(
+            Updater.CheckError.DNS,
+            Updater.classifyTransport(java.net.UnknownHostException()),
+        )
+        assertEquals(
+            Updater.CheckError.TLS,
+            Updater.classifyTransport(javax.net.ssl.SSLException("x")),
+        )
+        assertEquals(
+            Updater.CheckError.TIMEOUT,
+            Updater.classifyTransport(java.net.SocketTimeoutException()),
+        )
+    }
+
+    @Test
+    fun manifestPrimaryPastRateResetAndFallbacks() = runBlocking {
+        val manifest = """{"releases":[{"version":"9.9.9",
+          "apkUrl":"https://github.com/x/Streamora.apk",
+          "apkSize":1,"apkDigest":"sha256:abc","notes":"n"}]}"""
+        val api = """[{"tag_name":"v9.9.8","name":"S","body":"n",
+          "published_at":"2026-01-01T00:00:00Z","assets":[
+          {"name":"Streamora.apk","size":1,"digest":"sha256:abc",
+           "browser_download_url":"https://github.com/x/Streamora.apk"}]}]"""
+        MockWebServer().use { server ->
+            server.start()
+            val m = server.url("/update.json").toString()
+            val a = server.url("/releases").toString()
+            // Manifest wins; API never called.
+            server.enqueue(MockResponse().setBody(manifest))
+            var out = Updater.fetchReleasesOutcome("9.9.0", a, m)
+            assertEquals(listOf("9.9.9"), out.releases.map { it.versionName })
+            assertEquals(1, server.requestCount)
+            // Manifest 500 -> API fallback.
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setBody(api))
+            out = Updater.fetchReleasesOutcome("9.9.0", a, m)
+            assertEquals(listOf("9.9.8"), out.releases.map { it.versionName })
+            // Malformed manifest + malformed API -> PARSE.
+            server.enqueue(MockResponse().setBody("{bad"))
+            server.enqueue(MockResponse().setBody("{bad"))
+            out = Updater.fetchReleasesOutcome("9.9.0", a, m)
+            assertTrue(out.failed)
+            assertEquals(Updater.CheckError.PARSE, out.error)
+            // Secondary 403 on API -> RATE_LIMITED with horizon.
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(
+                MockResponse().setResponseCode(403)
+                    .setBody("{\"message\":\"secondary rate limit\"}"),
+            )
+            out = Updater.fetchReleasesOutcome("9.9.0", a, m)
+            assertEquals(Updater.CheckError.RATE_LIMITED, out.error)
+            assertTrue(out.rateLimitedUntilMs > System.currentTimeMillis())
+            // Past-reset / inside horizon: manifest still served,
+            // API skipped entirely.
+            val before = server.requestCount
+            server.enqueue(MockResponse().setBody(manifest))
+            out = Updater.fetchReleasesOutcome("9.9.0", a, m)
+            assertEquals(listOf("9.9.9"), out.releases.map { it.versionName })
+            assertEquals(before + 1, server.requestCount)
+        }
     }
 }

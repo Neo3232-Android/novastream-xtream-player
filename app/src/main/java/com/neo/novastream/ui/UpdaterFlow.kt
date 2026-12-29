@@ -10,9 +10,9 @@ package com.neo.novastream.ui
  */
 internal object UpdaterFlow {
 
-    /** Auto-check de-dupe window: launch + resume double-fire
-     *  inside this window runs one GitHub request. */
-    const val AUTO_DEDUPE_MS: Long = 60_000L
+    /** Automatic checks at most every 6 hours (manifest is
+     *  cheap, API quota is not); manual always runs. */
+    const val AUTO_DEDUPE_MS: Long = 6 * 60 * 60 * 1000L
 
     /** A "Later" tap suppresses the auto-pop this long
      *  (the update badge remains either way). */

@@ -209,19 +209,6 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     // Data saver is on; a manual tap always checks.
     if (!manual && !gateAllowed(GateAction.UPDATE_CHECK_AUTO)) return
     val now = System.currentTimeMillis()
-    if (now < updateRateLimitedUntilMs) {
-        if (manual) {
-            val mins = ((updateRateLimitedUntilMs - now) / 60_000L)
-                .coerceAtLeast(1L)
-            _updateState.update {
-                it.copy(
-                    updateStatus = "GitHub rate limit — " +
-                        "try again in ~" + mins + " min",
-                )
-            }
-        }
-        return
-    }
     // Audit2 #43: seed the in-memory de-dupe from the persisted
     // last check (written every check, previously never read), so
     // a process restart inside the de-dupe window does not burn
@@ -260,7 +247,28 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
                             "GitHub rate limit — try again in ~" +
                                 mins + " min"
                         } else if (releases.isEmpty()) {
-                            "Couldn't check for updates (offline?)"
+                            when (outcome.error) {
+                                Updater.CheckError.DNS ->
+                                    "Couldn't reach the update " +
+                                        "server (network name lookup " +
+                                        "failed)"
+                                Updater.CheckError.TLS ->
+                                    "Update check failed (secure " +
+                                        "connection error)"
+                                Updater.CheckError.TIMEOUT ->
+                                    "Update check timed out — " +
+                                        "try again"
+                                Updater.CheckError.HTTP ->
+                                    "Update server error (" +
+                                        outcome.httpCode + ") — " +
+                                        "try again later"
+                                Updater.CheckError.PARSE ->
+                                    "Update information was " +
+                                        "unreadable — try again later"
+                                else ->
+                                    "Couldn't check for updates " +
+                                        "(offline?)"
+                            }
                         } else {
                             "You're on the latest version"
                         }

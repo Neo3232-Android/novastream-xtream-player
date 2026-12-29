@@ -72,7 +72,12 @@ object Updater {
     private const val PARALLEL_SEGMENTS = 8
     private const val RELEASES_URL =
         "https://api.github.com/repos/Neo3232-Android/" +
-            "streamora-downloads/releases?per_page=100"
+            "streamora-downloads/releases?per_page=5"
+    // Static manifest on the downloads repo (raw CDN): no
+    // GitHub API quota, tiny body. API is fallback only.
+    const val MANIFEST_URL =
+        "https://raw.githubusercontent.com/Neo3232-Android/" +
+            "streamora-downloads/main/update.json"
     // Current UA (audit item 9): was hardcoded 1.2.61 forever.
     // The ViewModel notes the installed version at init; until
     // then a version-less descriptive UA (never a stale one).
@@ -116,6 +121,41 @@ object Updater {
     // process death refetches once, which is correct.
     @Volatile private var releasesEtag: String = ""
     @Volatile private var releasesCache: List<ReleaseInfo> = emptyList()
+    @Volatile private var rateHorizonMs: Long = 0L
+    @Volatile private var prefs: android.content.SharedPreferences? = null
+
+    /** Load persisted ETag/cache/rate horizon (process death
+     *  must not re-burn API quota or forget a rate limit). */
+    fun initPersistence(context: Context) {
+        val sp = context.getSharedPreferences(
+            "updater_cache", Context.MODE_PRIVATE,
+        )
+        prefs = sp
+        releasesEtag = sp.getString("etag", "").orEmpty()
+        rateHorizonMs = sp.getLong("rate_until", 0L)
+        val body = sp.getString("cache_body", "").orEmpty()
+        if (body.isNotBlank()) {
+            releasesCache = parseManifest(body)
+                .ifEmpty { parseReleases(body) }
+        }
+    }
+
+    fun persistedRateLimitedUntilMs(): Long = rateHorizonMs
+
+    private fun persistCache(etag: String, body: String) {
+        if (etag.isNotBlank()) releasesEtag = etag
+        prefs?.edit()
+            ?.putString("etag", releasesEtag)
+            ?.putString("cache_body", body)
+            ?.apply()
+    }
+
+    private fun persistRateHorizon(untilMs: Long) {
+        if (untilMs > rateHorizonMs) {
+            rateHorizonMs = untilMs
+            prefs?.edit()?.putLong("rate_until", untilMs)?.apply()
+        }
+    }
 
     // ---- Pure version logic (unit-tested) ----
 
@@ -221,13 +261,71 @@ object Updater {
 
     // ---- Network ----
 
+    enum class CheckError {
+        NONE, RATE_LIMITED, HTTP, DNS, TLS, TIMEOUT, PARSE, NETWORK,
+    }
+
     /** Outcome of a releases fetch, rate-limit aware. */
     data class FetchOutcome(
         val releases: List<ReleaseInfo> = emptyList(),
         /** Epoch ms until which GitHub asked us to stop, 0 = not limited. */
         val rateLimitedUntilMs: Long = 0L,
         val failed: Boolean = false,
+        val error: CheckError = CheckError.NONE,
+        val httpCode: Int = 0,
     )
+
+    /** Parse static update.json manifest; empty on malformed. */
+    fun parseManifest(body: String): List<ReleaseInfo> {
+        val root = runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull() ?: return emptyList()
+        val arr = root["releases"] as? JsonArray
+            ?: JsonArray(listOf(root))
+        val out = mutableListOf<ReleaseInfo>()
+        for (el in arr) {
+            val obj = el as? JsonObject ?: continue
+            fun str(k: String) =
+                (obj[k] as? JsonPrimitive)?.content.orEmpty()
+            val tag = str("tag").ifBlank {
+                "v" + str("version").removePrefix("v")
+            }
+            if (!Regex("""^v\d+\.\d+\.\d+$""").matches(tag)) continue
+            val url = str("apkUrl")
+            val host = runCatching {
+                java.net.URI(url).host?.lowercase()
+            }.getOrNull()
+            if (!url.startsWith("https://") || host == null ||
+                !(host == "github.com" ||
+                    host.endsWith(".githubusercontent.com"))
+            ) continue
+            val digest = str("apkDigest").ifBlank {
+                str("sha256").takeIf { it.isNotBlank() }
+                    ?.let { "sha256:$it" }.orEmpty()
+            }
+            if (!digest.startsWith("sha256:")) continue
+            out += ReleaseInfo(
+                versionName = tag.removePrefix("v"),
+                tag = tag,
+                title = str("title").ifBlank { "Streamora $tag" },
+                notes = str("notes"),
+                apkUrl = url,
+                apkSize = str("apkSize").toLongOrNull() ?: 0L,
+                apkDigest = digest,
+                publishedAt = str("publishedAt"),
+            )
+        }
+        return out
+    }
+
+    /** Transport failure classification (pure + tested). */
+    fun classifyTransport(e: Throwable): CheckError = when (e) {
+        is java.net.UnknownHostException -> CheckError.DNS
+        is javax.net.ssl.SSLException -> CheckError.TLS
+        is java.net.SocketTimeoutException,
+        is java.io.InterruptedIOException -> CheckError.TIMEOUT
+        else -> CheckError.NETWORK
+    }
 
     /**
      * Pure rate-limit decision (unit-tested): GitHub signals
@@ -243,6 +341,7 @@ object Updater {
         resetEpochSec: String?,
         retryAfterSec: String?,
         nowMs: Long,
+        body: String? = null,
     ): Long {
         val retryAfter = retryAfterSec?.toLongOrNull()
         val resetMs = resetEpochSec?.toLongOrNull()
@@ -255,6 +354,12 @@ object Updater {
                 nowMs + retryAfter * MILLIS_PER_SECOND,
                 capMs,
             )
+            // Secondary rate limit: 403/429 without remaining=0,
+            // signalled in the body. Back off 15 min.
+            body != null && (
+                "secondary rate limit" in body.lowercase() ||
+                    "abuse detection" in body.lowercase()
+                ) -> minOf(nowMs + 15 * 60_000L, capMs)
             remaining?.trim() != "0" -> 0L
             resetMs == null || resetMs <= nowMs -> 0L
             else -> minOf(resetMs, capMs)
@@ -299,104 +404,194 @@ object Updater {
      */
     suspend fun fetchReleasesOutcome(
         installedVersion: String = "",
-        // Test seam (audit2 #47): MockWebServer integration
-        // tests drive pagination/ETag against a local server.
+        // Test seams: MockWebServer drives manifest/API paths.
         baseUrl: String = RELEASES_URL,
+        manifestUrl: String = MANIFEST_URL,
     ): FetchOutcome = withContext(Dispatchers.IO) {
-        try {
+        // Static manifest primary (no API quota). Skipped only
+        // when a test overrides the API base without a manifest.
+        val useManifest = manifestUrl != MANIFEST_URL ||
+            baseUrl == RELEASES_URL
+        var primaryError = FetchOutcome(failed = true)
+        if (useManifest) {
+            primaryError = fetchManifest(manifestUrl)
+            if (!primaryError.failed) return@withContext primaryError
+        }
+        // API fallback, never inside a known rate horizon.
+        val now = System.currentTimeMillis()
+        if (now < rateHorizonMs) {
+            return@withContext primaryError.copy(
+                rateLimitedUntilMs = rateHorizonMs,
+                error = if (primaryError.error == CheckError.NONE) {
+                    CheckError.RATE_LIMITED
+                } else primaryError.error,
+            )
+        }
+        val api = fetchApiReleases(installedVersion, baseUrl)
+        if (!api.failed) return@withContext api
+        // Both failed: surface the more specific error; a rate
+        // limit from either source wins.
+        val until = maxOf(
+            api.rateLimitedUntilMs, primaryError.rateLimitedUntilMs,
+        )
+        if (until > now) persistRateHorizon(until)
+        api.copy(
+            rateLimitedUntilMs = until,
+            error = when {
+                until > now -> CheckError.RATE_LIMITED
+                api.error != CheckError.NONE -> api.error
+                else -> primaryError.error
+            },
+        )
+    }
+
+    private fun fetchManifest(url: String): FetchOutcome {
+        return try {
+            val builder = Request.Builder().url(url)
+                .header("User-Agent", userAgent())
+                .header("Accept", "application/json")
+            if (releasesEtag.isNotBlank()) {
+                builder.header("If-None-Match", releasesEtag)
+            }
+            apiClient.newCall(builder.build()).execute().use { r ->
+                when {
+                    r.code == 304 && releasesCache.isNotEmpty() ->
+                        FetchOutcome(releases = releasesCache)
+                    !r.isSuccessful -> {
+                        val body = BoundedBody.readString(
+                            r.body, 64L * 1024,
+                        ).orEmpty()
+                        val until = rateLimitedUntilMs(
+                            r.code, r.header("X-RateLimit-Remaining"),
+                            r.header("X-RateLimit-Reset"),
+                            r.header("Retry-After"),
+                            System.currentTimeMillis(), body,
+                        )
+                        if (until > 0) persistRateHorizon(until)
+                        FetchOutcome(
+                            failed = true, httpCode = r.code,
+                            rateLimitedUntilMs = until,
+                            error = if (until > 0) {
+                                CheckError.RATE_LIMITED
+                            } else CheckError.HTTP,
+                        )
+                    }
+                    else -> {
+                        val body = BoundedBody.readString(
+                            r.body, 1024L * 1024,
+                        ).orEmpty()
+                        val releases = parseManifest(body)
+                        if (releases.isEmpty()) {
+                            FetchOutcome(
+                                failed = true, httpCode = r.code,
+                                error = CheckError.PARSE,
+                            )
+                        } else {
+                            releasesCache = releases
+                            persistCache(
+                                r.header("ETag").orEmpty(), body,
+                            )
+                            FetchOutcome(releases = releases)
+                        }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w("updater") {
+                "manifest check failed: ${e.javaClass.simpleName}"
+            }
+            FetchOutcome(failed = true, error = classifyTransport(e))
+        }
+    }
+
+    private suspend fun fetchApiReleases(
+        installedVersion: String,
+        baseUrl: String,
+    ): FetchOutcome {
+        return try {
             val all = mutableListOf<ReleaseInfo>()
             var url: String? = baseUrl
             val allowedHost = runCatching {
                 java.net.URI(baseUrl).host?.lowercase()
             }.getOrNull() ?: "api.github.com"
             var page = 0
-            while (url != null && page < 3) {
+            while (url != null && page < 2) {
                 page++
-                val builder = Request.Builder()
-                    .url(url)
+                val builder = Request.Builder().url(url)
                     .header("User-Agent", userAgent())
                     .header("Accept", "application/vnd.github+json")
-                if (page == 1 && releasesEtag.isNotBlank()) {
-                    builder.header("If-None-Match", releasesEtag)
-                }
                 val (outcome, linkNext) = apiClient
-                    .newCall(builder.build())
-                    .execute().use { response ->
+                    .newCall(builder.build()).execute().use { r ->
                         when {
-                            response.code == 304 &&
-                                releasesCache.isNotEmpty() ->
-                                FetchOutcome(
-                                    releases = releasesCache,
-                                ) to null
-                            !response.isSuccessful -> FetchOutcome(
-                                rateLimitedUntilMs = rateLimitedUntilMs(
-                                    code = response.code,
-                                    remaining = response.header(
-                                        "X-RateLimit-Remaining",
-                                    ),
-                                    resetEpochSec = response.header(
-                                        "X-RateLimit-Reset",
-                                    ),
-                                    retryAfterSec = response.header(
-                                        "Retry-After",
-                                    ),
-                                    nowMs = System.currentTimeMillis(),
-                                ),
-                                failed = true,
-                            ) to null
-                            else -> {
-                                val bytes = BoundedBody.readString(
-                                    response.body, 4L * 1024 * 1024,
+                            !r.isSuccessful -> {
+                                val body = BoundedBody.readString(
+                                    r.body, 64L * 1024,
+                                ).orEmpty()
+                                val until = rateLimitedUntilMs(
+                                    r.code,
+                                    r.header("X-RateLimit-Remaining"),
+                                    r.header("X-RateLimit-Reset"),
+                                    r.header("Retry-After"),
+                                    System.currentTimeMillis(), body,
                                 )
-                                if (bytes.isNullOrEmpty()) {
-                                    FetchOutcome(failed = true) to null
+                                if (until > 0) persistRateHorizon(until)
+                                FetchOutcome(
+                                    failed = true, httpCode = r.code,
+                                    rateLimitedUntilMs = until,
+                                    error = if (until > 0) {
+                                        CheckError.RATE_LIMITED
+                                    } else CheckError.HTTP,
+                                ) to null
+                            }
+                            else -> {
+                                val body = BoundedBody.readString(
+                                    r.body, 4L * 1024 * 1024,
+                                ).orEmpty()
+                                val releases = parseReleases(body)
+                                if (releases.isEmpty() &&
+                                    body.isNotBlank() &&
+                                    !body.trimStart().startsWith("[")
+                                ) {
+                                    FetchOutcome(
+                                        failed = true,
+                                        httpCode = r.code,
+                                        error = CheckError.PARSE,
+                                    ) to null
                                 } else {
-                                    if (page == 1) {
-                                        releasesEtag = response.header(
-                                            "ETag",
-                                        ).orEmpty()
+                                    if (page == 1 &&
+                                        releases.isNotEmpty()
+                                    ) {
+                                        persistCache(
+                                            r.header("ETag").orEmpty(),
+                                            body,
+                                        )
                                     }
                                     FetchOutcome(
-                                        releases = parseReleases(bytes),
+                                        releases = releases,
                                     ) to parseLinkNext(
-                                        response.header("Link"),
-                                        allowedHost,
+                                        r.header("Link"), allowedHost,
                                     )
                                 }
                             }
                         }
                     }
                 if (outcome.failed) {
-                    // Page 1 failure = no data; a later page
-                    // failure still serves what we already have.
-                    return@withContext if (all.isEmpty()) {
-                        outcome
-                    } else {
-                        FetchOutcome(releases = all)
-                    }
-                }
-                if (outcome.releases === releasesCache &&
-                    page == 1 && all.isEmpty()
-                ) {
-                    return@withContext outcome
+                    return if (all.isEmpty()) outcome
+                    else FetchOutcome(releases = all)
                 }
                 all += outcome.releases
-                val reachedInstalled = installedVersion.isNotBlank() &&
+                val reached = installedVersion.isNotBlank() &&
                     outcome.releases.any {
                         compareVersions(
                             it.versionName, installedVersion,
                         ) <= 0
                     }
-                url = if (reachedInstalled) null else linkNext
+                url = if (reached) null else linkNext
             }
             val deduped = all.distinctBy { it.tag }
-            if (deduped.isNotEmpty()) {
-                releasesCache = deduped
-            } else {
-                // Never revalidate against an empty cache: a 304
-                // would then strand the check with no data.
-                releasesEtag = ""
-            }
+            if (deduped.isNotEmpty()) releasesCache = deduped
             FetchOutcome(releases = deduped)
         } catch (e: CancellationException) {
             throw e
@@ -404,7 +599,7 @@ object Updater {
             AppLog.w("updater") {
                 "release check failed: ${e.javaClass.simpleName}"
             }
-            FetchOutcome(failed = true)
+            FetchOutcome(failed = true, error = classifyTransport(e))
         }
     }
 

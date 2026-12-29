@@ -1137,6 +1137,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     init {
         // Current updater UA from the real installed version.
         Updater.noteInstalledVersion(installedVersion())
+        Updater.initPersistence(getApplication())
         watchTogetherPersistence()
         // FIRST: persisted Home/Featured snapshot, so Featured paints
         // instantly on open before any other collector/catalog work
