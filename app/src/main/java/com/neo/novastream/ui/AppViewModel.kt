@@ -50,6 +50,7 @@ import com.neo.novastream.data.Category
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.HomeSnapshot
+import com.neo.novastream.data.IdentityMetadata
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.RatingPrefetch
 import com.neo.novastream.data.TmdbRatings
@@ -1168,6 +1169,42 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // on exit to browse.
         RatingPrefetch.gateOpen = {
             !watchingNow && gateAllowed(GateAction.PREFETCH)
+        }
+        // Ambiguous rating identity: provider detail signals
+        // only for visible ambiguous titles, never guessing.
+        IdentityMetadata.providerDetail = { item ->
+            val profile = _state.value.activeProfile
+            if (profile == null ||
+                profile.type != ProfileType.XTREAM
+            ) {
+                item
+            } else {
+                runCatching {
+                    when (item.type) {
+                        ContentType.VOD -> api().vodInfo(
+                            effectiveProfile(profile),
+                            passwordFor(profile), item,
+                        )
+                        ContentType.SERIES -> api().seriesInfo(
+                            effectiveProfile(profile),
+                            passwordFor(profile), item,
+                        ).item
+                        ContentType.LIVE -> item
+                    }
+                }.recoverCatching {
+                    val fallback = fallbackProfile(profile)
+                        ?: throw it
+                    when (item.type) {
+                        ContentType.VOD -> api().vodInfo(
+                            fallback, passwordFor(profile), item,
+                        )
+                        ContentType.SERIES -> api().seriesInfo(
+                            fallback, passwordFor(profile), item,
+                        ).item
+                        ContentType.LIVE -> item
+                    }
+                }.getOrDefault(item)
+            }
         }
         // v1.2.188: a deferred auto-refresh never fires by
         // itself mid-session; while browsing it prompts

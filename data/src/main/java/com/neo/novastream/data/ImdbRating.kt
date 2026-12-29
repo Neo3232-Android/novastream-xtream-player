@@ -47,13 +47,22 @@ object ImdbRatings {
             // blocked the very retry the update was meant to
             // allow. Visible titles resolve immediately once;
             // a still-ambiguous result restamps today.
-            if ((v.startsWith("!") || v.startsWith("?")) &&
-                '|' !in v
-            ) {
-                "?0"
-            } else v
+            when {
+                // v1.2.374 versioned poison purge: plain
+                // miss/ambiguous AND matched-but-zero-rating
+                // ("!day|tt|genres") all retry immediately.
+                // Keep id/genres segments for identity reuse.
+                v.startsWith("!") || v.startsWith("?") ->
+                    "?0" + v.substringAfter('|', "")
+                        .let { if (it.isBlank()) "" else "|$it" }
+                else -> v
+            }
         }
-        val incoming = migrated.filterKeys { it !in resolved }
+        // Overwrite in-memory poison too: loadCached can run
+        // after a same-session ambiguous stamp landed.
+        val incoming = migrated.filter { (k, v) ->
+            k !in resolved || v.startsWith("?0")
+        }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
@@ -183,7 +192,10 @@ object ImdbRatings {
         val cached = resolved[cacheKey(item)] ?: return true
         // Hit with genre segment = done. Old hit without it
         // refetches once to backfill Cinemeta genres.
-        if (!cached.startsWith("!") && cached.count { it == '|' } >= 2) return false
+        if (!cached.startsWith("!") &&
+            !cached.startsWith("?") &&
+            cached.count { it == '|' } >= 2
+        ) return false
         if (!cached.startsWith("!") &&
             !cached.startsWith("?")
         ) return true
@@ -197,8 +209,12 @@ object ImdbRatings {
      *  known). Batch 5/6: the unified IdentityMetadata fetch
      *  fills this cache; visible work, prefetch yields. */
     fun resolve(item: StreamItem) {
-        if (!needsResolve(item)) return
-        IdentityMetadata.requestVisible(item)
+        // Visible ambiguous cards force one throttled retry:
+        // same-day stamp must not strand Ritual/Ray/Delirium.
+        val ambiguous = resolved[cacheKey(item)]
+            ?.startsWith("?") == true
+        if (!needsResolve(item) && !ambiguous) return
+        IdentityMetadata.requestVisible(item, force = ambiguous)
     }
 
     /**
@@ -213,7 +229,10 @@ object ImdbRatings {
         imdbId: String,
         genres: List<String>,
     ) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true &&
+            resolved[cacheKey(item)]?.startsWith("!") != true
+        ) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] =
             encodeOrMiss(rating, imdbId, genres, today)
@@ -225,7 +244,9 @@ object ImdbRatings {
      *  absent): 7-day miss. Transient failures and ambiguous
      *  same-title/same-year results never land here. */
     fun recordMiss(item: StreamItem) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true
+        ) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
         trimToCap()
@@ -234,7 +255,9 @@ object ImdbRatings {
 
     /** Ambiguous identity: short 1-day retry, not a miss. */
     fun recordAmbiguous(item: StreamItem) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true
+        ) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "?$today"
         trimToCap()

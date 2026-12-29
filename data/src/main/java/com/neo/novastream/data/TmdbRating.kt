@@ -55,13 +55,22 @@ object TmdbRatings {
             // blocked the very retry the update was meant to
             // allow. Visible titles resolve immediately once;
             // a still-ambiguous result restamps today.
-            if ((v.startsWith("!") || v.startsWith("?")) &&
-                '|' !in v
-            ) {
-                "?0"
-            } else v
+            when {
+                v.startsWith("!") || v.startsWith("?") ->
+                    "?0" + v.substringAfter('|', "")
+                        .let { if (it.isBlank()) "" else "|$it" }
+                // Matched but zero/implausible rating cached
+                // as definitive hid the pill forever.
+                (v.substringBefore('|').toDoubleOrNull()
+                    ?.let { !plausible(it) } == true) ->
+                    "?0" + v.substringAfter('|', "")
+                        .let { if (it.isBlank()) "" else "|$it" }
+                else -> v
+            }
         }
-        val incoming = migrated.filterKeys { it !in resolved }
+        val incoming = migrated.filter { (k, v) ->
+            k !in resolved || v.startsWith("?0")
+        }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
@@ -123,11 +132,13 @@ object TmdbRatings {
         val cached = resolved[cacheKey(item)] ?: return true
         // Hit with genre segment = done. Old rating-only hit
         // refetches once to backfill TMDB genres.
-        if (!cached.startsWith("!") && '|' in cached) return false
+        if (!cached.startsWith("!") &&
+            !cached.startsWith("?") && '|' in cached
+        ) return false
         if (!cached.startsWith("!") &&
             !cached.startsWith("?")
         ) return true
-        val missDay = cached.drop(1).toLongOrNull() ?: 0L
+        val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
         val today = System.currentTimeMillis() / 86_400_000L
         return today - missDay >=
             if (cached.startsWith("?")) 1 else 7
@@ -137,8 +148,10 @@ object TmdbRatings {
      *  known). Batch 5/6: the unified IdentityMetadata fetch
      *  fills this cache; visible work, prefetch yields. */
     fun resolve(item: StreamItem) {
-        if (!needsResolve(item)) return
-        IdentityMetadata.requestVisible(item)
+        val ambiguous = resolved[cacheKey(item)]
+            ?.startsWith("?") == true
+        if (!needsResolve(item) && !ambiguous) return
+        IdentityMetadata.requestVisible(item, force = ambiguous)
     }
 
     /**
@@ -152,7 +165,10 @@ object TmdbRatings {
         rating: Double,
         genres: List<String>,
     ) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true &&
+            resolved[cacheKey(item)]?.startsWith("!") != true
+        ) return
         resolved[cacheKey(item)] = encodeCache(rating, genres)
         trimToCap()
         persist?.invoke()
@@ -161,7 +177,9 @@ object TmdbRatings {
     /** Definitive TMDB no-match: 7-day miss. Transient
      *  failures and ambiguity never land here. */
     fun recordMiss(item: StreamItem) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true
+        ) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
         trimToCap()
@@ -169,7 +187,9 @@ object TmdbRatings {
     }
 
     fun recordAmbiguous(item: StreamItem) {
-        if (!needsResolve(item)) return
+        if (!needsResolve(item) &&
+            resolved[cacheKey(item)]?.startsWith("?") != true
+        ) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "?$today"
         trimToCap()

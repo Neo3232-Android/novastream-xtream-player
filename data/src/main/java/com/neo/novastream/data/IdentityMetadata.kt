@@ -102,6 +102,26 @@ object IdentityMetadata {
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Provider detail hook registered by :app. Visible
+     *  ambiguous titles fetch get_vod_info/get_series_info
+     *  signals (canonical id/cast/director/runtime/plot)
+     *  instead of guessing from lean catalog rows. */
+    @Volatile var providerDetail:
+        (suspend (StreamItem) -> StreamItem)? = null
+
+    // Diagnostics counters (no titles/URLs/credentials).
+    val ratingVisibleRequests =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingForcedRetries =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingAmbiguous =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingProviderDetail =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingResolved =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    private val forcedAttemptMs = ConcurrentHashMap<String, Long>()
+
     // Global metadata budget (perf audit 2026-12-26): visible
     // badges were unbounded while art (4) + rating (3) queues
     // woke at the same settle gate — a herd that continued
@@ -231,6 +251,7 @@ object IdentityMetadata {
         item: StreamItem,
         detail: Boolean = false,
         priority: Boolean = detail,
+        force: Boolean = false,
     ): Bundle {
         if (item.type == ContentType.LIVE) {
             return Bundle(
@@ -239,7 +260,8 @@ object IdentityMetadata {
             )
         }
         val key = identityKey(item)
-        val ratingsNeedWork = ImdbRatings.needsResolve(item) ||
+        val ratingsNeedWork = force ||
+            ImdbRatings.needsResolve(item) ||
             TmdbRatings.needsResolve(item)
         sessionCache[key]?.let { cached ->
             if ((!detail || cached.detailComplete) &&
@@ -321,13 +343,24 @@ object IdentityMetadata {
      * Deduped per identity; the caller already waited for
      * poster/scroll idle.
      */
-    fun requestVisible(item: StreamItem) {
+    fun requestVisible(
+        item: StreamItem,
+        force: Boolean = false,
+    ) {
         if (item.type == ContentType.LIVE) return
+        ratingVisibleRequests.incrementAndGet()
         val key = identityKey(item)
-        if (sessionCache.containsKey(key) &&
+        if (!force && sessionCache.containsKey(key) &&
             !ImdbRatings.needsResolve(item) &&
             !TmdbRatings.needsResolve(item)
         ) return
+        if (force) {
+            val now = System.currentTimeMillis()
+            val last = forcedAttemptMs[key] ?: 0L
+            if (now - last < 60_000L) return
+            forcedAttemptMs[key] = now
+            ratingForcedRetries.incrementAndGet()
+        }
         if (!visibleKeys.add(key)) return
         visiblePending.incrementAndGet()
         // Profile captured now (audit2 #37): if the user
@@ -337,7 +370,13 @@ object IdentityMetadata {
         val profileId = ArtRecordSnapshot.profileId
         scope.launch {
             try {
-                val bundle = fetch(item, detail = false, priority = false)
+                // Visible badge already waited for idle;
+                // priority avoids re-entering background
+                // gate/budget where it could starve.
+                val bundle = fetch(
+                    item, detail = false,
+                    priority = true, force = force,
+                )
                 // Batch 6/6: visible fetch lands the art
                 // record too, not just the rating caches.
                 ArtRecordResolver.adoptFetched(
@@ -394,7 +433,9 @@ object IdentityMetadata {
         var searchTmdbRating: Pair<Double, List<String>>? = null
         var tmdbAmbiguous = false
         var cinemetaAmbiguous = false
-        val signals = BackdropArt.itemSignals(item)
+        var signals = BackdropArt.itemSignals(item)
+        var tmdbSearchRoot: JsonObject? = null
+        var cinemetaSearchRoot: JsonObject? = null
 
         // Both metas in parallel when both ids are already
         // known (the common canonical-id case): one round
@@ -445,6 +486,7 @@ object IdentityMetadata {
                 ) ?: continue
                 if (search["metas"] !is JsonArray) continue
                 tmdbSearchOk = true
+                tmdbSearchRoot = search
                 if (searchArt == null) {
                     searchArt = BackdropArt.matchArt(
                         search, item.name, year, type, signals,
@@ -501,6 +543,7 @@ object IdentityMetadata {
                 ) ?: continue
                 if (search["metas"] !is JsonArray) continue
                 cinemetaSearchOk = true
+                cinemetaSearchRoot = search
                 if (cinemetaSearchArt == null) {
                     cinemetaSearchArt = BackdropArt.matchArt(
                         search, item.name, year, type, signals,
@@ -520,6 +563,95 @@ object IdentityMetadata {
         }
         if (cinemetaRoot == null && imdbId != null) {
             cinemetaRoot = fetchCinemetaMeta(type, imdbId).first
+        }
+
+        // Ambiguous visible identity: provider detail is
+        // the missing evidence. Lean catalog rows often have
+        // no cast/director/runtime/plot and a provider-CDN
+        // poster filename that never equals TMDB's.
+        val ratingAmbiguousNow =
+            (tmdbAmbiguous && searchTmdbRating == null) ||
+                (cinemetaAmbiguous && imdbId == null) ||
+                (imdbId == null && metaId == null &&
+                    (tmdbSearchOk || cinemetaSearchOk))
+        if (ratingAmbiguousNow) {
+            ratingAmbiguous.incrementAndGet()
+            val enriched = runCatching {
+                providerDetail?.invoke(item)
+            }.getOrNull()
+            if (enriched != null && enriched != item) {
+                ratingProviderDetail.incrementAndGet()
+                signals = BackdropArt.itemSignals(enriched)
+                if (!CanonicalId.typeMismatch(
+                        enriched.canonicalId, item.type,
+                    )
+                ) {
+                    if (imdbId == null) {
+                        imdbId = CanonicalId.imdbId(
+                            enriched.canonicalId,
+                        )
+                    }
+                    if (metaId == null) {
+                        metaId = imdbId ?: CanonicalId
+                            .tmdbMetaId(
+                                enriched.canonicalId, item.type,
+                            )
+                    }
+                }
+                // Re-match retained searches with real signals.
+                tmdbSearchRoot?.let { search ->
+                    if (searchTmdbRating == null) {
+                        when (val r = TmdbRatings
+                            .matchTmdbResult(
+                                search, item.name, year, signals,
+                            )) {
+                            is BackdropArt.MatchResult.Matched -> {
+                                searchTmdbRating = r.value
+                                tmdbAmbiguous = false
+                            }
+                            else -> Unit
+                        }
+                    }
+                    if (metaId == null) {
+                        when (val r = EpisodeTitles
+                            .matchSearchMetaIdResult(
+                                search, item.name, year,
+                                type, signals,
+                            )) {
+                            is BackdropArt.MatchResult.Matched -> {
+                                metaId = r.value
+                                metaIdFromSearch = true
+                                tmdbAmbiguous = false
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                cinemetaSearchRoot?.let { search ->
+                    if (imdbId == null) {
+                        when (val r = ImdbRatings
+                            .matchCinemetaResult(
+                                search, item.name, year, signals,
+                            )) {
+                            is BackdropArt.MatchResult.Matched -> {
+                                imdbId = r.value
+                                cinemetaAmbiguous = false
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+                if (tmdbRoot == null && metaId != null) {
+                    tmdbRoot = fetchTmdbMeta(type, metaId).first
+                }
+                if (imdbId == null) {
+                    imdbId = metaImdbId(tmdbRoot)
+                }
+                if (cinemetaRoot == null && imdbId != null) {
+                    cinemetaRoot =
+                        fetchCinemetaMeta(type, imdbId).first
+                }
+            }
         }
 
         // Art fallback of last resort (old chain): Cinemeta
@@ -582,7 +714,7 @@ object IdentityMetadata {
             )
             // Search-derived identity: the search meta rating
             // is the same answer the old TMDB chain returned.
-            metaIdFromSearch && searchTmdbRating != null ->
+            searchTmdbRating != null && metaRating == null ->
                 TmdbRatings.recordDefinitive(
                     item,
                     searchTmdbRating.first,
@@ -624,6 +756,9 @@ object IdentityMetadata {
         if (item.type != ContentType.SERIES && cast.size < 8) {
             cast = TmdbCast.combineCast(cast, cinemetaCast)
         }
+        if (ImdbRatings.ratingFor(item) != null ||
+            TmdbRatings.ratingFor(item) != null
+        ) ratingResolved.incrementAndGet()
         return Bundle(
             art = art,
             titleMeta = titleMeta,

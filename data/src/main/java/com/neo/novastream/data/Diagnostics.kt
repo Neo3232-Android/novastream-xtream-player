@@ -165,6 +165,18 @@ object Diagnostics {
     fun snapshotText(includePreviousCrash: Boolean = true): String = buildString {
         appendLine("Streamora diagnostics (local, redacted)")
         appendLine("enabled=$enabled entries=${snapshot().size}")
+        appendLine(
+            "ratings visible=" +
+                IdentityMetadata.ratingVisibleRequests.get() +
+                " forced=" +
+                IdentityMetadata.ratingForcedRetries.get() +
+                " ambiguous=" +
+                IdentityMetadata.ratingAmbiguous.get() +
+                " providerDetail=" +
+                IdentityMetadata.ratingProviderDetail.get() +
+                " resolved=" +
+                IdentityMetadata.ratingResolved.get(),
+        )
         if (enabled) {
             val frames = frameStats()
             appendLine(

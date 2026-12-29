@@ -185,3 +185,142 @@ class RatingPosterSignalTest {
         )
     }
 }
+
+class RatingProviderDetailTest {
+    private fun json(text: String): JsonObject =
+        JsonUtil.json.parseToJsonElement(text) as JsonObject
+
+    @Test fun `lean catalog plus provider detail resolves exact three`() {
+        // Provider-shaped detail signals: director/cast/
+        // runtime/plot, poster on provider CDN (filename
+        // mismatch), exactly the device failure shape.
+        val ritualSignals = BackdropArt.itemSignals(
+            StreamItem(
+                id = "r", name = "Ritual",
+                type = ContentType.VOD, releaseDate = "2000",
+                director = "Hideaki Anno",
+                cast = "Shunji Iwai, Ayako Fujitani",
+                genre = "Drama", durationSecs = 128 * 60L,
+                plot = "filmmaker young woman ritual birthday camera",
+                icon = "https://provider.example/posters/ritual.jpg",
+            ),
+        )
+        val ritual = json(
+            """{"metas":[
+              {"name":"Ritual","releaseInfo":"2000","imdbRating":"7.5",
+               "id":"tmdb:39056","imdb_id":"tt0269856",
+               "director":["Hideaki Anno"],"genre":["Drama"],
+               "runtime":"2h8min",
+               "poster":"https://image.tmdb.org/t/p/w500/h88yVKhgPAaPNEllDqsuhpQOJeL.jpg",
+               "description":"A disillusioned filmmaker has an encounter with a young woman who has a ritual of repeating birthday everyday camera"},
+              {"name":"Ritual","releaseInfo":"2000","imdbRating":"5.9",
+               "id":"tmdb:378181","imdb_id":"tt0210952",
+               "director":["Stanley Bennett Clay"],"genre":["Drama"],
+               "runtime":"1h19min",
+               "poster":"https://image.tmdb.org/t/p/w500/vahbRvxqpTspqvFgWPoS9ThfODd.jpg",
+               "description":"young man drops college family"}
+            ]}""",
+        )
+        assertEquals(
+            7.5,
+            TmdbRatings.matchTmdb(
+                ritual, "Ritual", 2000, ritualSignals,
+            )!!.first, 0.001,
+        )
+        val raySignals = BackdropArt.itemSignals(
+            StreamItem(
+                id = "ray", name = "Ray",
+                type = ContentType.VOD, releaseDate = "2004",
+                director = "Taylor Hackford",
+                cast = "Jamie Foxx, Kerry Washington",
+                genre = "Drama, Music", durationSecs = 152 * 60L,
+                plot = "Ray Charles blind piano gospel country fame",
+                icon = "https://provider.example/posters/ray.jpg",
+            ),
+        )
+        val ray = json(
+            """{"metas":[
+              {"name":"Ray","releaseInfo":"2004","imdbRating":"7.7",
+               "id":"tmdb:1677","imdb_id":"tt0350258",
+               "director":["Taylor Hackford"],"genre":["Drama","Music"],
+               "runtime":"2h32min",
+               "description":"Ray Charles went blind piano gospel country fame"},
+              {"name":"Ray","releaseInfo":"2004","imdbRating":"0.0",
+               "id":"tmdb:1211840","director":["Tony Mahony"],
+               "genre":["Comedy"],"runtime":"10min",
+               "description":"little kid stranded country town"}
+            ]}""",
+        )
+        assertEquals(
+            7.7,
+            TmdbRatings.matchTmdb(
+                ray, "Ray", 2004, raySignals,
+            )!!.first, 0.001,
+        )
+        val deliriumSignals = BackdropArt.itemSignals(
+            StreamItem(
+                id = "d", name = "Delirium",
+                type = ContentType.VOD, releaseDate = "2018",
+                director = "Dennis Iliadis",
+                cast = "Topher Grace, Genesis Rodriguez",
+                genre = "Horror, Thriller",
+                durationSecs = 96 * 60L,
+                plot = "released mental institute inherits mansion haunted",
+                icon = "https://provider.example/posters/delirium.jpg",
+            ),
+        )
+        val delirium = json(
+            """{"metas":[
+              {"name":"Delirium","releaseInfo":"2018","imdbRating":"5.7",
+               "id":"tmdb:340601","imdb_id":"tt2069797",
+               "director":["Dennis Iliadis"],
+               "genre":["Horror","Thriller"],"runtime":"1h36min",
+               "description":"released mental institute inherits mansion haunted"},
+              {"name":"Delirium","releaseInfo":"2018","imdbRating":"3.4",
+               "id":"tmdb:401732","imdb_id":"tt3131050",
+               "director":["Johnny Martin"],
+               "genre":["Thriller","Horror"],"runtime":"1h26min",
+               "description":"young men dare classmate porch legendary house"}
+            ]}""",
+        )
+        assertEquals(
+            5.7,
+            TmdbRatings.matchTmdb(
+                delirium, "Delirium", 2018, deliriumSignals,
+            )!!.first, 0.001,
+        )
+    }
+
+    @Test fun `zero definitive and same day ambiguous purge and overwrite`() {
+        val item = StreamItem(
+            id = "ray", name = "Ray",
+            type = ContentType.VOD, releaseDate = "2004",
+        )
+        val key = ImdbRatings.cacheKey(item)
+        val today = System.currentTimeMillis() / 86_400_000L
+        ImdbRatings.resolved[key] = "?$today"
+        TmdbRatings.resolved[key] = "0.0|Drama|$today"
+        ImdbRatings.loadCached(
+            mapOf(key to "!$today|tt0350258|Drama"),
+        )
+        TmdbRatings.loadCached(
+            mapOf(key to "0.0|Drama|$today"),
+        )
+        assertTrue(ImdbRatings.needsResolve(item))
+        assertTrue(TmdbRatings.needsResolve(item))
+        assertEquals("tt0350258", ImdbRatings.imdbIdFor(item))
+        // Forced fetch result overwrites ambiguous stamp.
+        ImdbRatings.resolved[key] = "?$today"
+        TmdbRatings.resolved[key] = "?$today"
+        ImdbRatings.recordDefinitive(
+            item, 7.7, "tt0350258", listOf("Drama"),
+        )
+        TmdbRatings.recordDefinitive(
+            item, 7.7, listOf("Drama"),
+        )
+        assertEquals(7.7, ImdbRatings.ratingFor(item)!!, 0.001)
+        assertEquals(7.7, TmdbRatings.ratingFor(item)!!, 0.001)
+        ImdbRatings.resolved.remove(key)
+        TmdbRatings.resolved.remove(key)
+    }
+}
