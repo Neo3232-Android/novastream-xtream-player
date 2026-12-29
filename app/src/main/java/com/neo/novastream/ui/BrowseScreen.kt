@@ -821,6 +821,9 @@ fun BrowseScreen(
                 ItemGridCard(
                     // Batch 3/6: record art, reserved 2:3.
                     useArtRecord = true,
+                    // No genre text on Movies/Series tabs
+                    // only (Mohammed approved preview).
+                    showGenre = type == ContentType.LIVE,
                     gridColumns = slice.settings.gridColumns.coerceIn(2, 6),
                     colorSession = "browse|" + type + "|" +
                         selectedCategory.orEmpty() + "|" +
@@ -865,6 +868,7 @@ fun BrowseScreen(
                 ItemListRow(
                     // Batch 3/6: record art, exact 84x56 box.
                     useArtRecord = true,
+                    showGenre = type == ContentType.LIVE,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {

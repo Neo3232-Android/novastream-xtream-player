@@ -160,6 +160,13 @@ fun cleanLiveChannelName(name: String): String {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+/** Year (+ first genre unless hidden). Pure for tests. */
+fun cardMetaText(releaseDate: String, genre: String, showGenre: Boolean): String =
+    listOf(
+        releaseDate.take(4),
+        if (showGenre) genre.substringBefore(",").trim() else "",
+    ).filter { it.isNotBlank() }.joinToString(" · ")
+
 @Composable
 fun ItemGridCard(
     item: StreamItem,
@@ -197,6 +204,9 @@ fun ItemGridCard(
     // v5 list-scoped colour session:
     // screen+category+sort+columns.
     colorSession: String = "grid",
+    // Mohammed 2026-12-29: Movies/Series tabs hide
+    // genre text; every other surface unchanged.
+    showGenre: Boolean = true,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -689,9 +699,8 @@ fun ItemGridCard(
                         )
                     }
                 }
-                val meta = remember(item.releaseDate, item.genre) {
-                    listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
-                        .filter { it.isNotBlank() }.joinToString(" · ")
+                val meta = remember(item.releaseDate, item.genre, showGenre) {
+                    cardMetaText(item.releaseDate, item.genre, showGenre)
                 }
                 if (!isLive) {
                 Spacer(Modifier.height(3.dp))
@@ -781,6 +790,7 @@ fun ItemListRow(
     // Batch 3/6: Browse list rows pass true (single-URL
     // ArtImage wide thumb in the exact 84x56 box).
     useArtRecord: Boolean = false,
+    showGenre: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val isLive = item.type == ContentType.LIVE
@@ -893,9 +903,8 @@ fun ItemListRow(
                             }
                         }
                     }
-                    val meta = remember(item.releaseDate, item.genre) {
-                        listOf(item.releaseDate.take(4), item.genre.substringBefore(",").trim())
-                            .filter { it.isNotBlank() }.joinToString(" · ")
+                    val meta = remember(item.releaseDate, item.genre, showGenre) {
+                        cardMetaText(item.releaseDate, item.genre, showGenre)
                     }
                     if (meta.isNotBlank()) {
                         Text(

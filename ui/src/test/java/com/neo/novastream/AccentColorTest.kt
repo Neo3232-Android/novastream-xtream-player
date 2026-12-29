@@ -3,6 +3,7 @@ package com.neo.novastream
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.ui.NovaColors
+import com.neo.novastream.ui.cardMetaText
 import com.neo.novastream.ui.accentColor
 import com.neo.novastream.ui.contrastRatio
 import org.junit.After
@@ -262,5 +263,17 @@ class AccentColorTest {
         assertNotEquals(ocean, NovaColors.accentCardColors)
         NovaColors.applyAccent("deepocean", dark = false)
         assertNotEquals(ocean, NovaColors.accentCardColors)
+    }
+
+    @Test
+    fun genreHiddenOnlyWhenRequested() {
+        // Movies/Series tabs pass showGenre=false.
+        assertEquals("2024", cardMetaText("2024-05-01", "Action, Drama", false))
+        // Every other surface keeps year + first genre.
+        assertEquals(
+            "2024 · Action",
+            cardMetaText("2024-05-01", "Action, Drama", true),
+        )
+        assertEquals("", cardMetaText("", "Action", false))
     }
 }
