@@ -799,8 +799,8 @@ fun BrowseScreen(
         // guard, identical keys, one items() call.
         // One card definition for grid + list: exact
         // same design, Animation v2 entrance, heart/NEW/versions.
-        val browseCard: @Composable (StreamItem, Int, Boolean) -> Unit =
-            { item, index, naturalAspect ->
+        val browseCard: @Composable (StreamItem, Int, Boolean, Int) -> Unit =
+            { item, index, naturalAspect, colorIndex ->
                 val cardKey = "${item.type}_${item.id}"
                 ItemGridCard(
                     // Batch 3/6: record art, reserved 2:3.
@@ -819,6 +819,7 @@ fun BrowseScreen(
                         { vm.toggleFavorite(item) }
                     },
                     index = index,
+                    colorIndex = colorIndex,
                     watched = cardKey in slice.watchedKeys,
                     naturalAspect = naturalAspect,
                     // Memoized per card (audit B per-card
@@ -1103,8 +1104,10 @@ fun BrowseScreen(
                     windowed,
                     key = { _, item -> "${item.type}_${item.id}" },
                     contentType = { _, _ -> "card" },
-                ) { _, item ->
-                    browseCard(item, -1, true)
+                ) { colorIndex, item ->
+                    // Animation v2 sentinel stays -1;
+                    // Colour Engine gets real grid index.
+                    browseCard(item, -1, true, colorIndex)
                 }
             }
             }
@@ -1167,7 +1170,7 @@ fun BrowseScreen(
                     },
                     contentType = { "card" },
                 ) { index ->
-                    browseCard(windowed[index], index, false)
+                    browseCard(windowed[index], index, false, index)
                 }
             }
             }

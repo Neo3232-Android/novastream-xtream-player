@@ -15,43 +15,45 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 /**
- * Title Card Colour Engine (Mohammed approved
- * 2026-12-29): cache + prefetch + observable solved
- * state around [ColourSolver], mirroring the glow
- * EffectsEngine structure. Replaces the ad-hoc
- * v4/v5/v6 assignment that kept failing on the GT 6.
+ * Title Card Colour Engine integration (v1.2.364 fix).
  *
- * Rules the engine owns once, for every grid
- * (Movies/Series/Home/Search/My List/Downloads):
- * - Whole visible window solved together; sampling
- *   trickle order cannot change the result.
- * - Touching cards (diagonals too): different
- *   mega-family AND hue >= 60 apart. Any two cards
- *   visible together: hue >= 30 apart (no 2 reds,
- *   no 3 greens). Home rows use Neighbour Distinct.
- * - Shown cards never recolour; insertion re-solves
- *   only unshown cards around pinned neighbours.
- * - Charcoal never competes for colourful art.
- * - Instant first frame: [peekPersisted] is
- *   synchronous from the persisted pool (|c7; a |c6
- *   pool enters as candidates only, never a pin, and
- *   re-saves as |c7). Prefetch persists pools ahead
- *   of scroll. A truly unseen poster holds its final
- *   layout, colour lands once, then it is persisted
- *   first-frame exact forever. No colour fade/pop.
- * - No stutters: sampling on a bounded FIFO
- *   2-worker queue (visible first), window solving
- *   off Main on one FIFO thread, per-card StateFlow
- *   so only the solved card recomposes, brushes
- *   remembered card-side, no layout shift.
+ * v1.2.363 shipped a sound solver but starved it:
+ * Movies/Series passed Animation v2's -1 sentinel as
+ * the colour index, first-paint peek greedily assigned
+ * and persisted one card at a time, and |c7 primaries
+ * became pins. This engine is window-first instead:
+ *
+ * - Every surface passes a real colorIndex, separate
+ *   from Animation v2's index sentinel.
+ * - [peekPersisted] only reads a |c8 candidate pool
+ *   and enqueues it for the window solve. It never
+ *   assigns, commits, or persists a chosen primary.
+ *   The only first-frame colour peek returns is an
+ *   already-solved window assignment from this
+ *   session (overlap scroll / back / tab).
+ * - Visible + next-row cards buffer briefly, then
+ *   solve together off Main. Solved assignments are
+ *   cached per session+identity+index, so overlapping
+ *   windows reuse shown colours as pins and only new
+ *   cards solve around them.
+ * - Persistence is pools only under |c8. |c6/|c7
+ *   decisions are ignored and posters re-extract a
+ *   fresh top-12 pool. A chosen colour is never
+ *   persisted as a pin; a touching clash is never
+ *   placed as a pin for later windows.
+ * - Fallback order: strict pool, widened pool
+ *   (yellow/gold secondaries at reduced weight),
+ *   relax visible-distance, only then best-effort
+ *   touching. Diagnostics name the stage used.
+ * - No stutters: solving on one FIFO thread off
+ *   Main, sampling on the bounded 2-worker queue,
+ *   per-card StateFlow, remembered brushes card-side.
  */
 object ColourEngine {
     private const val MAX = 512
-    private const val WINDOW = 12
     private const val MAX_SESSIONS = 24
+    const val CACHE_SUFFIX = "|c8"
 
-    /** Diagnostics (solve ms is measured for reporting
-     *  only; no decision ever reads the clock). */
     data class Diagnostics(
         val solveMs: Float = 0f,
         val nodes: Int = 0,
@@ -59,6 +61,8 @@ object ColourEngine {
         val cacheMisses: Int = 0,
         val violations: List<String> = emptyList(),
         val explanation: String = "",
+        /** strict / widened / relax-visible / best-effort */
+        val stage: String = "",
     )
 
     @Volatile
@@ -67,11 +71,13 @@ object ColourEngine {
 
     private class Session {
         val placed = LinkedHashMap<Int, FeaturedPalette>()
-        val recent = ArrayDeque<FeaturedPalette>()
         val solvedByKey =
             LinkedHashMap<String, FeaturedPalette>()
         val solvedByIdentity =
             LinkedHashMap<String, FeaturedPalette>()
+        val indexByIdentity =
+            LinkedHashMap<String, Int>()
+        val provisionalIdentities = mutableSetOf<String>()
         val pending = mutableListOf<Pending>()
         var flushScheduled = false
         var flushGeneration = 0
@@ -79,14 +85,16 @@ object ColourEngine {
 
     private class Pending(
         val key: String,
-        val sampled: FeaturedPalette,
-        val index: Int,
-        val columns: Int,
+        var sampled: FeaturedPalette,
+        var index: Int,
+        var columns: Int,
         val callbacks: MutableList<(FeaturedPalette) -> Unit>,
-    )
+    ) {
+        val identity: String
+            get() = key.split('|').take(2)
+                .joinToString("|")
+    }
 
-    // Per-card observable solved state: a solve
-    // recomposes only its own card, never the grid.
     private val solvedFlows =
         java.util.concurrent.ConcurrentHashMap<
             String, MutableStateFlow<FeaturedPalette?>,
@@ -100,8 +108,6 @@ object ColourEngine {
             MutableStateFlow(peek(identity, session))
         }
 
-    // Test/diagnostic counter only; cards never
-    // collect this (that would recompose the grid).
     private val _solvedVersion = MutableStateFlow(0)
     val solvedVersion: StateFlow<Int> =
         _solvedVersion.asStateFlow()
@@ -111,9 +117,6 @@ object ColourEngine {
             .getOrNull()
     }
 
-    // Window solves serialize on one FIFO thread off
-    // Main: two batches can never solve against the
-    // same stale pins and clash.
     private val solveScope = CoroutineScope(
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "colour-engine-solve").apply {
@@ -135,29 +138,46 @@ object ColourEngine {
     private fun session(name: String): Session =
         sessions.getOrPut(name) { Session() }
 
-    /** |c6 pools are candidates only; everything the
-     *  engine stores or keys by is |c7. */
-    fun canonicalKey(key: String): String =
-        if (key.endsWith("|c6")) {
-            key.dropLast(3) + "|c7"
-        } else {
-            key
-        }
+    /** Fresh sampled keys canonicalize to |c8. Stored
+     *  |c6/|c7 entries are never read as pools/pins;
+     *  see [peekPersisted]. */
+    fun canonicalKey(key: String): String {
+        val base = key.replace(Regex("\\|c\\d+$"), "")
+        return base + CACHE_SUFFIX
+    }
+
+    fun isCurrentCacheKey(key: String): Boolean =
+        key.endsWith(CACHE_SUFFIX)
 
     @Synchronized
     fun peek(
         identity: String,
         session: String = "default",
-    ): FeaturedPalette? =
-        sessions[session]?.solvedByIdentity?.get(identity)
+        index: Int = -1,
+    ): FeaturedPalette? {
+        val s = sessions[session] ?: return null
+        val solved = s.solvedByIdentity[identity]
+            ?: return null
+        val solvedIndex = s.indexByIdentity[identity]
+        // Same title at a new grid position is a new
+        // window problem, not a pin from the old one.
+        if (index >= 0 && solvedIndex != null &&
+            solvedIndex != index &&
+            identity !in s.provisionalIdentities
+        ) {
+            return null
+        }
+        return solved
+    }
 
     /**
-     * Instant first paint: synchronous peek of the
-     * persisted candidate pool BEFORE composition,
-     * solved against this session's pinned neighbours
-     * immediately. Known/cached/prefetched cards paint
-     * exact colour on frame one — no neutral panel,
-     * no fade, no colour pop in front of the user.
+     * Window-first peek: return only an already-solved
+     * session assignment (first frame on overlap
+     * scroll/back/tab). A persisted |c8 pool is
+     * enqueued for the off-Main window solve and null
+     * is returned — peek never greedily assigns,
+     * commits, or persists a primary. |c6/|c7 pools
+     * are ignored so the poster re-extracts top-12.
      */
     fun peekPersisted(
         identity: String,
@@ -165,11 +185,17 @@ object ColourEngine {
         index: Int = -1,
         columns: Int = 3,
     ): FeaturedPalette? {
-        peek(identity, session)?.let {
+        peek(identity, session, index)?.let {
             diagnostics = diagnostics.copy(
                 cacheHits = diagnostics.cacheHits + 1,
             )
             return it
+        }
+        if (index < 0) {
+            diagnostics = diagnostics.copy(
+                cacheMisses = diagnostics.cacheMisses + 1,
+            )
+            return null
         }
         val (key, raw) = UiData.bridge
             .titleCardColorForIdentity(identity)
@@ -179,53 +205,59 @@ object ColourEngine {
                 )
                 return null
             }
-        val decoded = FeaturedColorTool.decodePalette(raw)
-            ?: return null
+        if (!isCurrentCacheKey(key)) {
+            diagnostics = diagnostics.copy(
+                cacheMisses = diagnostics.cacheMisses + 1,
+            )
+            return null
+        }
         val pool = FeaturedColorTool.decodeCandidates(raw)
+        if (pool.isEmpty()) {
+            diagnostics = diagnostics.copy(
+                cacheMisses = diagnostics.cacheMisses + 1,
+            )
+            return null
+        }
         diagnostics = diagnostics.copy(
             cacheHits = diagnostics.cacheHits + 1,
         )
-        return assign(
+        submit(
             key,
             FeaturedPalette(
-                decoded.first, decoded.second,
-                pool.ifEmpty {
-                    listOf(
-                        FeaturedColorCandidate(
-                            decoded.first, 1f,
-                        ),
-                    )
-                },
+                primary = pool.first().color,
+                secondary = pool.getOrNull(1)?.color,
+                candidates = pool,
             ),
             index, columns, session,
-        )
+        ) { }
+        return null
     }
 
-    /** Prefetch path: persist a sampled pool ahead of
-     *  scroll arrival (visible + next rows) so first
-     *  paint is exact. Pool only; the session solve
-     *  happens synchronously at first paint. */
+    /** Persist a candidate POOL only (extraction
+     *  primary + top-12 candidates), never a chosen
+     *  assignment. Existing |c8 pool wins. */
     fun persistPool(key: String, palette: FeaturedPalette) {
         val canonical = canonicalKey(key)
         if (UiData.bridge.titleCardColor(canonical) != null) {
             return
         }
+        val pool = FeaturedColorTool
+            .sanitize(palette.candidates).take(12)
+            .ifEmpty { optionsFor(palette, widen = true) }
         UiData.bridge.saveTitleCardColor(
             canonical,
             FeaturedColorTool.encodePaletteWithCandidates(
-                palette.primary, palette.secondary,
-                optionsFor(palette),
+                palette.primary, palette.secondary, pool,
             ),
         )
     }
 
     /**
-     * Solve one card now (first-paint peek path):
-     * the same whole-window solver with this card as
-     * the window and shown neighbours as pins.
-     * Trivial pure math, safe synchronously.
+     * Synchronous window flush for tests/diagnostics.
+     * Production cards use [submit]/[peekPersisted];
+     * this is not a greedy one-card assign — it goes
+     * through the same buffered window solve + pins.
      */
-    @Synchronized
     fun assign(
         key: String,
         sampled: FeaturedPalette,
@@ -233,40 +265,20 @@ object ColourEngine {
         columns: Int = 3,
         session: String = "default",
     ): FeaturedPalette {
-        val canonical = canonicalKey(key)
-        val s = session(session)
-        s.solvedByKey[canonical]?.let { solved ->
-            place(s, index, solved)
-            return solved
+        var result: FeaturedPalette? = null
+        submit(key, sampled, index, columns, session) {
+            result = it
         }
-        val options = optionsFor(sampled)
-        val started = System.nanoTime()
-        val result = ColourSolver.solve(
-            cards = listOf(
-                ColourCard(
-                    index = index,
-                    title = canonical,
-                    candidates = options.map {
-                        ColourCandidate.of(it)
-                    },
-                ),
-            ),
-            columns = columns,
-            spec = ColourPresets.forSession(session),
-            pins = pinsFor(s, listOf(index), columns),
-        )
-        recordDiagnostics(result, started)
-        val chosenColor = result.assignment[index]?.color
-        val chosen = options.firstOrNull {
-            it.color == chosenColor
-        } ?: options.first()
-        return commit(
-            s, session, canonical, sampled, options,
-            chosen, index,
-        )
+        if (result == null) flush(session)
+        return result
+            ?: peek(
+                canonicalKey(key).split('|').take(2)
+                    .joinToString("|"),
+                session, index,
+            )
+            ?: sampled
     }
 
-    /** Direct window solve (diagnostics/tests). */
     fun solveWindow(
         cards: List<ColourCard>,
         columns: Int = 3,
@@ -277,13 +289,14 @@ object ColourEngine {
         val result = ColourSolver.solve(
             cards, columns, spec, pins,
         )
-        recordDiagnostics(result, started)
+        recordDiagnostics(result, started, "strict")
         return result
     }
 
     private fun recordDiagnostics(
         result: ColourResult,
         startedNanos: Long,
+        stage: String,
     ) {
         diagnostics = diagnostics.copy(
             solveMs = (System.nanoTime() - startedNanos) /
@@ -291,29 +304,34 @@ object ColourEngine {
             nodes = result.nodes,
             violations = result.violations,
             explanation = result.explanation,
+            stage = stage,
         )
     }
 
-    /**
-     * Candidate options for one sampled palette:
-     * banned tones sanitized out, yellow family never
-     * spends (Seniors yellow spends its blue), top-12
-     * real groups kept, NO charcoal candidate — a
-     * colourful poster always spends a real colour,
-     * even if it must clash; charcoal only for
-     * genuine grey art (sampler returns no palette).
-     */
     internal fun optionsFor(
         sampled: FeaturedPalette,
+        widen: Boolean = false,
     ): List<FeaturedColorCandidate> {
         val sanitized = FeaturedColorTool.sanitize(
             sampled.candidates,
         )
-        val nonYellow = sanitized.filter {
-            val hsl = FeaturedColorTool.hslOf(it.color)
-            hsl.hue !in 40f..58f || hsl.saturation < 0.07f
+        fun isYellow(c: FeaturedColorCandidate): Boolean {
+            val hsl = FeaturedColorTool.hslOf(c.color)
+            return hsl.hue in 40f..58f &&
+                hsl.saturation >= 0.07f
         }
-        val clean = nonYellow.ifEmpty { sanitized }
+        val nonYellow = sanitized.filterNot { isYellow(it) }
+        val clean = if (widen) {
+            // Widened fallback: yellow/gold secondaries
+            // return at reduced weight, after every
+            // non-yellow real colour. Rendered panel
+            // hue still judges neighbours (warm plum),
+            // so Seniors never renders mustard.
+            nonYellow + sanitized.filter { isYellow(it) }
+                .map { it.copy(weight = it.weight * 0.55f) }
+        } else {
+            nonYellow.ifEmpty { sanitized }
+        }
         return clean.ifEmpty {
             listOf(
                 FeaturedColorCandidate(sampled.primary, 1f),
@@ -326,22 +344,11 @@ object ColourEngine {
         indices: List<Int>,
         columns: Int,
     ): List<ColourPin> {
-        if (indices.all { it < 0 }) {
-            // No grid position (legacy callers): recent
-            // shown cards constrain as visible pins.
-            return s.recent.map {
-                ColourPin(
-                    -1,
-                    ColourCandidate.of(
-                        FeaturedColorCandidate(it.primary, 1f),
-                    ),
-                )
-            }
-        }
+        if (indices.all { it < 0 }) return emptyList()
         return s.placed.entries
             .filter { (placedIndex, _) ->
                 placedIndex !in indices && indices.any {
-                    colourRelation(
+                    it >= 0 && colourRelation(
                         it, placedIndex, columns,
                     ) != ColourRelation.FAR
                 }
@@ -367,11 +374,8 @@ object ColourEngine {
         options: List<FeaturedColorCandidate>,
         chosen: FeaturedColorCandidate,
         index: Int,
+        touchingClash: Boolean,
     ): FeaturedPalette {
-        s.solvedByKey[key]?.let { solved ->
-            place(s, index, solved)
-            return solved
-        }
         val identity = key.split('|').take(2)
             .joinToString("|")
         val secondary = sampled.secondary?.takeIf {
@@ -386,17 +390,31 @@ object ColourEngine {
         )
         s.solvedByKey[key] = assigned
         s.solvedByIdentity[identity] = assigned
+        s.indexByIdentity[identity] = index
+        if (touchingClash) {
+            // Paint best-effort, but never pin a clash
+            // for later windows and never persist it.
+            s.provisionalIdentities += identity
+            if (s.placed[index] == assigned) {
+                s.placed.remove(index)
+            }
+        } else {
+            s.provisionalIdentities -= identity
+            if (index >= 0) {
+                s.placed[index] = assigned
+                while (s.placed.size > MAX) {
+                    s.placed.remove(s.placed.keys.first())
+                }
+            }
+        }
         _solvedVersion.value += 1
         solvedFlows["$session|$identity"]?.value = assigned
         trim(s.solvedByKey)
         trim(s.solvedByIdentity)
-        place(s, index, assigned)
-        UiData.bridge.saveTitleCardColor(
-            key,
-            FeaturedColorTool.encodePaletteWithCandidates(
-                assigned.primary, assigned.secondary, options,
-            ),
-        )
+        // Pool only: extraction primary + candidates.
+        // The chosen colour above is session state,
+        // never a persisted pin.
+        persistPool(key, sampled)
         return assigned
     }
 
@@ -408,29 +426,14 @@ object ColourEngine {
         }
     }
 
-    private fun place(
-        s: Session,
-        index: Int,
-        palette: FeaturedPalette,
-    ) {
-        if (index >= 0) {
-            s.placed[index] = palette
-            while (s.placed.size > MAX) {
-                s.placed.remove(s.placed.keys.first())
-            }
-        }
-        s.recent.remove(palette)
-        s.recent.addLast(palette)
-        while (s.recent.size > WINDOW) s.recent.removeFirst()
-    }
+    private fun windowSize(columns: Int): Int =
+        if (columns >= 32) 12
+        else (columns.coerceIn(1, 6) * 4).coerceAtMost(24)
 
     /**
-     * Buffered visible-window solve: candidates are
-     * collected briefly (poster sampling is async and
-     * out of order), then the whole window solves
-     * together off Main. Already-solved cards callback
-     * immediately (scroll/back/tab instant, never
-     * recoloured).
+     * Buffer a card's pool for the visible+next-row
+     * window solve off Main. Already-solved overlap
+     * cards callback immediately (first frame).
      */
     fun submit(
         key: String,
@@ -441,15 +444,20 @@ object ColourEngine {
         callback: (FeaturedPalette) -> Unit,
     ) {
         val canonical = canonicalKey(key)
+        val identity = canonical.split('|').take(2)
+            .joinToString("|")
         var immediate: FeaturedPalette? = null
         var flushNow = false
         synchronized(this) {
             val s = session(session)
-            immediate = s.solvedByKey[canonical]
+            immediate = peek(identity, session, index)
             if (immediate == null) {
                 val existing = s.pending
-                    .firstOrNull { it.key == canonical }
+                    .firstOrNull { it.identity == identity }
                 if (existing != null) {
+                    existing.sampled = sampled
+                    existing.index = index
+                    existing.columns = columns
                     existing.callbacks += callback
                 } else {
                     s.pending += Pending(
@@ -457,17 +465,15 @@ object ColourEngine {
                         mutableListOf(callback),
                     )
                 }
-                // Visible window + next rows ready:
-                // solve now instead of waiting.
                 flushNow = s.pending.size >=
-                    (columns.coerceIn(1, 6) * 4)
+                    windowSize(columns)
                 if (!flushNow && !s.flushScheduled) {
                     s.flushScheduled = true
                     val generation = ++s.flushGeneration
                     handler?.postDelayed(
                         {
                             flushScheduled(session, generation)
-                        }, 150,
+                        }, 50,
                     )
                 }
             }
@@ -482,8 +488,6 @@ object ColourEngine {
     ) {
         synchronized(this) {
             val s = sessions[session] ?: return
-            // Stale timer (immediate flush won): never
-            // clear newer pending work.
             if (generation != s.flushGeneration) return
         }
         flushAsync(session)
@@ -493,10 +497,96 @@ object ColourEngine {
         solveScope.launch { flush(session) }
     }
 
+    private data class StagedResult(
+        val result: ColourResult,
+        val stage: String,
+        val optionsByKey:
+            Map<String, List<FeaturedColorCandidate>>,
+    )
+
+    /** Fallback ladder: widen pool first, relax
+     *  visible distance next, touching last. */
+    private fun solveStaged(
+        ready: List<Pending>,
+        columns: Int,
+        spec: ColourSpec,
+        pins: List<ColourPin>,
+    ): StagedResult {
+        fun cardsFor(
+            optionsByKey:
+                Map<String, List<FeaturedColorCandidate>>,
+        ) = ready.map { pending ->
+            ColourCard(
+                index = pending.index,
+                title = pending.key,
+                candidates = optionsByKey[pending.key]
+                    .orEmpty().map {
+                        ColourCandidate.of(it)
+                    },
+            )
+        }
+        val strictOptions = ready.associate {
+            it.key to optionsFor(it.sampled, widen = false)
+        }
+        val widenedOptions = ready.associate {
+            it.key to optionsFor(it.sampled, widen = true)
+        }
+        fun relaxed(visible: Float) = spec.copy(
+            rules = spec.rules.copy(
+                visibleMinDist = minOf(
+                    spec.rules.visibleMinDist, visible,
+                ),
+            ),
+        )
+        val stages = listOf(
+            Triple("strict", strictOptions, spec),
+            Triple("widened", widenedOptions, spec),
+            Triple(
+                "relax-visible-18", widenedOptions,
+                relaxed(18f),
+            ),
+            Triple(
+                "relax-visible-0", widenedOptions,
+                relaxed(0f),
+            ),
+        ).distinctBy {
+            it.first + it.third.rules.visibleMinDist +
+                it.second.hashCode()
+        }
+        var best: StagedResult? = null
+        for ((stage, options, stageSpec) in stages) {
+            val result = ColourSolver.solve(
+                cards = cardsFor(options),
+                columns = columns,
+                spec = stageSpec,
+                pins = pins,
+            )
+            val staged = StagedResult(result, stage, options)
+            if (result.violations.isEmpty()) return staged
+            val touching = result.violations.count {
+                it.startsWith("TOUCHING")
+            }
+            val bestTouching = best?.result?.violations
+                ?.count { it.startsWith("TOUCHING") }
+                ?: Int.MAX_VALUE
+            if (touching < bestTouching ||
+                (touching == bestTouching &&
+                    result.violations.size <
+                    (best?.result?.violations?.size
+                        ?: Int.MAX_VALUE))
+            ) {
+                best = staged
+            }
+            // Do not stop at a zero-touching best
+            // effort: later stages relax visible
+            // distance and may remove the repeat too.
+        }
+        return best!!.copy(stage = "best-effort")
+    }
+
     /**
-     * Solve the buffered window now. Synchronous so
-     * tests and diagnostics are deterministic; the
-     * submit path always calls it off Main.
+     * Solve the buffered window now. Synchronous for
+     * tests/diagnostics; submit path calls off Main.
      */
     fun flush(session: String) {
         synchronized(flushLock) {
@@ -505,35 +595,19 @@ object ColourEngine {
                 val s = sessions[session] ?: return
                 s.flushScheduled = false
                 s.flushGeneration += 1
-                ready = s.pending.sortedWith(
-                    compareBy(
-                        {
-                            if (it.index < 0) {
-                                Int.MAX_VALUE
-                            } else {
-                                it.index
-                            }
-                        },
-                        { it.key },
-                    ),
-                )
+                ready = s.pending
+                    .filter { it.index >= 0 }
+                    .sortedWith(
+                        compareBy({ it.index }, { it.key }),
+                    )
+                    // One card per grid index: duplicate
+                    // indices would collide in the
+                    // solver assignment map.
+                    .distinctBy { it.index }
                 s.pending.clear()
             }
             if (ready.isEmpty()) return
             val columns = ready.first().columns
-            val optionsByKey = ready.associate {
-                it.key to optionsFor(it.sampled)
-            }
-            val cards = ready.map { pending ->
-                ColourCard(
-                    index = pending.index,
-                    title = pending.key,
-                    candidates = optionsByKey[pending.key]
-                        .orEmpty().map {
-                            ColourCandidate.of(it)
-                        },
-                )
-            }
             val pins = synchronized(this) {
                 pinsFor(
                     session(session),
@@ -542,26 +616,32 @@ object ColourEngine {
                 )
             }
             val started = System.nanoTime()
-            val result = ColourSolver.solve(
-                cards = cards,
-                columns = columns,
-                spec = ColourPresets.forSession(session),
-                pins = pins,
+            val staged = solveStaged(
+                ready, columns,
+                ColourPresets.forSession(session), pins,
             )
-            recordDiagnostics(result, started)
+            recordDiagnostics(
+                staged.result, started, staged.stage,
+            )
+            val touchingKeys = staged.result.violations
+                .filter { it.startsWith("TOUCHING") }
             for (pending in ready) {
-                val options = optionsByKey[pending.key]
+                val options = staged.optionsByKey[pending.key]
                     .orEmpty()
-                val chosenColor =
-                    result.assignment[pending.index]?.color
+                val chosenColor = staged.result
+                    .assignment[pending.index]?.color
                 val chosen = options.firstOrNull {
                     it.color == chosenColor
                 } ?: options.first()
+                val clash = touchingKeys.any {
+                    it.contains("'${pending.key}'")
+                }
                 val solved = synchronized(this) {
                     commit(
                         session(session), session,
                         pending.key, pending.sampled,
                         options, chosen, pending.index,
+                        touchingClash = clash,
                     )
                 }
                 pending.callbacks.forEach { it(solved) }

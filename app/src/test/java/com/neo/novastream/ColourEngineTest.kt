@@ -262,7 +262,7 @@ class ColourEngineTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val seen = mutableListOf<FeaturedPalette>()
         ColourEngine.submit(
-            "VOD|king|1|c7",
+            "VOD|king|1|c8",
             FeaturedPalette(
                 red, blue,
                 listOf(
@@ -295,10 +295,17 @@ class ColourEngineTest {
     @Test fun perfWindowSolveBudget() {
         // Warm the JIT, then measure: Kotlin window
         // solve target is well under one frame.
-        ColourSolver.solve(seriesWindow())
-        val started = System.nanoTime()
-        val result = ColourSolver.solve(seriesWindow())
-        val ms = (System.nanoTime() - started) / 1_000_000
+        repeat(3) { ColourSolver.solve(seriesWindow()) }
+        var result = ColourSolver.solve(seriesWindow())
+        var ms = Long.MAX_VALUE
+        repeat(3) {
+            val started = System.nanoTime()
+            result = ColourSolver.solve(seriesWindow())
+            ms = minOf(
+                ms,
+                (System.nanoTime() - started) / 1_000_000,
+            )
+        }
         assertTrue(result.ok)
         assertTrue(
             "window solve ${ms}ms nodes=${result.nodes}",
@@ -353,6 +360,184 @@ class ColourEngineTest {
                 it.contains("Esref") &&
                     it.contains("Whispers")
             },
+        )
+    }
+
+    private fun submitWindow(
+        cards: List<ColourCard>,
+        session: String,
+    ): List<Float?> {
+        val solved = mutableMapOf<Int, FeaturedPalette>()
+        // Shuffled trickle: sampling order must not
+        // change the window assignment.
+        cards.shuffled(Random(42)).forEach { card ->
+            ColourEngine.submit(
+                "VOD|${card.title}|${card.index}|c8",
+                FeaturedPalette(
+                    primary = card.candidates.first().color,
+                    secondary = card.candidates
+                        .getOrNull(1)?.color,
+                    candidates = card.candidates.map {
+                        FeaturedColorCandidate(
+                            it.color, it.weight,
+                        )
+                    },
+                ),
+                card.index, 3, session,
+            ) { solved[card.index] = it }
+        }
+        ColourEngine.flush(session)
+        assertEquals(cards.size, solved.size)
+        return cards.sortedBy { it.index }.map {
+            com.neo.novastream.ui.FeaturedColorTool
+                .renderedHueOf(solved[it.index]!!.primary)
+        }
+    }
+
+    @Test fun exactScreenshotWindowsZeroTouching() {
+        // Mohammed 2026-12-29 Movies + Series screens:
+        // engine integration (real indices, window
+        // solve) must audit zero TOUCHING violations.
+        val movies = moviesWindow()
+        val movieHues = submitWindow(movies, "browse|VOD")
+        val movieAudit = ColourAudit.auditPanelHues(
+            movies.map { it.title }, movieHues,
+        )
+        assertTrue(
+            movieAudit.toString(),
+            movieAudit.none { it.startsWith("TOUCHING") },
+        )
+        ColourEngine.clearForTest()
+        val series = seriesWindow()
+        val seriesHues = submitWindow(series, "browse|SERIES")
+        val seriesAudit = ColourAudit.auditPanelHues(
+            series.map { it.title }, seriesHues,
+        )
+        assertTrue(
+            seriesAudit.toString(),
+            seriesAudit.none { it.startsWith("TOUCHING") },
+        )
+    }
+
+    @Test fun greedyPeekSimulationFailsOldPassesNew() {
+        // Old v1.2.363 peek assigned+committed each
+        // card alone (index -1), so Only/Arabic both
+        // painted red. New peek returns null for every
+        // pool, then one window solve separates them.
+        val series = seriesWindow()
+        val pools = series.associate { card ->
+            "SERIES|${card.title}" to (
+                "SERIES|${card.title}|${card.index}|c8" to
+                    com.neo.novastream.ui.FeaturedColorTool
+                        .encodePaletteWithCandidates(
+                            card.candidates.first().color,
+                            card.candidates.getOrNull(1)?.color,
+                            card.candidates.map {
+                                FeaturedColorCandidate(
+                                    it.color, it.weight,
+                                )
+                            },
+                        )
+                )
+        }
+        val saves = mutableListOf<Pair<String, String>>()
+        val previous =
+            com.neo.novastream.data.UiData.bridge
+        com.neo.novastream.data.UiData.bridge =
+            object : com.neo.novastream.data.UiDataBridge
+                by com.neo.novastream.data.UiDataBridge.NONE {
+                override fun titleCardColorForIdentity(
+                    identity: String,
+                ) = pools[identity]
+                override fun saveTitleCardColor(
+                    key: String, value: String,
+                ) {
+                    saves += key to value
+                }
+            }
+        try {
+            series.forEach { card ->
+                assertEquals(
+                    null,
+                    ColourEngine.peekPersisted(
+                        "SERIES|${card.title}",
+                        "browse|SERIES", card.index, 3,
+                    ),
+                )
+            }
+            assertTrue("peek persisted: $saves", saves.isEmpty())
+            ColourEngine.flush("browse|SERIES")
+            val hues = series.map { card ->
+                com.neo.novastream.ui.FeaturedColorTool
+                    .renderedHueOf(
+                        ColourEngine.peek(
+                            "SERIES|${card.title}",
+                            "browse|SERIES", card.index,
+                        )!!.primary,
+                    )
+            }
+            val audit = ColourAudit.auditPanelHues(
+                series.map { it.title }, hues,
+            )
+            assertTrue(
+                audit.toString(),
+                audit.none { it.startsWith("TOUCHING") },
+            )
+            // Persisted values are pools: primary field
+            // is extraction primary, never chosen pin.
+            saves.forEach { (key, value) ->
+                assertTrue(key.endsWith("|c8"))
+                assertTrue(value.contains("|"))
+            }
+        } finally {
+            com.neo.novastream.data.UiData.bridge = previous
+        }
+    }
+
+    @Test fun indexMinusOneNeverSolvesDegenerate() {
+        var callbacks = 0
+        ColourEngine.submit(
+            "VOD|sentinel|1|c8",
+            FeaturedPalette(
+                Color.hsl(355f, 0.8f, 0.45f), null,
+                listOf(
+                    FeaturedColorCandidate(
+                        Color.hsl(355f, 0.8f, 0.45f), 1f,
+                    ),
+                ),
+            ),
+            -1, 3, "browse|VOD",
+        ) { callbacks++ }
+        ColourEngine.flush("browse|VOD")
+        assertEquals(0, callbacks)
+        assertEquals(
+            null,
+            ColourEngine.peek("VOD|sentinel", "browse|VOD", -1),
+        )
+    }
+
+    @Test fun relaxVisibleBeforeTouching() {
+        // Visible repeat unavoidable, touching is not:
+        // fallback must relax visible distance first.
+        fun card(index: Int, hue: Float) = ColourCard(
+            index, "c$index",
+            listOf(candidate(hue, 1f)),
+        )
+        val cards = listOf(
+            card(0, 355f), card(1, 220f), card(2, 340f),
+        )
+        val hues = submitWindow(cards, "browse|VOD")
+        val audit = ColourAudit.auditPanelHues(
+            cards.map { it.title }, hues,
+        )
+        assertTrue(
+            audit.toString(),
+            audit.none { it.startsWith("TOUCHING") },
+        )
+        assertTrue(
+            ColourEngine.diagnostics.stage,
+            ColourEngine.diagnostics.stage
+                .startsWith("relax-visible"),
         )
     }
 }

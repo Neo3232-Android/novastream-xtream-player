@@ -1640,14 +1640,18 @@ fun ItemDetailScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(
+                    itemsIndexed(
                         franchise,
-                        key = { "fr_${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { entry ->
+                        key = { _, it -> "fr_${it.type}_${it.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { colorIndex, entry ->
                         val entryKey = "${entry.type}_${entry.id}"
                         ItemGridCard(
                             item = entry,
+                            colorIndex = colorIndex,
+                            gridColumns = 64,
+                            colorSession = "detail|franchise|" +
+                                detail.type + "|" + detail.id,
                             // Batch 4/6: detail Franchise row
                             // paints the ArtRecord like Home.
                             useArtRecord = true,
@@ -1692,7 +1696,7 @@ fun ItemDetailScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(similarList, key = { "sim_${it.item.type}_${it.item.id}" }, contentType = { "card" }) { explained ->
+                        itemsIndexed(similarList, key = { _, it -> "sim_${it.item.type}_${it.item.id}" }, contentType = { _, _ -> "card" }) { colorIndex, explained ->
                             val sim = explained.item
                             val simKey = "${sim.type}_${sim.id}"
                             val similarState =
@@ -1700,6 +1704,10 @@ fun ItemDetailScreen(
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
                                     item = sim,
+                                    colorIndex = colorIndex,
+                                    gridColumns = 64,
+                                    colorSession = "detail|similar|" +
+                                        detail.type + "|" + detail.id,
                                     // Batch 4/6: More Like This
                                     // paints the ArtRecord.
                                     useArtRecord = true,

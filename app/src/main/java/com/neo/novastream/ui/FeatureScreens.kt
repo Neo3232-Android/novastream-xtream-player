@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -689,6 +690,7 @@ fun ActorScreen(
                         ItemGridCard(
                             item = item,
                             index = index,
+                            colorIndex = index,
                             gridColumns = state.settings
                                 .gridColumns.coerceIn(2, 6),
                             colorSession = "actor|" +
@@ -918,15 +920,16 @@ fun MyListScreen(
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(
+                itemsIndexed(
                     alertItems,
-                    key = { "alert_${it.type}_${it.id}" },
-                    contentType = { "followedAlert" },
-                ) { item ->
+                    key = { _, it -> "alert_${it.type}_${it.id}" },
+                    contentType = { _, _ -> "followedAlert" },
+                ) { colorIndex, item ->
                     ItemGridCard(
                         useArtRecord = true,
                         gridColumns = 64,
                         colorSession = "mylist|alerts",
+                        colorIndex = colorIndex,
                         item = item,
                         isFavorite = "${item.type}_${item.id}" in
                             state.favoriteKeys,
@@ -1051,6 +1054,7 @@ fun MyListScreen(
                         // Batch 3/6: My List record art.
                         useArtRecord = true,
                         index = index,
+                        colorIndex = index,
                         colorSession = "mylist|" +
                             state.settings.myListSort + "|" +
                             state.settings.myListFilter +
@@ -2043,7 +2047,7 @@ fun KidsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(favorites, key = { "${it.type}_${it.itemId}" }, contentType = { "card" }) { fav ->
+                    gridItemsIndexed(favorites, key = { _, it -> "${it.type}_${it.itemId}" }, contentType = { _, _ -> "card" }) { colorIndex, fav ->
                         val streamItem = state.itemIndex["${fav.type}_${fav.itemId}"]
                             ?: StreamItem(
                                 id = fav.itemId, name = fav.name, icon = fav.icon,
@@ -2051,6 +2055,9 @@ fun KidsScreen(
                             )
                         ItemGridCard(
                             item = streamItem,
+                            colorIndex = colorIndex,
+                            gridColumns = 3,
+                            colorSession = "kids|3",
                             isFavorite = true,
                             onClick = {
                                 if (streamItem.type == ContentType.SERIES) {

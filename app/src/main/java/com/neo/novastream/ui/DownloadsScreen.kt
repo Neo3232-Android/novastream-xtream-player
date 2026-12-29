@@ -1646,6 +1646,7 @@ L10n.date(entry.createdAt),
                                 // Batch 3/6: record art.
                                 useArtRecord = true,
                                 index = index,
+                                colorIndex = index,
                                 colorSession = "downloads|" +
                                     state.settings.gridColumns,
                                 gridColumns = state.settings.gridColumns.coerceIn(2, 6),

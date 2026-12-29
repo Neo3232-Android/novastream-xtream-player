@@ -903,6 +903,7 @@ fun SearchScreen(
             SearchResultCard(
                 item = item,
                 index = index,
+                colorIndex = index,
                 colorSession = "search|" + query +
                     "|" + item.type + "|3",
                 isFavorite = "${item.type}_${item.id}" in
@@ -1439,6 +1440,7 @@ internal fun SearchSectionHeader(title: String) {
 internal fun SearchResultCard(
     item: StreamItem,
     index: Int,
+    colorIndex: Int = index,
     animateEntrance: Boolean = true,
     isFavorite: Boolean,
     watched: Boolean,
@@ -1453,12 +1455,12 @@ internal fun SearchResultCard(
         item.type != ContentType.LIVE
     val identity = "${item.type}|${item.id}"
     var artPalette by remember(
-        identity, artColour, colorSession,
+        identity, artColour, colorSession, colorIndex,
     ) {
         mutableStateOf(
             if (artColour) {
                 ColourEngine.peekPersisted(
-                    identity, colorSession, index, 3,
+                    identity, colorSession, colorIndex, 3,
                 )
             } else {
                 null
@@ -1475,8 +1477,8 @@ internal fun SearchResultCard(
             artPalette = solvedPalette
         }
     }
-    // Instant colour: no animation, exact first paint
-    // for known cards.
+    // Window-first colour: no animation; solved
+    // overlap assignment paints first frame.
     val primary = artPalette?.primary
         ?: Color.hsl(0f, 0f, 0.13f)
     val artColors = if (artColour) {
@@ -1550,7 +1552,7 @@ internal fun SearchResultCard(
                 onArtColor = if (artColour) {
                     { sampled, key ->
                         ColourEngine.submit(
-                            key, sampled, index, 3,
+                            key, sampled, colorIndex, 3,
                             colorSession,
                         ) { assigned ->
                             if (artPalette != assigned) {

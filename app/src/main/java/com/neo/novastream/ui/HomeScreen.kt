@@ -1366,11 +1366,12 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(visibleFavorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
+                    itemsIndexed(visibleFavorites, key = { _, it -> "${it.type}_${it.id}" }, contentType = { _, _ -> "card" }) { colorIndex, streamItem ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row1",
+                            colorIndex = colorIndex,
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                             onClick = remember(streamItem.id) {
@@ -1422,16 +1423,17 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(
+                    itemsIndexed(
                         diffItems,
-                        key = { "diff_${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { item ->
+                        key = { _, it -> "diff_${it.type}_${it.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { colorIndex, item ->
                         val cardKey = Taste.itemKey(item)
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row2",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = cardKey in state.favoriteKeys,
                             onClick = remember(item.id, diffItems) {
@@ -1480,17 +1482,18 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(
+                        itemsIndexed(
                             recommendations,
-                            key = { "rec_${it.item.type}_${it.item.id}" },
-                            contentType = { "card" },
-                        ) { explained ->
+                            key = { _, it -> "rec_${it.item.type}_${it.item.id}" },
+                            contentType = { _, _ -> "card" },
+                        ) { colorIndex, explained ->
                             val item = explained.item
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
                                     useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row3",
+                            colorIndex = colorIndex,
                                     item = item,
                                     isFavorite = "${item.type}_${item.id}" in
                                         state.favoriteKeys,
@@ -1550,13 +1553,14 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                items(rowItems, key = { "personal_${rowTitle.hashCode()}_${it.item.type}_${it.item.id}" }, contentType = { "card" }) { explained ->
+                                itemsIndexed(rowItems, key = { _, it -> "personal_${rowTitle.hashCode()}_${it.item.type}_${it.item.id}" }, contentType = { _, _ -> "card" }) { colorIndex, explained ->
                                     val item = explained.item
                                     Column(modifier = Modifier.width(130.dp)) {
                                         ItemGridCard(
                                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row4",
+                            colorIndex = colorIndex,
                                             item = item,
                                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                                             onClick = remember(item.id, rowItems) {
@@ -1598,11 +1602,12 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
+                    itemsIndexed(state.recentlyAdded, key = { _, it -> "ra_${it.type}_${it.id}" }, contentType = { _, _ -> "card" }) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row5",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.recentlyAdded) {
@@ -1636,11 +1641,12 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(state.topRated, key = { "tr_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
+                    itemsIndexed(state.topRated, key = { _, it -> "tr_${it.type}_${it.id}" }, contentType = { _, _ -> "card" }) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row6",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.topRated) {
@@ -1681,11 +1687,12 @@ fun HomeScreen(
                         top10Items,
                         key = { _, item -> "top10_${item.type}_${item.id}" },
                         contentType = { _, _ -> "card" },
-                    ) { rank, item ->
+                    ) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row7",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
@@ -1702,7 +1709,7 @@ fun HomeScreen(
                             // Rank sits on the poster corner
                             // inside the card — never over the
                             // rating chip below it.
-                            rank = rank + 1,
+                            rank = colorIndex + 1,
                         )
                     }
                 }
@@ -1731,7 +1738,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(recent, key = { "${it.type}_${it.itemId}_${it.watchedAt}" }, contentType = { "card" }) { hist ->
+                    itemsIndexed(recent, key = { _, it -> "${it.type}_${it.itemId}_${it.watchedAt}" }, contentType = { _, _ -> "card" }) { colorIndex, hist ->
                         val streamItem = state.itemIndex["${hist.type}_${hist.itemId}"]
                             ?: StreamItem(
                                 id = hist.itemId, name = hist.name, icon = hist.icon,
@@ -1741,6 +1748,7 @@ fun HomeScreen(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row8",
+                            colorIndex = colorIndex,
                             item = streamItem,
                             isFavorite = vm.isFavorite(streamItem),
                             onClick = remember(streamItem.id) {
@@ -1782,15 +1790,16 @@ fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(
+                    itemsIndexed(
                         collection.items,
-                        key = { "smart_${collection.title}_${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { item ->
+                        key = { _, it -> "smart_${collection.title}_${it.type}_${it.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row9",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, collection.items) {
@@ -1830,11 +1839,12 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.bouncyEntrance(6, stagger = false),
                 ) {
-                    items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
+                    itemsIndexed(state.spotlightItems, key = { _, it -> "sp_${it.type}_${it.id}" }, contentType = { _, _ -> "card" }) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
                             colorSession = "home|row10",
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.spotlightItems) {
@@ -1981,14 +1991,17 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(
+                    gridItemsIndexed(
                         items,
-                        key = { "seeall_${it.type}_${it.id}" },
-                        contentType = { "card" },
-                    ) { item ->
+                        key = { _, it -> "seeall_${it.type}_${it.id}" },
+                        contentType = { _, _ -> "card" },
+                    ) { colorIndex, item ->
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = state.settings.gridColumns.coerceIn(2, 6),
+                            colorSession = "home|seeall|" + title + "|" +
+                                state.settings.gridColumns,
+                            colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,

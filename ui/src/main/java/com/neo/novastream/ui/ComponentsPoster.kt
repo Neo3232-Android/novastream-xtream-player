@@ -410,10 +410,12 @@ fun PosterImage(
                 val raw = UiData.bridge.titleCardColor(key)
                 val decoded = FeaturedColorTool
                     .decodePalette(raw)
-                if (decoded != null) {
+                val pool = FeaturedColorTool
+                    .decodeCandidates(raw)
+                // Pool-only |c8: no pool = re-extract
+                // top-12 from the loaded poster.
+                if (decoded != null && pool.isNotEmpty()) {
                     sampledColorKey[0] = effectiveUrl
-                    val pool = FeaturedColorTool
-                        .decodeCandidates(raw)
                     onArtColor(
                         FeaturedPalette(
                             decoded.first, decoded.second,
@@ -793,19 +795,19 @@ private fun ArtDecisionImage(
     val sampledColorInFlight = remember(freezeKey, slot) {
         arrayOfNulls<String>(1)
     }
-    // Accurate+instant: persisted assigned colour for
+    // Accurate+instant: persisted candidate pool for
     // this title+poster identity paints before any
-    // sampling; sampling then never recolours it.
+    // sampling; window solve spends a candidate, never a pin.
     if (onArtColor != null && artColorPersisted) {
         LaunchedEffect(decision.cacheKey) {
             val key = titleCardColorKey(item, decision.cacheKey)
             val raw = UiData.bridge.titleCardColor(key)
             val decoded = FeaturedColorTool
                 .decodePalette(raw)
-            if (decoded != null) {
+            val pool = FeaturedColorTool
+                .decodeCandidates(raw)
+            if (decoded != null && pool.isNotEmpty()) {
                 sampledColorKey[0] = decision.cacheKey
-                val pool = FeaturedColorTool
-                    .decodeCandidates(raw)
                 onArtColor(
                     FeaturedPalette(
                         decoded.first, decoded.second,
@@ -990,7 +992,7 @@ data class FeaturedPalette(
  *  poster identity. Art identity change = new key =
  *  re-sample; same poster never recolours. */
 fun titleCardColorKey(item: StreamItem, artKey: String): String =
-    "${item.type}|${item.id}|${artKey.hashCode()}|c7"
+    "${item.type}|${item.id}|${artKey.hashCode()}|c8"
 
 /**
  * Title-card colour assignment lives in the Colour
@@ -1029,7 +1031,7 @@ internal fun featuredArtColorResult(
     bitmap: android.graphics.Bitmap,
     visible: Boolean = true,
 ): ArtColorOutcome {
-    featuredArtColors[key + "|c7"]?.let {
+    featuredArtColors[key + "|c8"]?.let {
         return ArtColorOutcome(it, false)
     }
     return runCatching {
@@ -1054,7 +1056,7 @@ private fun featuredArtColorLocked(
     key: String,
     bitmap: android.graphics.Bitmap,
 ): FeaturedPalette? {
-    featuredArtColors[key + "|c7"]?.let { return it }
+    featuredArtColors[key + "|c8"]?.let { return it }
     val extraction = ColourExtraction
         .extractFromBitmap(bitmap, poolSize = 12)
     val candidates = extraction.candidates
@@ -1071,7 +1073,7 @@ private fun featuredArtColorLocked(
         secondary?.color,
         candidates,
     )
-    featuredArtColors[key + "|c7"] = sampled
+    featuredArtColors[key + "|c8"] = sampled
     return sampled
 }
 
@@ -1246,7 +1248,7 @@ private val artPrefetchSeen =
  * arrival the pool is persisted and first paint is
  * exact. Background priority: visible sampling wins.
  * Only the candidate pool is persisted here; the
- * session solve happens synchronously at first paint.
+ * window solve happens off Main before scroll arrival.
  */
 private fun precomputeTitleCardColor(
     item: StreamItem,

@@ -15,31 +15,18 @@ object TitleCardColors {
 
     const val MAX_ENTRIES = 5_000
 
-    // Identity -> key index for synchronous first-paint
-    // peek: cards must paint exact colour on the
-    // first frame, never neutral then colour. Colour
-    // Engine pools are |c7; a |c6 pool is indexed only
-    // as fallback candidates (never a pin) until the
-    // engine re-saves it as |c7. Older entries ignored.
+    // Identity -> key index for window-first peek.
+    // Only |c8 candidate pools are indexed; |c6/|c7
+    // decisions are ignored so posters re-extract a
+    // fresh top-12 pool (v1.2.364 integration fix).
     private val byIdentity =
         java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun index(key: String) {
-        if (!key.endsWith("|c7") &&
-            !key.endsWith("|c6")
-        ) {
-            return
-        }
+        if (!key.endsWith("|c8")) return
         val identity = key.split('|').take(2)
             .joinToString("|")
-        val existing = byIdentity[identity]
-        // |c7 always wins over a |c6 fallback pool.
-        if (existing == null ||
-            key.endsWith("|c7") ||
-            !existing.endsWith("|c7")
-        ) {
-            byIdentity[identity] = key
-        }
+        byIdentity[identity] = key
     }
 
     fun forIdentity(
@@ -51,7 +38,9 @@ object TitleCardColors {
     }
 
     fun loadCached(cached: Map<String, String>) {
-        val incoming = cached.filterKeys { it !in resolved }
+        val incoming = cached.filterKeys {
+            it.endsWith("|c8") && it !in resolved
+        }
         if (incoming.isEmpty()) return
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }

@@ -167,6 +167,10 @@ fun ItemGridCard(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
     index: Int = -1,
+    // Real list/grid position for Colour Engine only.
+    // Animation v2 keeps [index] (-1 sentinel on
+    // Movies/Series masonry); colour must never use it.
+    colorIndex: Int = -1,
     watched: Boolean = false,
     onRemove: (() -> Unit)? = null,
     removeLabel: String = "Remove",
@@ -208,18 +212,21 @@ fun ItemGridCard(
     // crossfades once when sampling lands. No glow.
     val artColour = DesignPrefs.titleCardArtColour && !isLive
     val identity = "${item.type}|${item.id}"
+    val effectiveColorIndex =
+        if (colorIndex >= 0) colorIndex else index
     // Instant colour (Mohammed hard requirement):
-    // synchronous persisted peek before first paint;
-    // known/cached/prefetched cards paint exact
-    // colour frame one. No colour animation ever.
+    // window-first peek: solved overlap assignment
+    // paints frame one; |c8 pools enqueue for the
+    // off-Main window solve. No colour animation.
     var artPalette by remember(
         identity, artColour, colorSession,
+        effectiveColorIndex, gridColumns,
     ) {
         mutableStateOf(
             if (artColour) {
                 ColourEngine.peekPersisted(
                     identity, colorSession,
-                    index, gridColumns,
+                    effectiveColorIndex, gridColumns,
                 )
             } else {
                 null
@@ -266,7 +273,7 @@ fun ItemGridCard(
         if (artColour) {
             { sampled, key ->
                 ColourEngine.submit(
-                    key, sampled, index,
+                    key, sampled, effectiveColorIndex,
                     gridColumns, colorSession,
                 ) { assigned ->
                     if (artPalette != assigned) {
