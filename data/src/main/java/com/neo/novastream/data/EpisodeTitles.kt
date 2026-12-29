@@ -321,8 +321,20 @@ object EpisodeTitles {
         title: String,
         year: Int?,
         expectedType: String,
-    ): String? {
-        val metas = root["metas"] as? JsonArray ?: return null
+        signals: BackdropArt.ItemSignals? = null,
+    ): String? = (matchSearchMetaIdResult(
+        root, title, year, expectedType, signals,
+    ) as? BackdropArt.MatchResult.Matched)?.value
+
+    fun matchSearchMetaIdResult(
+        root: JsonObject,
+        title: String,
+        year: Int?,
+        expectedType: String,
+        signals: BackdropArt.ItemSignals? = null,
+    ): BackdropArt.MatchResult<String> {
+        val metas = root["metas"] as? JsonArray
+            ?: return BackdropArt.MatchResult.Absent
         val exact =
             ArrayList<BackdropArt.ExactCandidate<String>>()
         for (el in metas) {
@@ -353,11 +365,18 @@ object EpisodeTitles {
                     Regex("""(19|20)\d{2}""").find(it)?.value
                         ?.toIntOrNull()
                 }
+            val rating = (meta["imdbRating"] as? JsonPrimitive)
+                ?.content?.toDoubleOrNull() ?: 0.0
             exact += BackdropArt.ExactCandidate(
                 releaseYear, metaId, metaId,
+                signalScore = BackdropArt.signalScore(meta, signals),
+                poison = rating <= 0.0 &&
+                    CanonicalId.validImdbId(
+                        (meta["imdb_id"] as? JsonPrimitive)?.content,
+                    ) == null,
             )
         }
-        return BackdropArt.matchExact(exact, year)
+        return BackdropArt.matchExactResult(exact, year)
     }
 
     /**

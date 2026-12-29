@@ -18,7 +18,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * Batch 5/6: this object is now only the persisted rating
  * cache the badges read; the fetch merged into
  * IdentityMetadata (one fetch per identity), which writes
- * definitive answers here. Misses retry after 30 days.
+ * definitive answers here. Absent misses retry after 7 days;
+ * ambiguous titles retry after 1 day, never as a miss.
  *
  * Low-vote guard (v1.2.118): the addon exposes vote_average but NOT
  * vote_count, so a brand-new title with a single 10 vote shows a
@@ -48,7 +49,12 @@ object TmdbRatings {
     fun cacheKey(item: StreamItem): String = ImdbRatings.cacheKey(item)
 
     fun loadCached(cached: Map<String, String>) {
-        val incoming = cached.filterKeys { it !in resolved }
+        val migrated = cached.mapValues { (_, v) ->
+            if (v.startsWith("!") && '|' !in v) {
+                "?" + v.drop(1)
+            } else v
+        }
+        val incoming = migrated.filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
@@ -111,10 +117,13 @@ object TmdbRatings {
         // Hit with genre segment = done. Old rating-only hit
         // refetches once to backfill TMDB genres.
         if (!cached.startsWith("!") && '|' in cached) return false
-        if (!cached.startsWith("!")) return true
+        if (!cached.startsWith("!") &&
+            !cached.startsWith("?")
+        ) return true
         val missDay = cached.drop(1).toLongOrNull() ?: 0L
         val today = System.currentTimeMillis() / 86_400_000L
-        return today - missDay >= 30
+        return today - missDay >=
+            if (cached.startsWith("?")) 1 else 7
     }
 
     /** Kick off resolution for a displayed title (no-op if
@@ -142,12 +151,20 @@ object TmdbRatings {
         persist?.invoke()
     }
 
-    /** Definitive TMDB no-match: 30-day miss. Transient
-     *  failures never land here. */
+    /** Definitive TMDB no-match: 7-day miss. Transient
+     *  failures and ambiguity never land here. */
     fun recordMiss(item: StreamItem) {
         if (!needsResolve(item)) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
+        trimToCap()
+        persist?.invoke()
+    }
+
+    fun recordAmbiguous(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[cacheKey(item)] = "?$today"
         trimToCap()
         persist?.invoke()
     }
@@ -182,8 +199,19 @@ object TmdbRatings {
         search: JsonObject,
         title: String,
         year: Int?,
-    ): Pair<Double, List<String>>? {
-        val metas = search["metas"] as? JsonArray ?: return null
+        signals: BackdropArt.ItemSignals? = null,
+    ): Pair<Double, List<String>>? =
+        (matchTmdbResult(search, title, year, signals)
+            as? BackdropArt.MatchResult.Matched)?.value
+
+    fun matchTmdbResult(
+        search: JsonObject,
+        title: String,
+        year: Int?,
+        signals: BackdropArt.ItemSignals? = null,
+    ): BackdropArt.MatchResult<Pair<Double, List<String>>> {
+        val metas = search["metas"] as? JsonArray
+            ?: return BackdropArt.MatchResult.Absent
         // Count exact titles BEFORE the plausibility filter, so a
         // hidden fake 10.0 remake cannot make the other remake look
         // like the unique exact match (Fight for My Way 2017/2026):
@@ -210,10 +238,15 @@ object TmdbRatings {
                 releaseYear,
                 identity,
                 rating to parseMetaGenres(meta),
+                signalScore = BackdropArt.signalScore(meta, signals),
+                poison = rating <= 0.0 &&
+                    CanonicalId.validImdbId(
+                        (meta["imdb_id"] as? JsonPrimitive)?.content,
+                    ) == null,
             )
         }
         // Audit #26: same remake refusal as art.
-        return BackdropArt.matchExact(exact, year)
+        return BackdropArt.matchExactResult(exact, year)
     }
 
     /** Addon meta genres ("genre"/"genres" string array). */

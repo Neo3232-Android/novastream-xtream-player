@@ -239,10 +239,25 @@ object IdentityMetadata {
             )
         }
         val key = identityKey(item)
+        val ratingsNeedWork = ImdbRatings.needsResolve(item) ||
+            TmdbRatings.needsResolve(item)
         sessionCache[key]?.let { cached ->
-            if (!detail || cached.detailComplete) return cached
+            if ((!detail || cached.detailComplete) &&
+                !ratingsNeedWork
+            ) return cached
         }
-        val base = joinFetch(key, priority) { fetchBase(item) }
+        // Rating sinks retry independently of a cached art
+        // bundle (Ray: TMDB ambiguous, Cinemeta unique, but
+        // session bundle blocked the rating retry).
+        val base = if (ratingsNeedWork &&
+            sessionCache.containsKey(key)
+        ) {
+            joinFetch(key, priority, force = true) {
+                fetchBase(item)
+            }
+        } else {
+            joinFetch(key, priority) { fetchBase(item) }
+        }
         if (!detail || base.detailComplete ||
             item.type != ContentType.SERIES
         ) {
@@ -277,9 +292,10 @@ object IdentityMetadata {
     private suspend fun joinFetch(
         key: String,
         priority: Boolean,
+        force: Boolean = false,
         block: suspend () -> Bundle,
     ): Bundle {
-        sessionCache[key]?.let { return it }
+        if (!force) sessionCache[key]?.let { return it }
         val deferred = synchronized(inFlight) {
             inFlight.getOrPut(key) {
                 scope.async {
@@ -308,7 +324,10 @@ object IdentityMetadata {
     fun requestVisible(item: StreamItem) {
         if (item.type == ContentType.LIVE) return
         val key = identityKey(item)
-        if (sessionCache.containsKey(key)) return
+        if (sessionCache.containsKey(key) &&
+            !ImdbRatings.needsResolve(item) &&
+            !TmdbRatings.needsResolve(item)
+        ) return
         if (!visibleKeys.add(key)) return
         visiblePending.incrementAndGet()
         // Profile captured now (audit2 #37): if the user
@@ -373,6 +392,9 @@ object IdentityMetadata {
         var searchArt: BackdropArt.Art? = null
         var cinemetaSearchArt: BackdropArt.Art? = null
         var searchTmdbRating: Pair<Double, List<String>>? = null
+        var tmdbAmbiguous = false
+        var cinemetaAmbiguous = false
+        val signals = BackdropArt.itemSignals(item)
 
         // Both metas in parallel when both ids are already
         // known (the common canonical-id case): one round
@@ -425,22 +447,34 @@ object IdentityMetadata {
                 tmdbSearchOk = true
                 if (searchArt == null) {
                     searchArt = BackdropArt.matchArt(
-                        search, item.name, year, type,
+                        search, item.name, year, type, signals,
                     )
                 }
                 if (searchTmdbRating == null) {
-                    searchTmdbRating = TmdbRatings.matchTmdb(
-                        search, item.name, year,
-                    )
+                    when (val r = TmdbRatings.matchTmdbResult(
+                        search, item.name, year, signals,
+                    )) {
+                        is BackdropArt.MatchResult.Matched ->
+                            searchTmdbRating = r.value
+                        BackdropArt.MatchResult.Ambiguous ->
+                            tmdbAmbiguous = true
+                        BackdropArt.MatchResult.Absent -> Unit
+                    }
                 }
                 if (metaId == null) {
-                    val found = EpisodeTitles.matchSearchMetaId(
-                        search, item.name, year, type,
-                    )
-                    if (found != null) {
-                        metaId = found
-                        metaIdFromSearch = true
-                        break
+                    when (val r =
+                        EpisodeTitles.matchSearchMetaIdResult(
+                            search, item.name, year, type, signals,
+                        )
+                    ) {
+                        is BackdropArt.MatchResult.Matched -> {
+                            metaId = r.value
+                            metaIdFromSearch = true
+                            break
+                        }
+                        BackdropArt.MatchResult.Ambiguous ->
+                            tmdbAmbiguous = true
+                        BackdropArt.MatchResult.Absent -> Unit
                     }
                 } else if (searchArt != null) {
                     break
@@ -469,12 +503,18 @@ object IdentityMetadata {
                 cinemetaSearchOk = true
                 if (cinemetaSearchArt == null) {
                     cinemetaSearchArt = BackdropArt.matchArt(
-                        search, item.name, year, type,
+                        search, item.name, year, type, signals,
                     )
                 }
-                imdbId = ImdbRatings.matchCinemeta(
-                    search, item.name, year,
-                )
+                when (val r = ImdbRatings.matchCinemetaResult(
+                    search, item.name, year, signals,
+                )) {
+                    is BackdropArt.MatchResult.Matched ->
+                        imdbId = r.value
+                    BackdropArt.MatchResult.Ambiguous ->
+                        cinemetaAmbiguous = true
+                    BackdropArt.MatchResult.Absent -> Unit
+                }
                 if (imdbId != null) break
             }
         }
@@ -500,7 +540,7 @@ object IdentityMetadata {
                 if (search["metas"] !is JsonArray) continue
                 cinemetaSearchOk = true
                 cinemetaSearchArt = BackdropArt.matchArt(
-                    search, item.name, year, type,
+                    search, item.name, year, type, signals,
                 )
                 if (cinemetaSearchArt != null) break
             }
@@ -527,7 +567,11 @@ object IdentityMetadata {
                 ImdbRatings.parseGenres(cinemetaRoot),
             )
         } else if (imdbId == null && cinemetaSearchOk) {
-            ImdbRatings.recordMiss(item)
+            if (cinemetaAmbiguous) {
+                ImdbRatings.recordAmbiguous(item)
+            } else {
+                ImdbRatings.recordMiss(item)
+            }
         }
         val metaRating = tmdbRoot?.let {
             TmdbRatings.parseMetaRating(it)
@@ -551,6 +595,8 @@ object IdentityMetadata {
                         searchTmdbRating.first,
                         searchTmdbRating.second,
                     )
+                } else if (tmdbAmbiguous) {
+                    TmdbRatings.recordAmbiguous(item)
                 } else {
                     TmdbRatings.recordMiss(item)
                 }

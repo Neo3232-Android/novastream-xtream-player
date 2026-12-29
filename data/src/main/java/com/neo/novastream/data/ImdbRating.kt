@@ -12,7 +12,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * badges read; the fetch itself merged into IdentityMetadata
  * (one fetch per identity fills art/description/cast/rating/
  * episodes), which writes definitive answers here via
- * [recordDefinitive]/[recordMiss]. Misses retry after 30 days.
+ * [recordDefinitive]/[recordMiss]. Absent misses retry after 7 days;
+ * ambiguous titles retry after 1 day, never as a miss.
  */
 object ImdbRatings {
 
@@ -36,7 +37,16 @@ object ImdbRatings {
             (CatalogQuery.yearOf(item)?.toString() ?: "")
 
     fun loadCached(cached: Map<String, String>) {
-        val incoming = cached.filterKeys { it !in resolved }
+        // Invalidate poisoned plain misses from before the
+        // ambiguity fix: they may mean "two same-year films",
+        // not absent. Convert to 1-day ambiguous retry; a
+        // truly absent title rewrites a real miss on resolve.
+        val migrated = cached.mapValues { (_, v) ->
+            if (v.startsWith("!") && '|' !in v) {
+                "?" + v.drop(1)
+            } else v
+        }
+        val incoming = migrated.filterKeys { it !in resolved }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
         trimToCap()
@@ -158,18 +168,22 @@ object ImdbRatings {
     }
 
     /** True when this title still needs a network resolution:
-     *  unknown, an old hit missing its genre segment, or a miss
-     *  older than 30 days. */
+     *  unknown, an old hit missing its genre segment, an
+     * absent miss older than 7 days, or an ambiguous
+     * retry stamp older than 1 day. */
     fun needsResolve(item: StreamItem): Boolean {
         if (item.type == ContentType.LIVE) return false
         val cached = resolved[cacheKey(item)] ?: return true
         // Hit with genre segment = done. Old hit without it
         // refetches once to backfill Cinemeta genres.
         if (!cached.startsWith("!") && cached.count { it == '|' } >= 2) return false
-        if (!cached.startsWith("!")) return true
+        if (!cached.startsWith("!") &&
+            !cached.startsWith("?")
+        ) return true
         val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
         val today = System.currentTimeMillis() / 86_400_000L
-        return today - missDay >= 30
+        return today - missDay >=
+            if (cached.startsWith("?")) 1 else 7
     }
 
     /** Kick off resolution for a displayed title (no-op if
@@ -201,12 +215,21 @@ object ImdbRatings {
     }
 
     /** Definitive Cinemeta no-match (search answered, title
-     *  absent): 30-day miss. Transient failures never land
-     *  here, so a flaky moment cannot hide a rating. */
+     *  absent): 7-day miss. Transient failures and ambiguous
+     *  same-title/same-year results never land here. */
     fun recordMiss(item: StreamItem) {
         if (!needsResolve(item)) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] = "!$today"
+        trimToCap()
+        persist?.invoke()
+    }
+
+    /** Ambiguous identity: short 1-day retry, not a miss. */
+    fun recordAmbiguous(item: StreamItem) {
+        if (!needsResolve(item)) return
+        val today = System.currentTimeMillis() / 86_400_000L
+        resolved[cacheKey(item)] = "?$today"
         trimToCap()
         persist?.invoke()
     }
@@ -222,11 +245,14 @@ object ImdbRatings {
         imdbIdFor(item)?.let { return it }
         if (item.type == ContentType.LIVE) return null
         val cached = resolved[cacheKey(item)]
-        if (cached != null && cached.startsWith("!")) {
+        if (cached != null &&
+            (cached.startsWith("!") || cached.startsWith("?"))
+        ) {
             val missDay = cached.substringBefore('|')
                 .drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
-            if (today - missDay < 30) return null
+            val ttl = if (cached.startsWith("?")) 1 else 7
+            if (today - missDay < ttl) return null
         }
         return IdentityMetadata.fetch(item).imdbId
     }
@@ -238,8 +264,22 @@ object ImdbRatings {
      * exactly, resolved by the shared BackdropArt.matchExact
      * rule (year ±1, unique-identity fallback, remake refusal).
      */
-    fun matchCinemeta(search: JsonObject, title: String, year: Int?): String? {
-        val metas = search["metas"] as? JsonArray ?: return null
+    fun matchCinemeta(
+        search: JsonObject,
+        title: String,
+        year: Int?,
+        signals: BackdropArt.ItemSignals? = null,
+    ): String? = (matchCinemetaResult(search, title, year, signals)
+        as? BackdropArt.MatchResult.Matched)?.value
+
+    fun matchCinemetaResult(
+        search: JsonObject,
+        title: String,
+        year: Int?,
+        signals: BackdropArt.ItemSignals? = null,
+    ): BackdropArt.MatchResult<String> {
+        val metas = search["metas"] as? JsonArray
+            ?: return BackdropArt.MatchResult.Absent
         val exact =
             ArrayList<BackdropArt.ExactCandidate<String>>()
         for (el in metas) {
@@ -257,11 +297,12 @@ object ImdbRatings {
                 ?.let { Regex("""(19|20)\d{2}""").find(it)?.value?.toIntOrNull() }
             exact += BackdropArt.ExactCandidate(
                 releaseYear, imdbId, imdbId,
+                signalScore = BackdropArt.signalScore(meta, signals),
             )
         }
         // Audit #26: same remake refusal as art — no
         // first-result guess when the year cannot decide.
-        return BackdropArt.matchExact(exact, year)
+        return BackdropArt.matchExactResult(exact, year)
     }
 
     /** Cinemeta meta genres ("genre"/"genres" string array). */

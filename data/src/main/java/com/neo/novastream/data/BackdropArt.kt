@@ -114,7 +114,92 @@ object BackdropArt {
          *  identity proxy. */
         val identity: String,
         val value: T,
+        /** Director/cast/genre/poster evidence score. */
+        val signalScore: Int = 0,
+        /** Unrated, id-less candidate that must not poison
+         *  an otherwise rated exact match (Ray 2004 short). */
+        val poison: Boolean = false,
     )
+
+    sealed interface MatchResult<out T> {
+        data class Matched<T>(val value: T) : MatchResult<T>
+        data object Absent : MatchResult<Nothing>
+        data object Ambiguous : MatchResult<Nothing>
+    }
+
+    data class ItemSignals(
+        val directors: List<String> = emptyList(),
+        val cast: List<String> = emptyList(),
+        val genres: List<String> = emptyList(),
+        val posters: List<String> = emptyList(),
+    )
+
+    fun itemSignals(item: StreamItem): ItemSignals =
+        ItemSignals(
+            directors = CatalogQuery.parseCastNames(item.director),
+            cast = item.castMembers.map { it.name } +
+                CatalogQuery.parseCastNames(item.cast),
+            genres = CatalogQuery.splitGenres(item.genre),
+            posters = listOf(item.icon, item.backdrop),
+        )
+
+    private fun metaNames(meta: JsonObject, vararg keys: String): List<String> =
+        keys.flatMap { key ->
+            when (val v = meta[key]) {
+                is JsonArray -> v.flatMap { el ->
+                    when (el) {
+                        is JsonPrimitive -> listOf(el.content)
+                        is JsonObject -> listOf(
+                            (el["name"] as? JsonPrimitive)?.content.orEmpty(),
+                        )
+                        else -> emptyList()
+                    }
+                }
+                is JsonPrimitive -> CatalogQuery.parseCastNames(v.content)
+                else -> emptyList()
+            }
+        }.map { it.trim() }.filter { it.isNotBlank() }
+
+    /** Director > cast > poster > genre evidence. Genre or
+     *  poster alone never clears the winner threshold. */
+    fun signalScore(meta: JsonObject, signals: ItemSignals?): Int {
+        if (signals == null) return 0
+        var score = 0
+        val directors = metaNames(meta, "director", "directors")
+        if (directors.any { d ->
+                signals.directors.any { CatalogQuery.personMatches(d, it) }
+            }
+        ) score += 100
+        val cast = metaNames(meta, "cast", "actors") +
+            (((meta["app_extras"] as? JsonObject)
+                ?.get("cast") as? JsonArray)
+                ?.mapNotNull {
+                    ((it as? JsonObject)?.get("name")
+                        as? JsonPrimitive)?.content
+                }.orEmpty())
+        val castHits = signals.cast.distinctBy {
+            CatalogQuery.personKey(it)
+        }.count { wanted ->
+            cast.any { CatalogQuery.personMatches(it, wanted) }
+        }
+        score += minOf(castHits, 3) * 40
+        val poster = (meta["poster"] as? JsonPrimitive)?.content.orEmpty()
+        fun posterKey(url: String): String =
+            url.substringBefore('?').trim().lowercase()
+                .substringAfterLast('/')
+        if (poster.isNotBlank() && signals.posters.any {
+                it.isNotBlank() && posterKey(it) == posterKey(poster)
+            }
+        ) score += 25
+        val genres = metaNames(meta, "genre", "genres")
+            .flatMap { CatalogQuery.splitGenres(it) }
+            .map { CatalogQuery.normalizeGenre(it) }.toSet()
+        if (signals.genres.any {
+                CatalogQuery.normalizeGenre(it) in genres
+            }
+        ) score += 10
+        return score
+    }
 
     /**
      * THE shared exact-title match rule (audit #26): art,
@@ -136,11 +221,19 @@ object BackdropArt {
     fun <T> matchExact(
         candidates: List<ExactCandidate<T>>,
         year: Int?,
-    ): T? {
-        if (candidates.isEmpty()) return null
+    ): T? = (matchExactResult(candidates, year)
+        as? MatchResult.Matched)?.value
+
+    /** Three-state exact match: ambiguity is not absence. */
+    fun <T> matchExactResult(
+        candidates: List<ExactCandidate<T>>,
+        year: Int?,
+    ): MatchResult<T> {
+        if (candidates.isEmpty()) return MatchResult.Absent
         fun identityOf(c: ExactCandidate<T>): String =
             c.identity.trim().lowercase()
                 .ifBlank { "year:${c.releaseYear ?: "?"}" }
+        var pool = candidates
         if (year != null) {
             val inWindow = candidates.filter {
                 it.releaseYear != null &&
@@ -150,21 +243,31 @@ object BackdropArt {
                 val exactYear = inWindow.filter {
                     it.releaseYear == year
                 }
-                val pool = exactYear.ifEmpty { inWindow }
-                if (pool.map { identityOf(it) }
-                        .distinct().size > 1
-                ) {
-                    return null
-                }
-                return pool.first().value
+                pool = exactYear.ifEmpty { inWindow }
             }
         }
-        if (candidates.map { identityOf(it) }
-                .distinct().size > 1
-        ) {
-            return null
+        // Drop 0-rating/no-id poison only when a real rated
+        // candidate remains in the same exact pool.
+        if (pool.any { !it.poison }) {
+            pool = pool.filter { !it.poison }
         }
-        return candidates.first().value
+        val identities = pool.map { identityOf(it) }.distinct()
+        if (identities.size <= 1) {
+            return MatchResult.Matched(pool.first().value)
+        }
+        val ranked = identities.map { identity ->
+            val group = pool.filter { identityOf(it) == identity }
+            identity to (group.maxOf { it.signalScore } to group.first())
+        }.sortedByDescending { it.second.first }
+        val top = ranked[0].second
+        val secondScore = ranked[1].second.first
+        // Clear winner only: director, or cast evidence,
+        // with a real margin. Never guess a wrong rating.
+        return if (top.first >= 40 && top.first - secondScore >= 25) {
+            MatchResult.Matched(top.second.value)
+        } else {
+            MatchResult.Ambiguous
+        }
     }
 
     /**
@@ -215,6 +318,7 @@ object BackdropArt {
         title: String,
         year: Int?,
         expectedType: String? = null,
+        signals: ItemSignals? = null,
     ): Art? {
         val metas = search["metas"] as? JsonArray ?: return null
         val exact = ArrayList<ExactCandidate<Art>>()
@@ -247,7 +351,10 @@ object BackdropArt {
                 (meta["imdb_id"] as? JsonPrimitive)?.content,
             ) ?: (meta["id"] as? JsonPrimitive)?.content
                 ?.trim()?.lowercase().orEmpty()
-            exact += ExactCandidate(releaseYear, identity, art)
+            exact += ExactCandidate(
+                releaseYear, identity, art,
+                signalScore = signalScore(meta, signals),
+            )
         }
         return matchExact(exact, year)
     }
