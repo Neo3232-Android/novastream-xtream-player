@@ -945,20 +945,23 @@ data class FeaturedPalette(
  *  poster identity. Art identity change = new key =
  *  re-sample; same poster never recolours. */
 fun titleCardColorKey(item: StreamItem, artKey: String): String =
-    "${item.type}|${item.id}|${artKey.hashCode()}"
+    "${item.type}|${item.id}|${artKey.hashCode()}|c4"
 
 /**
- * Stable neighbour-distinct title-card assignment
+ * Perceptual-family neighbour-distinct assignment v4
  * (Mohammed 2026-12-29): assigned once per
- * title+poster identity, persisted, never reshuffled
- * by scroll/back/tab/refresh/list insertion. A new
- * title spends a next-best REAL art colour only to
- * avoid the families of the last few assigned cards;
- * shown cards never change. Bounded memory.
+ * title+poster, persisted under |c4 (old clustered
+ * colours are not pins), never reshuffled by scroll/
+ * back/tab/insertion. Grid neighbours (left, above,
+ * above-left, above-right) never share a perceptual
+ * family — green/teal/cyan is one family — and hue
+ * distance is >=75 degrees whenever a real poster
+ * candidate allows it. Candidate pool is the top 8
+ * distinct-family real art colours; never invented.
  */
 object TitleCardColorAssignment {
     private const val MAX = 512
-    private const val RECENT = 8
+    private const val WINDOW = 12
     private val byKey =
         object : LinkedHashMap<String, FeaturedPalette>(
             64, 0.75f, true,
@@ -979,7 +982,10 @@ object TitleCardColorAssignment {
                 >,
             ) = size > MAX
         }
-    private val recentFamilies = ArrayDeque<Int>()
+    // Grid placements by index (scan order) + recent
+    // window for soft visible-family avoidance.
+    private val placed = LinkedHashMap<Int, FeaturedPalette>()
+    private val recent = ArrayDeque<FeaturedPalette>()
 
     @Synchronized
     fun peek(identity: String): FeaturedPalette? =
@@ -989,16 +995,18 @@ object TitleCardColorAssignment {
     fun assign(
         key: String,
         sampled: FeaturedPalette,
+        index: Int = -1,
+        columns: Int = 3,
     ): FeaturedPalette {
-        byKey[key]?.let { return it }
-        val identity = key.substringBeforeLast('|')
+        byKey[key]?.let { pinned ->
+            place(index, columns, pinned)
+            return pinned
+        }
+        val identity = key.split('|').take(2)
+            .joinToString("|")
         val sanitized = FeaturedColorTool.sanitize(
             sampled.candidates,
         )
-        // Yellow-dominant art (Seniors) spends its
-        // strongest non-yellow real family (blue
-        // secondary) instead of mustard; warm orange
-        // below hue 40 keeps the plum treatment.
         val nonYellow = sanitized.filter {
             val hsl = FeaturedColorTool.hslOf(it.color)
             hsl.hue !in 40f..58f || hsl.saturation < 0.07f
@@ -1008,11 +1016,9 @@ object TitleCardColorAssignment {
             listOf(
                 FeaturedColorCandidate(sampled.primary, 1f),
             )
-        }
-        val chosen = options.firstOrNull {
-            FeaturedColorTool.renderedFamilyOf(it.color) !in
-                recentFamilies
-        } ?: options.first()
+        }.take(8)
+        val neighbours = neighbourPalettes(index, columns)
+        val chosen = choose(options, neighbours)
         val secondary = sampled.secondary?.takeIf {
             FeaturedColorTool.isAllowedCandidate(it)
         } ?: options.firstOrNull {
@@ -1025,15 +1031,7 @@ object TitleCardColorAssignment {
         )
         byKey[key] = assigned
         byIdentity[identity] = assigned
-        val family = FeaturedColorTool
-            .renderedFamilyOf(chosen.color)
-        if (family >= 0) {
-            recentFamilies.remove(family)
-            recentFamilies.addLast(family)
-            while (recentFamilies.size > RECENT) {
-                recentFamilies.removeFirst()
-            }
-        }
+        place(index, columns, assigned)
         UiData.bridge.saveTitleCardColor(
             key,
             FeaturedColorTool.encodePalette(
@@ -1043,11 +1041,111 @@ object TitleCardColorAssignment {
         return assigned
     }
 
+    private fun place(
+        index: Int,
+        columns: Int,
+        palette: FeaturedPalette,
+    ) {
+        if (index >= 0) {
+            placed[index] = palette
+            while (placed.size > MAX) {
+                placed.remove(placed.keys.first())
+            }
+        }
+        recent.remove(palette)
+        recent.addLast(palette)
+        while (recent.size > WINDOW) recent.removeFirst()
+    }
+
+    private fun neighbourPalettes(
+        index: Int,
+        columns: Int,
+    ): List<FeaturedPalette> {
+        if (index < 0) return recent.toList()
+        val cols = columns.coerceIn(1, 64)
+        val col = index % cols
+        val positions = mutableListOf<Int>()
+        if (col > 0) positions += index - 1
+        if (index >= cols) {
+            positions += index - cols
+            if (col > 0) positions += index - cols - 1
+            if (col < cols - 1) positions += index - cols + 1
+        }
+        return positions.mapNotNull { placed[it] }
+    }
+
+    private fun choose(
+        options: List<FeaturedColorCandidate>,
+        neighbours: List<FeaturedPalette>,
+    ): FeaturedColorCandidate {
+        if (neighbours.isEmpty() && recent.isEmpty()) {
+            return options.first()
+        }
+        fun score(c: FeaturedColorCandidate): Float {
+            val hue = FeaturedColorTool
+                .renderedHueOf(c.color)
+            val family = FeaturedColorTool
+                .perceptualFamilyOf(c.color)
+            var value = c.weight
+            // Hard neighbours: same perceptual family
+            // is a huge penalty; <75 degrees penalized
+            // by shortfall. Charcoal never clashes.
+            for (n in neighbours) {
+                val nFamily = FeaturedColorTool
+                    .perceptualFamilyOf(n.primary)
+                if (family >= 0 && family == nFamily) {
+                    value -= 10f
+                }
+                val nHue = FeaturedColorTool
+                    .renderedHueOf(n.primary)
+                if (hue != null && nHue != null) {
+                    val d = FeaturedColorTool
+                        .hueDistance(hue, nHue)
+                    if (d < 75f) {
+                        value -= (75f - d) / 25f
+                    }
+                    // Far-but-close repeats must at
+                    // least differ in lightness.
+                    val lightGap = kotlin.math.abs(
+                        FeaturedColorTool.hslOf(c.color)
+                            .lightness -
+                            FeaturedColorTool.hslOf(n.primary)
+                                .lightness,
+                    )
+                    if (d < 45f && lightGap < 0.10f) {
+                        value -= 0.5f
+                    }
+                }
+            }
+            // Visible window soft-hard: avoid repeating
+            // a family already on screen.
+            for (n in recent) {
+                if (n in neighbours) continue
+                val nFamily = FeaturedColorTool
+                    .perceptualFamilyOf(n.primary)
+                if (family >= 0 && family == nFamily) {
+                    value -= 0.35f
+                }
+                val nHue = FeaturedColorTool
+                    .renderedHueOf(n.primary)
+                if (hue != null && nHue != null) {
+                    val d = FeaturedColorTool
+                        .hueDistance(hue, nHue)
+                    if (d < 45f) value -= (45f - d) / 90f
+                }
+            }
+            return value
+        }
+        return options.maxByOrNull { score(it) }
+            ?: options.first()
+    }
+
     @Synchronized
     fun clearForTest() {
         byKey.clear()
         byIdentity.clear()
-        recentFamilies.clear()
+        placed.clear()
+        recent.clear()
     }
 }
 
@@ -1250,7 +1348,7 @@ private fun featuredArtColorLocked(
             selectedHues += hue
         }
         val candidates = FeaturedColorTool.sanitize(raw)
-            .take(5)
+            .take(8)
         if (candidates.isEmpty()) return@runCatching null
         val primaryHue = clusterHue(
             doubleArrayOf(

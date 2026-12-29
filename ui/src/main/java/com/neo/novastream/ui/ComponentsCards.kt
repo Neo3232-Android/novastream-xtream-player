@@ -186,6 +186,7 @@ fun ItemGridCard(
     // (single-URL ArtImage, reserved 2:3 slot);
     // Actor/Kids keep PosterImage for now.
     useArtRecord: Boolean = false,
+    gridColumns: Int = 3,
 ) {
     var showRemoveMenu by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
@@ -228,7 +229,7 @@ fun ItemGridCard(
         if (artColour) {
             { sampled, key ->
                 val assigned = TitleCardColorAssignment
-                    .assign(key, sampled)
+                    .assign(key, sampled, index, gridColumns)
                 if (artPalette != assigned) {
                     artPalette = assigned
                 }
@@ -568,7 +569,7 @@ fun ItemGridCard(
                     modifier = Modifier.heightIn(min = 18.dp),
                 ) {
                     // IMDb chip lives in the meta row — never covering art.
-                    ImdbRatingBadge(item, artOutline = artColors?.outline)
+                    ImdbRatingBadge(item)
                     Text(
                         meta,
                         style = MaterialTheme.typography.bodySmall,

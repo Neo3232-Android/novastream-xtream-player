@@ -1369,6 +1369,7 @@ fun HomeScreen(
                     items(visibleFavorites, key = { "${it.type}_${it.id}" }, contentType = { "card" }) { streamItem ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = streamItem,
                             isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                             onClick = remember(streamItem.id) {
@@ -1428,6 +1429,7 @@ fun HomeScreen(
                         val cardKey = Taste.itemKey(item)
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = cardKey in state.favoriteKeys,
                             onClick = remember(item.id, diffItems) {
@@ -1485,6 +1487,7 @@ fun HomeScreen(
                             Column(modifier = Modifier.width(130.dp)) {
                                 ItemGridCard(
                                     useArtRecord = true,
+                            gridColumns = 64,
                                     item = item,
                                     isFavorite = "${item.type}_${item.id}" in
                                         state.favoriteKeys,
@@ -1549,6 +1552,7 @@ fun HomeScreen(
                                     Column(modifier = Modifier.width(130.dp)) {
                                         ItemGridCard(
                                             useArtRecord = true,
+                            gridColumns = 64,
                                             item = item,
                                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                                             onClick = remember(item.id, rowItems) {
@@ -1593,6 +1597,7 @@ fun HomeScreen(
                     items(state.recentlyAdded, key = { "ra_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.recentlyAdded) {
@@ -1629,6 +1634,7 @@ fun HomeScreen(
                     items(state.topRated, key = { "tr_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.topRated) {
@@ -1672,6 +1678,7 @@ fun HomeScreen(
                     ) { rank, item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,
@@ -1725,6 +1732,7 @@ fun HomeScreen(
                             )
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = streamItem,
                             isFavorite = vm.isFavorite(streamItem),
                             onClick = remember(streamItem.id) {
@@ -1773,6 +1781,7 @@ fun HomeScreen(
                     ) { item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, collection.items) {
@@ -1815,6 +1824,7 @@ fun HomeScreen(
                     items(state.spotlightItems, key = { "sp_${it.type}_${it.id}" }, contentType = { "card" }) { item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = 64,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
                             onClick = remember(item.id, state.spotlightItems) {
@@ -1968,6 +1978,7 @@ fun HomeScreen(
                     ) { item ->
                         ItemGridCard(
                             useArtRecord = true,
+                            gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in
                                 state.favoriteKeys,

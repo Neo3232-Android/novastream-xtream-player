@@ -914,6 +914,7 @@ fun MyListScreen(
                 ) { item ->
                     ItemGridCard(
                         useArtRecord = true,
+                        gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                         item = item,
                         isFavorite = "${item.type}_${item.id}" in
                             state.favoriteKeys,
@@ -1037,6 +1038,7 @@ fun MyListScreen(
                     ItemGridCard(
                         // Batch 3/6: My List record art.
                         useArtRecord = true,
+                        gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                         item = streamItem,
                         isFavorite = "${streamItem.type}_${streamItem.id}" in state.favoriteKeys,
                         onClick = onClick,

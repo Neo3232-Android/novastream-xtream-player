@@ -805,6 +805,7 @@ fun BrowseScreen(
                 ItemGridCard(
                     // Batch 3/6: record art, reserved 2:3.
                     useArtRecord = true,
+                    gridColumns = slice.settings.gridColumns.coerceIn(2, 6),
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {

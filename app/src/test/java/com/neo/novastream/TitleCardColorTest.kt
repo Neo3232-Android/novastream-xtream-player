@@ -221,4 +221,47 @@ class TitleCardColorTest {
         assertEquals(before[0].primary, after[0].primary)
         assertEquals(before[1].primary, after[2].primary)
     }
+
+    @Test fun greenTealCyanAreOnePerceptualFamily() {
+        val green = Color.hsl(115f, 0.7f, 0.4f)
+        val teal = Color.hsl(175f, 0.7f, 0.4f)
+        val cyan = Color.hsl(190f, 0.7f, 0.4f)
+        assertEquals(
+            FeaturedColorTool.perceptualFamilyOf(green),
+            FeaturedColorTool.perceptualFamilyOf(teal),
+        )
+        assertEquals(
+            FeaturedColorTool.perceptualFamilyOf(green),
+            FeaturedColorTool.perceptualFamilyOf(cyan),
+        )
+    }
+
+    @Test fun avengersGreenUnderCardSpendsNonGreen() {
+        // 3-column grid: Avengers index 4 green,
+        // card under it index 7 must not spend
+        // teal/green even if strongest.
+        val green = Color.hsl(115f, 0.7f, 0.4f)
+        val teal = Color.hsl(175f, 0.7f, 0.4f)
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        TitleCardColorAssignment.assign(
+            "VOD|avengers|1|c4",
+            palette(listOf(green, red)), 4, 3,
+        )
+        val under = TitleCardColorAssignment.assign(
+            "VOD|turkish|2|c4",
+            palette(listOf(teal, red)), 7, 3,
+        )
+        assertEquals(red, under.primary)
+    }
+
+    @Test fun cacheKeyIsV4() {
+        val item = StreamItem(
+            id = "1", name = "King 2026",
+            type = ContentType.VOD,
+        )
+        assertTrue(
+            titleCardColorKey(item, "artA")
+                .endsWith("|c4"),
+        )
+    }
 }

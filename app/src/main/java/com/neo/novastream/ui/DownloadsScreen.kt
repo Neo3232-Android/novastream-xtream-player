@@ -1644,6 +1644,7 @@ L10n.date(entry.createdAt),
                             ItemGridCard(
                                 // Batch 3/6: record art.
                                 useArtRecord = true,
+                                gridColumns = state.settings.gridColumns.coerceIn(2, 6),
                                 item = remember(group.key, group.title, group.poster, cardItem) {
                                     cardItem.copy(
                                         name = group.title,

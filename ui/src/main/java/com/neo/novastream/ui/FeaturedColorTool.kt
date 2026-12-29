@@ -547,6 +547,39 @@ object FeaturedColorTool {
         return (hue / 30f).toInt() % 12
     }
 
+    /** Rendered panel hue (warm -> plum), null grey. */
+    fun renderedHueOf(color: Color): Float? {
+        val hsl = hslOf(color)
+        if (hsl.saturation < 0.07f) return null
+        return if (isWarm(hsl.hue)) {
+            warmPanelHue(hsl.hue) + 14f
+        } else {
+            hsl.hue
+        }
+    }
+
+    /**
+     * Perceptual family (Mohammed 2026-12-29):
+     * lime/green/teal/cyan is ONE family to the eye.
+     * -1 charcoal, 0 green, 1 blue, 2 violet/plum,
+     * 3 rose/red, 4 orange/yellow.
+     */
+    fun perceptualFamilyOf(color: Color): Int {
+        val hue = renderedHueOf(color) ?: return -1
+        return when {
+            hue in 75f..192f -> 0
+            hue in 192f..257f -> 1
+            hue in 257f..327f -> 2
+            hue >= 327f || hue < 17f -> 3
+            else -> 4
+        }
+    }
+
+    fun hueDistance(a: Float, b: Float): Float {
+        val d = kotlin.math.abs(a - b) % 360f
+        return minOf(d, 360f - d)
+    }
+
     /** Encode assigned primary/secondary for the
      *  persisted per-title cache (ARGB hex). */
     fun encodePalette(

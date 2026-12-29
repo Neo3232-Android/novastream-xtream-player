@@ -1524,7 +1524,7 @@ internal fun SearchResultCard(
                     { sampled, key ->
                         val assigned =
                             TitleCardColorAssignment
-                                .assign(key, sampled)
+                                .assign(key, sampled, index, 3)
                         if (artPalette != assigned) {
                             artPalette = assigned
                         }
@@ -1644,7 +1644,7 @@ internal fun SearchResultCard(
                 // yellow blob with wrapped letters (v1.2.146).
                 modifier = Modifier.weight(1f, fill = false),
             )
-            ImdbRatingBadge(item, artOutline = artColors?.outline)
+            ImdbRatingBadge(item)
         }
     }
 }
