@@ -438,4 +438,33 @@ class ColourDeltaETest {
             ColourEngine.diagnostics.stage, "waiting-chunk",
         )
     }
+
+    @Test fun clearForTestNeverDeadlocksFlush() {
+        // Regression: v1.2.368 local gate hung 16min.
+        // clearForTest took engine lock -> flushLock
+        // while background flush held flushLock ->
+        // engine lock. Lock order is now uniform.
+        repeat(30) { round ->
+            val session = "browse|VOD|deadlock$round|3"
+            ColourEngine.registerList(
+                session,
+                (0 until 12).map { "VOD|d$it" },
+                3,
+            )
+            (0 until 12).forEach { i ->
+                ColourEngine.peekPersisted(
+                    "VOD|d$i", session, i, 3,
+                )
+            }
+            val clearer = Thread {
+                ColourEngine.clearForTest()
+            }
+            clearer.start()
+            clearer.join(5_000)
+            assertTrue(
+                "clearForTest deadlocked round $round",
+                !clearer.isAlive,
+            )
+        }
+    }
 }

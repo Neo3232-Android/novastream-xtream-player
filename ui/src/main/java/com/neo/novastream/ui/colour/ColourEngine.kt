@@ -1409,16 +1409,25 @@ object ColourEngine {
         )
     }
 
-    @Synchronized
     fun clearForTest() {
-        sessions.clear()
-        solvedFlows.clear()
+        // Lock order is flushLock -> engine lock
+        // everywhere (flush holds flushLock while
+        // taking the engine lock). Taking them in
+        // the opposite order here deadlocked the
+        // v1.2.368 local gate for 16 minutes:
+        // clearForTest held the engine lock waiting
+        // for flushLock while a background flush
+        // held flushLock waiting for the engine.
         synchronized(flushLock) {
-            flushInFlight.clear()
-            flushRerun.clear()
+            synchronized(this) {
+                sessions.clear()
+                solvedFlows.clear()
+                flushInFlight.clear()
+                flushRerun.clear()
+                _solvedVersion.value = 0
+                diagnostics = Diagnostics()
+            }
         }
-        _solvedVersion.value = 0
-        diagnostics = Diagnostics()
     }
 }
 
