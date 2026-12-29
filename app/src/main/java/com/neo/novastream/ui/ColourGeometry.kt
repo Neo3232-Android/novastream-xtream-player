@@ -6,16 +6,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
-import com.neo.novastream.data.StreamItem
+import com.neo.novastream.ui.colour.COLOUR_CHUNK_SIZE
 import com.neo.novastream.ui.colour.ColourEngine
-import com.neo.novastream.ui.colour.ColourRect
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 
-/** One visible card resolved to its Colour Engine session/index. */
+/** One visible card resolved to its Colour Engine
+ *  session/index. Only the resolved geometry variant
+ *  (Search sections / Actor headers, where layout
+ *  index is not the colour index) still uses this,
+ *  and only on chunk-range change, never per frame. */
 data class ColourGeometryTarget(
     val session: String,
     val index: Int,
@@ -23,64 +23,101 @@ data class ColourGeometryTarget(
 )
 
 /**
- * App-wide Colour Engine wiring, OKLCH rebuild
- * (Mohammed approved 2026-12-29): every list
- * registers its fingerprint (session descriptor +
- * ordered identities + rules/pool version) OFF Main
- * once per list snapshot, so the assignment cache
- * reads synchronously in composition and chunks
- * pre-solve in the background. Geometry effects are
- * distinct by visible index set: scroll frames with
- * the same visible cards do no work at all, and a
- * changed set only schedules coalesced background
- * prepares. Scrolling itself is a synchronous
- * assignment-map read plus the instant curated
- * fallback — never charcoal, never a solve.
+ * App-wide Colour Engine wiring, smoothness batches
+ * 1-3 (Mohammed GT 6 stutter, 2026-12-29):
+ *
+ * B1 registration: call sites pass the stable source
+ * list itself. No identity list is built and no
+ * hashCode runs in composition; recomposition is a
+ * single reference check. The engine ignores an
+ * identical source generation before mapping or
+ * fingerprinting, coalesces to one registration in
+ * flight per session, and supersedes stale pending
+ * registrations. Identity mapping + fingerprint run
+ * off Main once per actual list change.
+ *
+ * B1 geometry: snapshotFlow reads only the first and
+ * last visible layout index and packs the visible
+ * chunk range into one Long — no visibleItemsInfo
+ * mapping, no rect list, no groupBy per scroll
+ * frame. The engine is called only when the chunk
+ * range changes, and even then only schedules
+ * scroll-gated prepares (B2). Scrolling itself is a
+ * synchronous assignment read plus the instant
+ * curated fallback — never charcoal, never a solve.
  */
 @Composable
-fun ColourListEffect(
+fun <T> ColourListEffect(
     session: String,
-    identities: List<String>,
+    source: List<T>,
     columns: Int,
-    catalogGeneration: Int = identities.hashCode(),
+    identityOf: (T) -> String,
 ) {
-    val scope = rememberCoroutineScope()
-    val last = remember(session) {
-        arrayOfNulls<List<String>>(1)
-    }
+    // Last registered generation for this call site:
+    // source reference + session + columns. A new
+    // session string (query/sort/category change)
+    // re-registers even with the same source list.
+    val last = remember { arrayOfNulls<Any>(3) }
     SideEffect {
-        if (last[0] !== identities) {
-            last[0] = identities
-            scope.launch(Dispatchers.Default) {
-                ColourEngine.registerList(
-                    session, identities, columns,
-                    catalogGeneration,
-                )
+        if (last[0] !== source ||
+            last[1] != session ||
+            last[2] != columns
+        ) {
+            last[0] = source
+            last[1] = session
+            last[2] = columns
+            ColourEngine.registerSourceAsync(
+                session, source, columns,
+            ) {
+                source.map(identityOf)
             }
         }
     }
 }
 
-/** Catalog-size lists (Browse): identity mapping
- *  and fingerprinting both run off Main, keyed by
- *  list reference so recomposition is O(1). */
+/** Packed visible chunk range from first/last
+ *  visible layout index only. -1 = nothing visible.
+ *  [indexOffset] maps layout index to colour index
+ *  (Browse header is layout 0, cards offset by -1). */
+private fun packedChunkRange(
+    firstLayoutIndex: Int,
+    lastLayoutIndex: Int,
+    indexOffset: Int,
+): Long {
+    val first = firstLayoutIndex + indexOffset
+    val last = lastLayoutIndex + indexOffset
+    if (last < 0) return -1L
+    val firstChunk = maxOf(first, 0) / COLOUR_CHUNK_SIZE
+    val lastChunk = last / COLOUR_CHUNK_SIZE
+    return (firstChunk.toLong() shl 32) or
+        (lastChunk.toLong() and 0xFFFFFFFFL)
+}
+
 @Composable
-fun ColourListEffectItems(
+fun ColourGridGeometryEffect(
+    state: LazyGridState,
     session: String,
-    items: List<StreamItem>,
     columns: Int,
+    indexOffset: Int = 0,
 ) {
-    val scope = rememberCoroutineScope()
-    val last = remember(session) {
-        arrayOfNulls<List<StreamItem>>(1)
-    }
-    SideEffect {
-        if (last[0] !== items) {
-            last[0] = items
-            scope.launch(Dispatchers.Default) {
-                ColourEngine.registerList(
+    LaunchedEffect(state, session, columns, indexOffset) {
+        snapshotFlow {
+            val visible = state.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) {
+                -1L
+            } else {
+                packedChunkRange(
+                    visible.first().index,
+                    visible.last().index,
+                    indexOffset,
+                )
+            }
+        }.distinctUntilChanged().collect { packed ->
+            if (packed >= 0L) {
+                ColourEngine.updateVisibleChunks(
                     session,
-                    items.map { "${it.type}|${it.id}" },
+                    (packed shr 32).toInt(),
+                    packed.toInt(),
                     columns,
                 )
             }
@@ -89,73 +126,88 @@ fun ColourListEffectItems(
 }
 
 @Composable
-fun ColourGridGeometryEffect(
+fun ColourListGeometryEffect(
+    state: LazyListState,
+    session: String,
+    columns: Int,
+    indexOffset: Int = 0,
+) {
+    LaunchedEffect(state, session, columns, indexOffset) {
+        snapshotFlow {
+            val visible = state.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) {
+                -1L
+            } else {
+                packedChunkRange(
+                    visible.first().index,
+                    visible.last().index,
+                    indexOffset,
+                )
+            }
+        }.distinctUntilChanged().collect { packed ->
+            if (packed >= 0L) {
+                ColourEngine.updateVisibleChunks(
+                    session,
+                    (packed shr 32).toInt(),
+                    packed.toInt(),
+                    columns,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Resolved geometry for grids where layout index is
+ * not the colour index (Search sections share one
+ * grid; Actor has header items). snapshotFlow folds
+ * only (session, chunk) pairs into one Long — it
+ * allocates no list and builds no rects; [resolve]
+ * must return a precomputed target or null and must
+ * not build session strings. The full resolve runs
+ * once per chunk-signature change in collect, which
+ * then reports chunk ranges per session.
+ */
+@Composable
+fun ColourGridGeometryEffectResolved(
     state: LazyGridState,
     key: Any?,
     resolve: (key: Any?, layoutIndex: Int) -> ColourGeometryTarget?,
 ) {
     LaunchedEffect(state, key) {
         snapshotFlow {
-            state.layoutInfo.visibleItemsInfo
-                .map { it.index }
+            var signature = 0L
+            for (item in state.layoutInfo.visibleItemsInfo) {
+                val target = resolve(item.key, item.index)
+                    ?: continue
+                val chunk = target.index / COLOUR_CHUNK_SIZE
+                // Order-independent fold of session+chunk.
+                signature = signature xor
+                    ((target.session.hashCode().toLong() shl 32) or
+                        (chunk.toLong() and 0xFFFFFFFFL)) *
+                    -7046029254386353131L
+            }
+            signature
         }.distinctUntilChanged().collect {
-            val entries = state.layoutInfo.visibleItemsInfo
-                .mapNotNull { item ->
-                    val target = resolve(item.key, item.index)
-                        ?: return@mapNotNull null
-                    target to ColourRect(
-                        index = target.index,
-                        x = item.offset.x,
-                        y = item.offset.y,
-                        width = item.size.width,
-                        height = item.size.height,
-                    )
+            // Chunk signature changed: resolve the
+            // visible window once, report ranges.
+            val ranges =
+                HashMap<String, IntArray>()
+            for (item in state.layoutInfo.visibleItemsInfo) {
+                val target = resolve(item.key, item.index)
+                    ?: continue
+                val chunk = target.index / COLOUR_CHUNK_SIZE
+                val range = ranges.getOrPut(target.session) {
+                    intArrayOf(chunk, chunk, target.columns)
                 }
-            entries.groupBy { it.first.session }
-                .forEach { (session, group) ->
-                    ColourEngine.updateVisibleWindow(
-                        session,
-                        group.map { it.second }
-                            .distinctBy { it.index },
-                        group.first().first.columns,
-                    )
-                }
-        }
-    }
-}
-
-@Composable
-fun ColourListGeometryEffect(
-    state: LazyListState,
-    key: Any?,
-    resolve: (key: Any?, layoutIndex: Int) -> ColourGeometryTarget?,
-) {
-    LaunchedEffect(state, key) {
-        snapshotFlow {
-            state.layoutInfo.visibleItemsInfo
-                .map { it.index }
-        }.distinctUntilChanged().collect {
-            val entries = state.layoutInfo.visibleItemsInfo
-                .mapNotNull { item ->
-                    val target = resolve(item.key, item.index)
-                        ?: return@mapNotNull null
-                    target to ColourRect(
-                        index = target.index,
-                        x = item.offset,
-                        y = 0,
-                        width = item.size,
-                        height = 1,
-                    )
-                }
-            entries.groupBy { it.first.session }
-                .forEach { (session, group) ->
-                    ColourEngine.updateVisibleWindow(
-                        session,
-                        group.map { it.second }
-                            .distinctBy { it.index },
-                        group.first().first.columns,
-                    )
-                }
+                if (chunk < range[0]) range[0] = chunk
+                if (chunk > range[1]) range[1] = chunk
+            }
+            ranges.forEach { (session, range) ->
+                ColourEngine.updateVisibleChunks(
+                    session, range[0], range[1], range[2],
+                )
+            }
         }
     }
 }

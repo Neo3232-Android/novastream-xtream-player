@@ -403,38 +403,33 @@ fun ActorScreen(
         val actorGridState = androidx.compose.foundation.lazy.grid
             .rememberLazyGridState()
         ReportGridScroll("actor", actorGridState)
-        val actorColourIndex = remember(
-            filtered, visibleCount, person.name,
-            typeFilter, sortMode, query,
-            state.settings.gridColumns,
+        val actorSession = "actor|" + person.name +
+            "|" + typeFilter + "|" + sortMode + "|" +
+            query + "|" + state.settings.gridColumns
+        val actorColumns =
+            state.settings.gridColumns.coerceIn(2, 6)
+        // Prebuilt targets: geometry resolve allocates
+        // nothing per scroll frame (B1).
+        val actorColourTargets = remember(
+            filtered, visibleCount, actorSession,
+            actorColumns,
         ) {
             filtered.take(visibleCount)
                 .mapIndexed { i, item ->
-                    "actor_${item.type}_${item.id}" to i
+                    "actor_${item.type}_${item.id}" to
+                        ColourGeometryTarget(
+                            actorSession, i, actorColumns,
+                        )
                 }.toMap()
         }
         ColourListEffect(
-            "actor|" + person.name + "|" + typeFilter +
-                "|" + sortMode + "|" + query + "|" +
-                state.settings.gridColumns,
-            filtered.map { "${it.type}|${it.id}" },
-            state.settings.gridColumns.coerceIn(2, 6),
-        )
-        ColourGridGeometryEffect(
-            actorGridState, actorColourIndex,
-        ) { key, _ ->
-            actorColourIndex[key as? String]?.let { i ->
-                ColourGeometryTarget(
-                    "actor|" + person.name + "|" +
-                        typeFilter + "|" + sortMode +
-                        "|" + query + "|" +
-                        state.settings.gridColumns,
-                    i,
-                    state.settings.gridColumns
-                        .coerceIn(2, 6),
-                )
-            }
-        }
+            actorSession,
+            filtered,
+            actorColumns,
+        ) { "${it.type}|${it.id}" }
+        ColourGridGeometryEffectResolved(
+            actorGridState, actorColourTargets,
+        ) { key, _ -> actorColourTargets[key as? String] }
         LazyVerticalGrid(
             state = actorGridState,
             columns = GridCells.Fixed(
@@ -952,17 +947,15 @@ fun MyListScreen(
                 androidx.compose.foundation.lazy
                     .rememberLazyListState()
             ColourListEffect(
-                "mylist|alerts",
-                alertItems.map { "${it.type}|${it.id}" },
-                64,
-            )
+            "mylist|alerts",
+            alertItems,
+            64,
+        ) { "${it.type}|${it.id}" }
             ColourListGeometryEffect(
-                alertsRowState, alertItems.size,
-            ) { _, layoutIndex ->
-                ColourGeometryTarget(
-                    "mylist|alerts", layoutIndex, 64,
-                )
-            }
+            alertsRowState,
+            "mylist|alerts",
+            64,
+        )
             LazyRow(
                 state = alertsRowState,
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1083,22 +1076,16 @@ fun MyListScreen(
             "mylist|" + state.settings.myListSort +
                 "|" + state.settings.myListFilter +
                 "|" + state.settings.gridColumns,
-            view.map { "${it.type}|${it.id}" },
+            view,
             state.settings.gridColumns.coerceIn(2, 6),
-        )
+        ) { "${it.type}|${it.id}" }
         ColourGridGeometryEffect(
             myListGridState,
-            state.settings.myListSort to
-                state.settings.myListFilter,
-        ) { _, layoutIndex ->
-            ColourGeometryTarget(
-                "mylist|" + state.settings.myListSort +
+            "mylist|" + state.settings.myListSort +
                     "|" + state.settings.myListFilter +
                     "|" + state.settings.gridColumns,
-                layoutIndex,
-                state.settings.gridColumns.coerceIn(2, 6),
-            )
-        }
+            state.settings.gridColumns.coerceIn(2, 6),
+        )
         LazyVerticalGrid(
             state = myListGridState,
             columns = GridCells.Fixed(state.settings.gridColumns.coerceIn(2, 6)),
@@ -2108,19 +2095,15 @@ fun KidsScreen(
                     .rememberLazyGridState()
                 ReportGridScroll("kids", kidsGridState)
                 ColourListEffect(
-                    "kids|3",
-                    favorites.map {
-                        "${it.type}|${it.itemId}"
-                    },
-                    3,
-                )
+            "kids|3",
+            favorites,
+            3,
+        ) { "${it.type}|${it.itemId}" }
                 ColourGridGeometryEffect(
-                    kidsGridState, favorites.size,
-                ) { _, layoutIndex ->
-                    ColourGeometryTarget(
-                        "kids|3", layoutIndex, 3,
-                    )
-                }
+            kidsGridState,
+            "kids|3",
+            3,
+        )
                 LazyVerticalGrid(
                     state = kidsGridState,
                     columns = GridCells.Fixed(3),

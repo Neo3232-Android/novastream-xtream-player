@@ -1,6 +1,7 @@
 package com.neo.novastream.ui
 
 import com.neo.novastream.ui.colour.ColourEngine
+import com.neo.novastream.ui.colour.CuratedPalette
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -211,43 +212,71 @@ fun ItemGridCard(
     // brand-new unseen starts neutral charcoal and
     // crossfades once when sampling lands. No glow.
     val artColour = DesignPrefs.titleCardArtColour && !isLive
-    val identity = "${item.type}|${item.id}"
+    // B3 single delivery: identity remembered (no
+    // string build per recomposition), solved flow
+    // remembered (no key string alloc per
+    // recomposition), and the flow is the ONLY
+    // delivery path — no callback state write, no
+    // LaunchedEffect copy. Warm card (already solved)
+    // passes no art callbacks at all: zero colour
+    // effects, no sampling, no pool load.
+    val identity = remember(item.type, item.id) {
+        "${item.type}|${item.id}"
+    }
     val effectiveColorIndex =
         if (colorIndex >= 0) colorIndex else index
-    // Instant colour (Mohammed hard requirement):
-    // window-first peek: solved overlap assignment
-    // paints frame one; |c9 pools enqueue for the
-    // off-Main window solve. No colour animation.
-    var artPalette by remember(
+    val solvedAtEntry = remember(
         identity, artColour, colorSession,
         effectiveColorIndex, gridColumns,
     ) {
-        mutableStateOf(
-            if (artColour) {
-                ColourEngine.peekPersisted(
+        if (!artColour) {
+            null
+        } else {
+            val solved = ColourEngine.peekSolved(
+                identity, colorSession,
+                effectiveColorIndex,
+            )
+            if (solved == null) {
+                // Unsolved: schedule scroll-gated
+                // background work once for this
+                // identity/index/session; curated
+                // fallback paints instantly meanwhile.
+                ColourEngine.requestColour(
                     identity, colorSession,
                     effectiveColorIndex, gridColumns,
                 )
-            } else {
-                null
-            },
-        )
-    }
-    // Per-card observable: only this card recomposes
-    // when its colour solves (no grid-wide work).
-    val solvedPalette by ColourEngine
-        .solvedFlow(identity, colorSession)
-        .collectAsState()
-    LaunchedEffect(solvedPalette) {
-        if (artColour && solvedPalette != null &&
-            artPalette != solvedPalette
-        ) {
-            artPalette = solvedPalette
+            }
+            solved
         }
     }
-    // Peek always returns a coloured palette for
-    // Art Colour (solved, assignment cache, or the
-    // curated palette-v2 fallback): never charcoal.
+    val fallbackPalette = remember(
+        identity, artColour, effectiveColorIndex,
+        gridColumns, item.type,
+    ) {
+        if (!artColour) {
+            null
+        } else if (effectiveColorIndex >= 0) {
+            CuratedPalette.fallbackPalette(
+                effectiveColorIndex, gridColumns,
+                item.type == ContentType.SERIES,
+            )
+        } else {
+            CuratedPalette
+                .fallbackPaletteForIdentity(identity)
+        }
+    }
+    val solvedFlow = remember(identity, colorSession) {
+        ColourEngine.solvedFlow(identity, colorSession)
+    }
+    val solvedPalette by solvedFlow.collectAsState()
+    // Always coloured for Art Colour (solved,
+    // assignment cache, or curated palette-v2
+    // fallback): never charcoal.
+    val artPalette = if (artColour) {
+        solvedPalette ?: solvedAtEntry ?: fallbackPalette
+    } else {
+        null
+    }
     val primary = artPalette?.primary
         ?: CuratedFallbackPrimary
     val panel = artPalette?.panel
@@ -278,37 +307,46 @@ fun ItemGridCard(
             Brush.linearGradient(it.titleOutline)
         }
     }
+    // Warm = already solved at entry: no sampling
+    // callbacks, zero colour effects (B3). Unsolved
+    // cards get remembered lambdas (stable across
+    // recompositions) that submit pools to the
+    // engine; delivery returns via the solved flow
+    // only.
+    val warm = solvedAtEntry != null
     val onArtColor: ((FeaturedPalette, String) -> Unit)? =
-        if (artColour) {
-            { sampled, key ->
-                ColourEngine.submit(
-                    key, sampled, effectiveColorIndex,
-                    gridColumns, colorSession,
-                ) { assigned ->
-                    if (artPalette != assigned) {
-                        artPalette = assigned
-                    }
+        remember(
+            identity, artColour, warm, colorSession,
+            effectiveColorIndex, gridColumns,
+        ) {
+            if (artColour && !warm) {
+                { sampled, key ->
+                    ColourEngine.submit(
+                        key, sampled, effectiveColorIndex,
+                        gridColumns, colorSession,
+                    )
                 }
+            } else {
+                null
             }
-        } else {
-            null
         }
     // Grey/banned-only art: curated fallback freezes,
     // neighbours never block, never charcoal.
     val onArtNoColour: ((String) -> Unit)? =
-        if (artColour) {
-            { key ->
-                ColourEngine.submitUnknown(
-                    key, effectiveColorIndex,
-                    gridColumns, colorSession,
-                ) { assigned ->
-                    if (artPalette != assigned) {
-                        artPalette = assigned
-                    }
+        remember(
+            identity, artColour, warm, colorSession,
+            effectiveColorIndex, gridColumns,
+        ) {
+            if (artColour && !warm) {
+                { key ->
+                    ColourEngine.submitUnknown(
+                        key, effectiveColorIndex,
+                        gridColumns, colorSession,
+                    )
                 }
+            } else {
+                null
             }
-        } else {
-            null
         }
     val cardDescription = remember(
         item.name, item.type, badgeLabel, watched, isFavorite,
@@ -398,7 +436,7 @@ fun ItemGridCard(
                         modifier = Modifier.fillMaxWidth(),
                         onArtColor = onArtColor,
                         onArtNoColour = onArtNoColour,
-                        artColorPersisted = artColour,
+                        titleCardColour = artColour && !warm,
                     )
                 } else {
                     PosterImage(

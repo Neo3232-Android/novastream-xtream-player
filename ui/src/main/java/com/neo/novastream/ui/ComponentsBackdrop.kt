@@ -357,6 +357,13 @@ object ScrollGate {
             if (!scrolling) return
         }
     }
+    /** B2 colour gate: immediate when already
+     *  settled (no artificial delay on a static
+     *  screen); otherwise waits for settle + still. */
+    suspend fun awaitScrollSettled(stillMs: Long = 350L) {
+        if (!scrolling) return
+        awaitSettled(stillMs)
+    }
     // Multi-source (v1.2.217): Home/browse/search, detail,
     // Settings and Downloads each report under their own name;
     // one screen settling must not clear another's fling.

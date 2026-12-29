@@ -1640,22 +1640,17 @@ fun ItemDetailScreen(
                     androidx.compose.foundation.lazy
                         .rememberLazyListState()
                 ColourListEffect(
-                    "detail|franchise|" + detail.type +
+            "detail|franchise|" + detail.type +
                         "|" + detail.id,
-                    franchise.map {
-                        "${it.type}|${it.id}"
-                    },
-                    64,
-                )
+            franchise,
+            64,
+        ) { "${it.type}|${it.id}" }
                 ColourListGeometryEffect(
-                    franchiseRowState, detail.id,
-                ) { _, layoutIndex ->
-                    ColourGeometryTarget(
-                        "detail|franchise|" + detail.type +
+            franchiseRowState,
+            "detail|franchise|" + detail.type +
                             "|" + detail.id,
-                        layoutIndex, 64,
-                    )
-                }
+            64,
+        )
                 androidx.compose.foundation.lazy.LazyRow(
                     state = franchiseRowState,
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1717,22 +1712,17 @@ fun ItemDetailScreen(
                         androidx.compose.foundation.lazy
                             .rememberLazyListState()
                     ColourListEffect(
-                        "detail|similar|" + detail.type +
+            "detail|similar|" + detail.type +
                             "|" + detail.id,
-                        similarList.map {
-                            "${it.item.type}|${it.item.id}"
-                        },
-                        64,
-                    )
+            similarList,
+            64,
+        ) { "${it.item.type}|${it.item.id}" }
                     ColourListGeometryEffect(
-                        similarRowState, detail.id,
-                    ) { _, layoutIndex ->
-                        ColourGeometryTarget(
-                            "detail|similar|" + detail.type +
+            similarRowState,
+            "detail|similar|" + detail.type +
                                 "|" + detail.id,
-                            layoutIndex, 64,
-                        )
-                    }
+            64,
+        )
                     androidx.compose.foundation.lazy.LazyRow(
                         state = similarRowState,
                         contentPadding = PaddingValues(horizontal = 20.dp),

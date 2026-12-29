@@ -1609,26 +1609,19 @@ L10n.date(entry.createdAt),
                     }.collect { downloadsVisibleKeys.value = it }
                 }
                 ColourListEffect(
-                    "downloads|" +
+            "downloads|" +
                         state.settings.gridColumns,
-                    groups.map {
-                        "${it.type}|${it.itemId}"
-                    },
-                    state.settings.gridColumns
+            groups,
+            state.settings.gridColumns
                         .coerceIn(2, 6),
-                )
+        ) { "${it.type}|${it.itemId}" }
                 ColourGridGeometryEffect(
-                    downloadsGridState,
-                    state.settings.gridColumns,
-                ) { _, layoutIndex ->
-                    ColourGeometryTarget(
-                        "downloads|" +
+            downloadsGridState,
+            "downloads|" +
                             state.settings.gridColumns,
-                        layoutIndex,
-                        state.settings.gridColumns
+            state.settings.gridColumns
                             .coerceIn(2, 6),
-                    )
-                }
+        )
                 CompositionLocalProvider(
                     com.neo.novastream.ui
                         .LocalEntranceVisibleKeys provides

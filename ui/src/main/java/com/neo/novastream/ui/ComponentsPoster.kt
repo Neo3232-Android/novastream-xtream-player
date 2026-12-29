@@ -404,39 +404,11 @@ fun PosterImage(
     val sampledColorKey = remember(identityKey) {
         arrayOfNulls<String>(1)
     }
-    // Persisted title-card colour first (instant).
-    if (onArtColor != null && !isLive && fallbackItem != null) {
-        LaunchedEffect(effectiveUrl) {
-            if (effectiveUrl.isNotBlank()) {
-                val key = titleCardColorKey(
-                    fallbackItem, effectiveUrl,
-                )
-                val raw = UiData.bridge.titleCardColor(key)
-                val decoded = FeaturedColorTool
-                    .decodePalette(raw)
-                val pool = FeaturedColorTool
-                    .decodeCandidates(raw)
-                // Pool-only |c10: no pool = re-extract
-                // top-12 from the loaded poster.
-                if (decoded != null && pool.isNotEmpty()) {
-                    sampledColorKey[0] = effectiveUrl
-                    onArtColor(
-                        FeaturedPalette(
-                            decoded.first, decoded.second,
-                            pool.ifEmpty {
-                                listOf(
-                                    FeaturedColorCandidate(
-                                        decoded.first, 1f,
-                                    ),
-                                )
-                            },
-                        ),
-                        key,
-                    )
-                }
-            }
-        }
-    }
+    // B3: no persisted-pool LaunchedEffect here.
+    // Pool loading happens in Colour Engine chunk
+    // preparation (off Main, scroll-gated); this
+    // card only samples its loaded bitmap, after
+    // scroll settles, and only while unsolved.
     Box(
         modifier = modifier
             .then(
@@ -513,6 +485,13 @@ fun PosterImage(
                             val item = fallbackItem
                             val urlKey = effectiveUrl
                             colorScope.launch {
+                                // B2: title-card sampling
+                                // waits for scroll settle;
+                                // leaving composition
+                                // cancels stale work.
+                                ScrollGate.awaitScrollSettled(
+                                    ColourEngine.SETTLE_MS,
+                                )
                                 val outcome = withContext(
                                     Dispatchers.Default,
                                 ) {
@@ -651,9 +630,11 @@ fun ArtImage(
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)? = null,
     onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
     onArtNoColour: ((String) -> Unit)? = null,
-    // Title cards: deliver persisted assigned colour
-    // before bitmap sampling (instant/stable).
-    artColorPersisted: Boolean = false,
+    // Title cards (B2/B3): sampling is scroll-gated
+    // and pool loading lives in chunk preparation
+    // only. Featured/detail extraction passes false
+    // and samples immediately, exactly as before.
+    titleCardColour: Boolean = false,
 ) {
     if (item.type == ContentType.LIVE) {
         PosterImage(
@@ -689,7 +670,7 @@ fun ArtImage(
         onWideArtChanged = onWideArtChanged,
         onArtColor = onArtColor,
         onArtNoColour = onArtNoColour,
-        artColorPersisted = artColorPersisted,
+        titleCardColour = titleCardColour,
     )
 }
 
@@ -743,7 +724,7 @@ private fun ArtDecisionImage(
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)?,
     onArtColor: ((FeaturedPalette, String) -> Unit)?,
     onArtNoColour: ((String) -> Unit)? = null,
-    artColorPersisted: Boolean = false,
+    titleCardColour: Boolean = false,
 ) {
     val slot = live.slot
     // Frozen per entry + slot; quality/Arabic copies of one
@@ -811,35 +792,10 @@ private fun ArtDecisionImage(
     val sampledColorInFlight = remember(freezeKey, slot) {
         arrayOfNulls<String>(1)
     }
-    // Accurate+instant: persisted candidate pool for
-    // this title+poster identity paints before any
-    // sampling; window solve spends a candidate, never a pin.
-    if (onArtColor != null && artColorPersisted) {
-        LaunchedEffect(decision.cacheKey) {
-            val key = titleCardColorKey(item, decision.cacheKey)
-            val raw = UiData.bridge.titleCardColor(key)
-            val decoded = FeaturedColorTool
-                .decodePalette(raw)
-            val pool = FeaturedColorTool
-                .decodeCandidates(raw)
-            if (decoded != null && pool.isNotEmpty()) {
-                sampledColorKey[0] = decision.cacheKey
-                onArtColor(
-                    FeaturedPalette(
-                        decoded.first, decoded.second,
-                        pool.ifEmpty {
-                            listOf(
-                                FeaturedColorCandidate(
-                                    decoded.first, 1f,
-                                ),
-                            )
-                        },
-                    ),
-                    key,
-                )
-            }
-        }
-    }
+    // B3: no persisted-pool LaunchedEffect decode
+    // on Main per entering card. Persisted pools
+    // load in Colour Engine chunk preparation only
+    // (off Main, scroll-gated, whole chunk at once).
     val request = remember(decision.cacheKey, decode) {
         if (decision.url.isBlank()) null else artImageRequest(
             context, decision, density,
@@ -911,6 +867,21 @@ private fun ArtDecisionImage(
                             sampledColorInFlight[0] = key
                             colorScope.launch {
                                 try {
+                                    // B2: title-card sampling
+                                    // waits for scroll
+                                    // settle (fallback
+                                    // already paints);
+                                    // Featured/detail
+                                    // extraction is not
+                                    // gated. Leaving
+                                    // composition cancels.
+                                    if (titleCardColour) {
+                                        ScrollGate
+                                            .awaitScrollSettled(
+                                                ColourEngine
+                                                    .SETTLE_MS,
+                                            )
+                                    }
                                     var color: FeaturedPalette? = null
                                     var genuineNoColour = false
                                     // Sequential retry: Coil re-fires

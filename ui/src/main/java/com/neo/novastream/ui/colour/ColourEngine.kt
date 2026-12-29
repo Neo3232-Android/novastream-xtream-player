@@ -2,6 +2,7 @@ package com.neo.novastream.ui.colour
 
 import com.neo.novastream.data.UiData
 import com.neo.novastream.ui.FeaturedColorCandidate
+import com.neo.novastream.ui.ScrollGate
 import com.neo.novastream.ui.FeaturedColorTool
 import com.neo.novastream.ui.FeaturedPalette
 import kotlinx.coroutines.CoroutineScope
@@ -11,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Title Card Colour Engine integration, OKLCH
@@ -100,6 +103,30 @@ object ColourEngine {
     var diagnostics = Diagnostics()
         private set
 
+    // Hot-path counters (B1): atomic increments only,
+    // never a diagnostics data-class copy per card /
+    // geometry frame. diagnostics fields sync from
+    // these when a solve records diagnostics.
+    val registrationsApplied = AtomicInteger(0)
+    val registrationsIgnored = AtomicInteger(0)
+    val geometryCallCount = AtomicInteger(0)
+    val deliveryCount = AtomicInteger(0)
+    val persistCount = AtomicInteger(0)
+    private val cacheHitCount = AtomicInteger(0)
+    private val cacheMissCount = AtomicInteger(0)
+
+    /** Settle stillness before deferred colour work
+     *  resumes after a fling (B2). Fallback paints
+     *  instantly meanwhile; nothing waits on this. */
+    internal const val SETTLE_MS = 350L
+    private const val MAX_DEFERRED_PREPARES = 8
+    private const val MAX_DEFERRED_PERSISTS = 48
+    private val settleWatcherRunning =
+        AtomicBoolean(false)
+
+    private fun scrollActive(): Boolean =
+        ScrollGate.scrolling
+
     private class Session {
         val placed = LinkedHashMap<Int, FeaturedPalette>()
         val solvedByIdentity =
@@ -123,7 +150,31 @@ object ColourEngine {
         val preparingChunks = mutableSetOf<Int>()
         val preparingIdentities = mutableSetOf<String>()
         var generation: Int = 0
+        /** Source list reference last registered (B1):
+         *  identical generation is ignored before any
+         *  identity mapping or fingerprinting. */
+        var lastSourceKey: Any? = null
+        var registrationInFlight: Boolean = false
+        var pendingRegistration: Registration? = null
+        /** Packed visible chunk range (B1 geometry):
+         *  same range = no engine work at all. */
+        var lastChunkRange: Long = Long.MIN_VALUE
+        /** Scroll-gated work (B2): prepares/flush/
+         *  persists deferred while ScrollGate reports
+         *  scrolling, drained once after settle.
+         *  Bounded: a fling cannot grow these. */
+        val deferredPrepares =
+            LinkedHashMap<Int, Boolean>()
+        var deferredFlush: Boolean = false
+        val deferredPersists =
+            LinkedHashMap<String, FeaturedPalette>()
     }
+
+    private class Registration(
+        val sourceKey: Any,
+        val columns: Int,
+        val buildIdentities: () -> List<String>,
+    )
 
     private class Pending(
         val key: String,
@@ -223,25 +274,57 @@ object ColourEngine {
         session: String,
         identities: List<String>,
         columns: Int,
-        catalogGeneration: Int =
-            identities.hashCode(),
+        // Sentinel = derive here (off Main / tests),
+        // never identities.hashCode() in composition.
+        // Derived value is unchanged, so persisted
+        // assignment fingerprints stay stable.
+        catalogGeneration: Int = Int.MIN_VALUE,
     ): String {
+        synchronized(this) {
+            val s = sessions[session]
+            if (s != null &&
+                s.identities === identities &&
+                s.columns == columns &&
+                s.fingerprint.isNotEmpty()
+            ) {
+                // Identical generation: ignored before
+                // fingerprinting (B1).
+                registrationsIgnored.incrementAndGet()
+                return s.fingerprint
+            }
+        }
+        val generation = if (
+            catalogGeneration == Int.MIN_VALUE
+        ) {
+            identities.hashCode()
+        } else {
+            catalogGeneration
+        }
         val fingerprint = colourFingerprint(
-            session, columns, catalogGeneration,
-            identities,
+            session, columns, generation, identities,
         )
         var changed = false
+        var visibleRange = Long.MIN_VALUE
         synchronized(this) {
             val s = session(session)
+            visibleRange = s.lastChunkRange
             if (s.fingerprint == fingerprint) {
+                s.identities = identities
+                registrationsIgnored.incrementAndGet()
                 return fingerprint
             }
+            registrationsApplied.incrementAndGet()
             val firstRegistration =
                 s.fingerprint.isEmpty()
             s.fingerprint = fingerprint
             s.identities = identities
             s.columns = columns
-            s.catalogGeneration = catalogGeneration
+            s.catalogGeneration = generation
+            s.lastChunkRange = Long.MIN_VALUE
+            // Stale deferred work belongs to the old
+            // ordered list: cancel it (B2).
+            s.deferredPrepares.clear()
+            s.deferredFlush = false
             s.generation++
             if (!firstRegistration) {
                 // List changed under the same session:
@@ -282,8 +365,90 @@ object ColourEngine {
                 // cards freeze only once it is visible.
                 prepareChunk(session, 1, forceFallback = false)
             }
+            if (visibleRange != Long.MIN_VALUE) {
+                // Geometry reported before registration
+                // (scroll restore): prepare where the
+                // user actually is, not only chunk 0.
+                val first = (visibleRange shr 32).toInt()
+                val last = visibleRange.toInt()
+                for (chunk in first..last) {
+                    prepareChunk(session, chunk)
+                }
+                prepareChunk(
+                    session, last + 1,
+                    forceFallback = false,
+                )
+            }
         }
         return fingerprint
+    }
+
+    /**
+     * UI registration (B1): call sites pass the stable
+     * source list itself as the generation key; no
+     * identity list is built and no hashCode runs in
+     * composition. Identical source reference is
+     * ignored before mapping/fingerprinting. One
+     * registration in flight per session; a newer
+     * source supersedes the pending one, so a
+     * recomposition burst coalesces to at most one
+     * mapping + fingerprint off Main.
+     */
+    fun registerSourceAsync(
+        session: String,
+        sourceKey: Any,
+        columns: Int,
+        buildIdentities: () -> List<String>,
+    ) {
+        synchronized(this) {
+            val s = session(session)
+            if (s.lastSourceKey === sourceKey &&
+                s.columns == columns &&
+                s.fingerprint.isNotEmpty()
+            ) {
+                registrationsIgnored.incrementAndGet()
+                return
+            }
+            val request = Registration(
+                sourceKey, columns, buildIdentities,
+            )
+            if (s.registrationInFlight) {
+                // Supersede stale pending registration.
+                s.pendingRegistration = request
+                return
+            }
+            s.registrationInFlight = true
+            s.lastSourceKey = sourceKey
+            solveScope.launch {
+                var current: Registration? = request
+                while (current != null) {
+                    runCatching {
+                        val identities =
+                            current!!.buildIdentities()
+                        registerList(
+                            session, identities,
+                            current!!.columns,
+                        )
+                    }
+                    current = synchronized(
+                        this@ColourEngine,
+                    ) {
+                        val sess = sessions[session]
+                        val next =
+                            sess?.pendingRegistration
+                        sess?.pendingRegistration = null
+                        if (next == null) {
+                            sess?.registrationInFlight =
+                                false
+                        } else {
+                            sess.lastSourceKey =
+                                next.sourceKey
+                        }
+                        next
+                    }
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -376,8 +541,11 @@ object ColourEngine {
             }
             s.solvedChunks += chunk
             s.assignmentLoadedChunks += chunk
+            cacheHitCount.incrementAndGet()
+            // Once per chunk load, not per card: the
+            // loaded-chunk guard above returns first
+            // for every later card in the chunk.
             diagnostics = diagnostics.copy(
-                cacheHits = diagnostics.cacheHits + 1,
                 fingerprint = s.fingerprint,
                 chunk = chunk,
                 stage = "assignment-cache",
@@ -423,7 +591,10 @@ object ColourEngine {
             val key = assignmentKey(s, chunk)
             s.solvedChunks += chunk
             s.assignmentLoadedChunks += chunk
-            return { UiData.bridge.saveTitleCardColor(key, value) }
+            return {
+                persistCount.incrementAndGet()
+                UiData.bridge.saveTitleCardColor(key, value)
+            }
         }
     }
 
@@ -434,6 +605,14 @@ object ColourEngine {
         index: Int = -1,
     ): FeaturedPalette? {
         val s = sessions[session] ?: return null
+        return peekLocked(s, identity, index)
+    }
+
+    private fun peekLocked(
+        s: Session,
+        identity: String,
+        index: Int,
+    ): FeaturedPalette? {
         val solved = s.solvedByIdentity[identity]
             ?: return null
         val solvedIndex = s.indexByIdentity[identity]
@@ -463,27 +642,59 @@ object ColourEngine {
         index: Int = -1,
         columns: Int = 3,
     ): FeaturedPalette {
-        peek(identity, session, index)?.let {
-            diagnostics = diagnostics.copy(
-                cacheHits = diagnostics.cacheHits + 1,
-            )
+        peekSolved(identity, session, index)?.let {
             return it
         }
         if (index < 0) {
             return CuratedPalette
                 .fallbackPaletteForIdentity(identity)
         }
-        peekAssignmentCache(identity, session, index)
-            ?.let { return it }
-        diagnostics = diagnostics.copy(
-            cacheMisses = diagnostics.cacheMisses + 1,
-            stage = "fallback",
-        )
+        cacheMissCount.incrementAndGet()
         prepareChunk(session, chunkOf(index))
         prepareIdentity(session, identity, index, columns)
         return CuratedPalette.fallbackPalette(
             index, columns, isSeries(session),
         )
+    }
+
+    /**
+     * Solved-only peek for cards (B3): non-null means
+     * the card is warm and needs zero colour effects
+     * (no sampling, no pool load, no prepare). Null
+     * means paint the curated fallback and let the
+     * solved flow deliver once. No diagnostics copy,
+     * no allocation beyond the palette itself.
+     */
+    fun peekSolved(
+        identity: String,
+        session: String = "default",
+        index: Int = -1,
+    ): FeaturedPalette? {
+        synchronized(this) {
+            val s = sessions[session] ?: return null
+            peekLocked(s, identity, index)?.let {
+                cacheHitCount.incrementAndGet()
+                return it
+            }
+        }
+        if (index < 0) return null
+        return peekAssignmentCache(identity, session, index)
+    }
+
+    /** Schedule background colour work for an unsolved
+     *  card (chunk prepare + pool load), scroll-gated
+     *  inside prepare. Cards call this once per
+     *  identity/index/session from remember, never
+     *  per recomposition. */
+    fun requestColour(
+        identity: String,
+        session: String,
+        index: Int,
+        columns: Int,
+    ) {
+        if (index < 0) return
+        prepareChunk(session, chunkOf(index))
+        prepareIdentity(session, identity, index, columns)
     }
 
     /** Persist a candidate POOL only (extraction
@@ -508,12 +719,39 @@ object ColourEngine {
                     existing.size >= pool.size)
             ) return
         }
+        persistCount.incrementAndGet()
         UiData.bridge.saveTitleCardColor(
             canonical,
             FeaturedColorTool.encodePaletteWithCandidates(
                 palette.primary, palette.secondary, pool,
             ),
         )
+    }
+
+    /** Scroll-gated pool persistence (B2): during a
+     *  fling the pool waits in a bounded per-session
+     *  map and persists once after settle. */
+    private fun persistPoolGated(
+        session: String,
+        key: String,
+        palette: FeaturedPalette,
+    ) {
+        if (!scrollActive()) {
+            solveScope.launch { persistPool(key, palette) }
+            return
+        }
+        synchronized(this) {
+            val s = session(session)
+            s.deferredPersists[canonicalKey(key)] = palette
+            while (s.deferredPersists.size >
+                MAX_DEFERRED_PERSISTS
+            ) {
+                s.deferredPersists.remove(
+                    s.deferredPersists.keys.first(),
+                )
+            }
+        }
+        ensureSettleWatcher()
     }
 
     /**
@@ -581,6 +819,9 @@ object ColourEngine {
             minTouchingDeltaE =
                 result.objective.minTouchingDeltaE,
             objective = result.objective,
+            cacheHits = cacheHitCount.get(),
+            cacheMisses = cacheMissCount.get(),
+            geometryCalls = geometryCallCount.get(),
         )
     }
 
@@ -675,6 +916,7 @@ object ColourEngine {
             }
         }
         _solvedVersion.value += 1
+        deliveryCount.incrementAndGet()
         solvedFlows["$session|$identity"]?.value = assigned
         trim(s.solvedByIdentity)
         return assigned
@@ -702,7 +944,10 @@ object ColourEngine {
         index: Int,
         columns: Int,
         session: String,
-        callback: (FeaturedPalette) -> Unit,
+        // Cards pass no callback (B3): the solved flow
+        // is the single delivery path. Callback remains
+        // for tests / synchronous assign().
+        callback: (FeaturedPalette) -> Unit = {},
     ) {
         val canonical = canonicalKey(key)
         val identity = canonical.split('|').take(2)
@@ -717,7 +962,7 @@ object ColourEngine {
             ) {
                 s.columns = columns
             }
-            immediate = peek(identity, session, index)
+            immediate = peekLocked(s, identity, index)
             if (immediate == null) {
                 val existing = s.pending
                     .firstOrNull { it.identity == identity }
@@ -740,8 +985,9 @@ object ColourEngine {
         }
         if (immediate != null) {
             // Frozen colour stands; pool persists for
-            // later chunks / next fingerprint only.
-            solveScope.launch { persistPool(canonical, sampled) }
+            // later chunks / next fingerprint only,
+            // scroll-gated (B2).
+            persistPoolGated(session, canonical, sampled)
             callback(immediate)
             return
         }
@@ -759,7 +1005,7 @@ object ColourEngine {
         index: Int,
         columns: Int,
         session: String,
-        callback: (FeaturedPalette) -> Unit,
+        callback: (FeaturedPalette) -> Unit = {},
     ) {
         val canonical = canonicalKey(key)
         val identity = canonical.split('|').take(2)
@@ -769,7 +1015,7 @@ object ColourEngine {
         var ready = false
         synchronized(this) {
             val s = session(session)
-            immediate = peek(identity, session, index)
+            immediate = peekLocked(s, identity, index)
             if (immediate == null) {
                 val existing = s.pending
                     .firstOrNull { it.identity == identity }
@@ -853,11 +1099,8 @@ object ColourEngine {
         if (rects.isEmpty()) return
         val indices = rects.map { it.index }.toSet()
         val newChunks: List<Int>
+        geometryCallCount.incrementAndGet()
         synchronized(this) {
-            diagnostics = diagnostics.copy(
-                geometryCalls =
-                    diagnostics.geometryCalls + 1,
-            )
             val s = session(session)
             if (indices == s.lastVisibleIndices &&
                 s.columns == columns
@@ -883,18 +1126,68 @@ object ColourEngine {
         }
     }
 
+    /**
+     * Chunk-range geometry (B1): the UI emits only
+     * when the visible chunk range changes, packed
+     * into one Long. Same range = zero work, no
+     * rects, no list, no diagnostics copy, no lock
+     * beyond the range check. Prepares visible
+     * chunks + next (scroll-gated inside prepare).
+     * Neighbour relation falls back to index/columns
+     * geometry, which the Delta E solver already
+     * enforces (touching >= 0.13, visible >= 0.10).
+     */
+    fun updateVisibleChunks(
+        session: String,
+        firstChunk: Int,
+        lastChunk: Int,
+        columns: Int,
+    ) {
+        if (lastChunk < 0 || lastChunk < firstChunk) {
+            return
+        }
+        geometryCallCount.incrementAndGet()
+        val packed = (firstChunk.toLong() shl 32) or
+            (lastChunk.toLong() and 0xFFFFFFFFL)
+        synchronized(this) {
+            val s = session(session)
+            if (s.lastChunkRange == packed &&
+                s.columns == columns
+            ) {
+                return
+            }
+            s.lastChunkRange = packed
+            if (s.fingerprint.isEmpty()) {
+                s.columns = columns
+            }
+            s.visibleMaxIndex =
+                (lastChunk + 1) * COLOUR_CHUNK_SIZE - 1
+        }
+        // Cap: a jump/fling prepares at most the
+        // last few visible chunks + next; deferred
+        // queue caps the rest during scroll.
+        val from = maxOf(firstChunk, lastChunk - 3)
+        for (chunk in from..lastChunk) {
+            prepareChunk(session, chunk)
+        }
+        prepareChunk(
+            session, lastChunk + 1, forceFallback = false,
+        )
+    }
+
     /** Precompute sequential chunks from persisted
-     *  pools ahead of scroll (background prepare). */
+     *  pools ahead of scroll (background prepare).
+     *  Count only: no identity list is built. */
     fun precomputePools(
         session: String,
-        identities: List<String>,
         startIndex: Int,
+        count: Int,
         columns: Int,
     ) {
         prepareChunk(session, chunkOf(startIndex))
         prepareChunk(
             session,
-            chunkOf(startIndex + identities.size),
+            chunkOf(startIndex + count),
             forceFallback = false,
         )
     }
@@ -916,6 +1209,14 @@ object ColourEngine {
         val generation: Int
         synchronized(this) {
             val s = sessions[session] ?: return
+            if (s.fingerprint.isEmpty()) {
+                // Geometry/peek before registration:
+                // registration prepares first + visible
+                // chunks itself. Preparing with empty
+                // identities could mark a chunk solved
+                // with nothing in it.
+                return
+            }
             if (chunk in s.solvedChunks ||
                 chunk in s.preparingChunks
             ) {
@@ -927,6 +1228,24 @@ object ColourEngine {
             ) {
                 return
             }
+            if (scrollActive()) {
+                // B2: no prepare/solve/sample/persist
+                // competes with the fling. Defer in a
+                // bounded map; fallback already paints.
+                val previous = s.deferredPrepares[chunk]
+                s.deferredPrepares[chunk] =
+                    forceFallback || previous == true
+                while (s.deferredPrepares.size >
+                    MAX_DEFERRED_PREPARES
+                ) {
+                    s.deferredPrepares.remove(
+                        s.deferredPrepares.keys.first(),
+                    )
+                }
+                ensureSettleWatcher()
+                return
+            }
+            s.deferredPrepares.remove(chunk)
             s.preparingChunks += chunk
             generation = s.generation
             diagnostics = diagnostics.copy(
@@ -936,6 +1255,22 @@ object ColourEngine {
         }
         solveScope.launch {
             try {
+                if (scrollActive()) {
+                    // Scroll started after scheduling:
+                    // hand back to the deferred queue.
+                    synchronized(this@ColourEngine) {
+                        sessions[session]?.let { s ->
+                            if (s.generation ==
+                                generation
+                            ) {
+                                s.deferredPrepares[chunk] =
+                                    forceFallback
+                            }
+                        }
+                    }
+                    ensureSettleWatcher()
+                    return@launch
+                }
                 loadPersistedPools(session, chunk)
                 // Grace for in-flight sampling, in
                 // small steps so a pool-complete chunk
@@ -960,7 +1295,14 @@ object ColourEngine {
                     val s = sessions[session]
                     s == null || s.generation != generation
                 }
-                if (!stale) {
+                if (!stale && scrollActive()) {
+                    synchronized(this@ColourEngine) {
+                        sessions[session]
+                            ?.deferredPrepares
+                            ?.put(chunk, forceFallback)
+                    }
+                    ensureSettleWatcher()
+                } else if (!stale) {
                     if (forceFallback) {
                         flush(
                             session, complete = false,
@@ -1046,6 +1388,11 @@ object ColourEngine {
         index: Int,
         columns: Int,
     ) {
+        // B2: pool loading happens in chunk
+        // preparation only; during scroll the chunk
+        // prepare is already deferred and will load
+        // every pool in the chunk after settle.
+        if (scrollActive()) return
         synchronized(this) {
             val s = session(session)
             if (identity in s.knownPools ||
@@ -1082,7 +1429,102 @@ object ColourEngine {
         }
     }
 
+    /**
+     * One global settle watcher (B2): suspends until
+     * ScrollGate reports settled + still, then drains
+     * every session's deferred prepares/flush/persists
+     * exactly once. No polling, no per-card waiter.
+     */
+    private fun ensureSettleWatcher() {
+        if (!settleWatcherRunning.compareAndSet(
+                false, true,
+            )
+        ) {
+            return
+        }
+        solveScope.launch {
+            try {
+                while (true) {
+                    ScrollGate.awaitSettled(SETTLE_MS)
+                    if (!drainDeferred()) break
+                }
+            } finally {
+                settleWatcherRunning.set(false)
+                val pending = synchronized(
+                    this@ColourEngine,
+                ) { hasDeferredLocked() }
+                if (pending) ensureSettleWatcher()
+            }
+        }
+    }
+
+    private fun hasDeferredLocked(): Boolean =
+        sessions.values.any {
+            it.deferredPrepares.isNotEmpty() ||
+                it.deferredFlush ||
+                it.deferredPersists.isNotEmpty()
+        }
+
+    /** Drain deferred work after settle. Returns true
+     *  when work was re-deferred (scroll resumed) and
+     *  the watcher should wait again. */
+    private fun drainDeferred(): Boolean {
+        data class Drain(
+            val session: String,
+            val prepares: List<Pair<Int, Boolean>>,
+            val flush: Boolean,
+            val persists: List<
+                Pair<String, FeaturedPalette>,
+                >,
+        )
+        val drains = synchronized(this) {
+            sessions.entries.mapNotNull { (name, s) ->
+                if (s.deferredPrepares.isEmpty() &&
+                    !s.deferredFlush &&
+                    s.deferredPersists.isEmpty()
+                ) {
+                    null
+                } else {
+                    val drain = Drain(
+                        name,
+                        s.deferredPrepares.entries.map {
+                            it.key to it.value
+                        },
+                        s.deferredFlush,
+                        s.deferredPersists.entries.map {
+                            it.key to it.value
+                        },
+                    )
+                    s.deferredPrepares.clear()
+                    s.deferredFlush = false
+                    s.deferredPersists.clear()
+                    drain
+                }
+            }
+        }
+        drains.forEach { drain ->
+            drain.persists.forEach { (key, palette) ->
+                persistPool(key, palette)
+            }
+            drain.prepares.forEach { (chunk, force) ->
+                prepareChunk(drain.session, chunk, force)
+            }
+            if (drain.flush) flushAsync(drain.session)
+        }
+        return synchronized(this) { hasDeferredLocked() }
+    }
+
     private fun flushAsync(session: String) {
+        if (scrollActive()) {
+            // B2: chunk-ready solves wait for settle;
+            // pending pools stay buffered, fallback
+            // paints, one drain resumes everything.
+            synchronized(this) {
+                sessions[session]?.deferredFlush = true
+            }
+            ensureSettleWatcher()
+            return
+        }
         synchronized(flushLock) {
             if (!flushInFlight.add(session)) {
                 flushRerun += session
@@ -1426,6 +1868,13 @@ object ColourEngine {
                 flushRerun.clear()
                 _solvedVersion.value = 0
                 diagnostics = Diagnostics()
+                registrationsApplied.set(0)
+                registrationsIgnored.set(0)
+                geometryCallCount.set(0)
+                deliveryCount.set(0)
+                persistCount.set(0)
+                cacheHitCount.set(0)
+                cacheMissCount.set(0)
             }
         }
     }
@@ -1503,6 +1952,7 @@ object ArtColorSamplingQueue {
         task: () -> T,
     ): T {
         ensureWorkers()
+        samplingCount.incrementAndGet()
         val job = Job(
             if (visible) 0 else 1,
             sequence.getAndIncrement(), null, task,
@@ -1540,4 +1990,8 @@ object ArtColorSamplingQueue {
 
     /** Queue depth for diagnostics/tests. */
     fun depth(): Int = queue.size
+
+    /** Actual sampling jobs started (B2 counter:
+     *  flat during a fling). */
+    val samplingCount = AtomicInteger(0)
 }

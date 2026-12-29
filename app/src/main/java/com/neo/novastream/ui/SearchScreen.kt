@@ -956,17 +956,20 @@ fun SearchScreen(
         // 12-card chunks like every other surface.
         ColourListEffect(
             "search|" + query + "|LIVE|3",
-            live.map { "${it.type}|${it.id}" }, 3,
-        )
+            live,
+            3,
+        ) { "${it.type}|${it.id}" }
         ColourListEffect(
             "search|" + query + "|VOD|3",
-            vod.map { "${it.type}|${it.id}" }, 3,
-        )
+            vod,
+            3,
+        ) { "${it.type}|${it.id}" }
         ColourListEffect(
             "search|" + query + "|SERIES|3",
-            series.map { "${it.type}|${it.id}" }, 3,
-        )
-        ColourGridGeometryEffect(
+            series,
+            3,
+        ) { "${it.type}|${it.id}" }
+        ColourGridGeometryEffectResolved(
             uiState.gridState, searchColourIndex,
         ) { key, _ -> searchColourIndex[key as? String] }
         val searchVisibleKeys = remember {
@@ -1493,30 +1496,86 @@ internal fun SearchResultCard(
     val shape = RoundedCornerShape(16.dp)
     val artColour = DesignPrefs.titleCardArtColour &&
         item.type != ContentType.LIVE
-    val identity = "${item.type}|${item.id}"
-    var artPalette by remember(
+    // B3 single delivery, same as ItemGridCard:
+    // remembered identity/flow, solved flow only,
+    // warm card gets no sampling callbacks.
+    val identity = remember(item.type, item.id) {
+        "${item.type}|${item.id}"
+    }
+    val solvedAtEntry = remember(
         identity, artColour, colorSession, colorIndex,
     ) {
-        mutableStateOf(
-            if (artColour) {
-                ColourEngine.peekPersisted(
+        if (!artColour) {
+            null
+        } else {
+            val solved = ColourEngine.peekSolved(
+                identity, colorSession, colorIndex,
+            )
+            if (solved == null) {
+                ColourEngine.requestColour(
                     identity, colorSession, colorIndex, 3,
                 )
-            } else {
-                null
-            },
-        )
-    }
-    val solvedPalette by ColourEngine
-        .solvedFlow(identity, colorSession)
-        .collectAsState()
-    LaunchedEffect(solvedPalette) {
-        if (artColour && solvedPalette != null &&
-            artPalette != solvedPalette
-        ) {
-            artPalette = solvedPalette
+            }
+            solved
         }
     }
+    val fallbackPalette = remember(
+        identity, artColour, colorIndex, item.type,
+    ) {
+        if (!artColour) {
+            null
+        } else if (colorIndex >= 0) {
+            com.neo.novastream.ui.colour.CuratedPalette
+                .fallbackPalette(
+                    colorIndex, 3,
+                    item.type == ContentType.SERIES,
+                )
+        } else {
+            com.neo.novastream.ui.colour.CuratedPalette
+                .fallbackPaletteForIdentity(identity)
+        }
+    }
+    val solvedFlow = remember(identity, colorSession) {
+        ColourEngine.solvedFlow(identity, colorSession)
+    }
+    val solvedPalette by solvedFlow.collectAsState()
+    val artPalette = if (artColour) {
+        solvedPalette ?: solvedAtEntry ?: fallbackPalette
+    } else {
+        null
+    }
+    val warm = solvedAtEntry != null
+    val onArtColor: ((FeaturedPalette, String) -> Unit)? =
+        remember(
+            identity, artColour, warm, colorSession,
+            colorIndex,
+        ) {
+            if (artColour && !warm) {
+                { sampled, key ->
+                    ColourEngine.submit(
+                        key, sampled, colorIndex, 3,
+                        colorSession,
+                    )
+                }
+            } else {
+                null
+            }
+        }
+    val onArtNoColour: ((String) -> Unit)? =
+        remember(
+            identity, artColour, warm, colorSession,
+            colorIndex,
+        ) {
+            if (artColour && !warm) {
+                { key ->
+                    ColourEngine.submitUnknown(
+                        key, colorIndex, 3, colorSession,
+                    )
+                }
+            } else {
+                null
+            }
+        }
     // First frame always coloured: solved
     // assignment, assignment cache, or curated
     // palette-v2 fallback. Never charcoal.
@@ -1596,35 +1655,9 @@ internal fun SearchResultCard(
                 title = item.name,
                 reserveAspect = false,
                 modifier = Modifier.fillMaxSize(),
-                onArtColor = if (artColour) {
-                    { sampled, key ->
-                        ColourEngine.submit(
-                            key, sampled, colorIndex, 3,
-                            colorSession,
-                        ) { assigned ->
-                            if (artPalette != assigned) {
-                                artPalette = assigned
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-                onArtNoColour = if (artColour) {
-                    { key ->
-                        ColourEngine.submitUnknown(
-                            key, colorIndex, 3,
-                            colorSession,
-                        ) { assigned ->
-                            if (artPalette != assigned) {
-                                artPalette = assigned
-                            }
-                        }
-                    }
-                } else {
-                    null
-                },
-                artColorPersisted = artColour,
+                onArtColor = onArtColor,
+                onArtNoColour = onArtNoColour,
+                titleCardColour = artColour && !warm,
             )
             Column(
                 modifier = Modifier

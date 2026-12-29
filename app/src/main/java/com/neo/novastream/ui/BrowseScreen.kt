@@ -795,16 +795,14 @@ fun BrowseScreen(
         val windowed = remember(sorted, visibleCount) {
             sorted.subList(0, minOf(visibleCount, sorted.size))
         }
-        // Colour Engine list fingerprint: type +
-        // category + sort + query + filters + columns
-        // + ordered identities (catalog generation =
-        // identity hash, so refresh insertion changes
-        // the fingerprint and old assignments never
-        // paint at new positions).
-        // Off Main, once per list snapshot: identity
-        // mapping + incremental fingerprint never run
-        // in composition over the whole catalog.
-        ColourListEffectItems(
+        // Colour Engine registration (B1): stable
+        // source list as generation key; identity
+        // mapping + fingerprint off Main once per
+        // actual list change, never in composition
+        // over the whole catalog. Refresh insertion
+        // changes the fingerprint, so old assignments
+        // never paint at new positions.
+        ColourListEffect(
             "browse|" + type + "|" +
                 selectedCategory.orEmpty() + "|" +
                 sort + "|" + query + "|" +
@@ -812,7 +810,7 @@ fun BrowseScreen(
                 slice.settings.gridColumns,
             sorted,
             slice.settings.gridColumns.coerceIn(2, 6),
-        )
+        ) { "${it.type}|${it.id}" }
         // Every newly entering card bounces once: no time
         // guard, identical keys, one items() call.
         // One card definition for grid + list: exact
@@ -1002,14 +1000,11 @@ fun BrowseScreen(
                 com.neo.novastream.ui.colour.ColourEngine
                     .precomputePools(
                         colourSession,
-                        sorted.subList(
-                            precomputeStart,
-                            minOf(
-                                sorted.size,
-                                precomputeStart + 24,
-                            ),
-                        ).map { "${it.type}|${it.id}" },
                         precomputeStart,
+                        minOf(
+                            24,
+                            sorted.size - precomputeStart,
+                        ).coerceAtLeast(0),
                         slice.settings.gridColumns
                             .coerceIn(2, 6),
                     )
@@ -1101,46 +1096,22 @@ fun BrowseScreen(
                         .mapNotNull { it.key as? String }.toSet()
                 }.collect { staggeredVisibleKeys.value = it }
             }
-            // Colour Engine visual neighbour graph:
-            // actual visible+partial rects from layoutInfo
-            // (header is index 0, cards offset by -1).
-            LaunchedEffect(staggeredState, sorted, filters) {
-                // Distinct by visible index set: scroll
-                // frames with the same cards do no
-                // colour work at all.
-                snapshotFlow {
-                    staggeredState.layoutInfo.visibleItemsInfo
-                        .map { it.index }
-                }.distinctUntilChanged().collect {
-                    val rects = staggeredState.layoutInfo
-                        .visibleItemsInfo
-                        .filter { it.index > 0 }
-                        .map {
-                            com.neo.novastream.ui.colour
-                                .ColourRect(
-                                    index = it.index - 1,
-                                    x = it.offset.x,
-                                    y = it.offset.y,
-                                    width = it.size.width,
-                                    height = it.size.height,
-                                )
-                        }
-                    if (rects.isNotEmpty()) {
-                        com.neo.novastream.ui.colour
-                            .ColourEngine.updateVisibleWindow(
-                                "browse|" + type + "|" +
-                                    selectedCategory.orEmpty() +
-                                    "|" + sort + "|" + query +
-                                    "|" + filters.toString() +
-                                    "|" + slice.settings
-                                        .gridColumns,
-                                rects,
-                                slice.settings.gridColumns
-                                    .coerceIn(2, 6),
-                            )
-                    }
-                }
-            }
+            // Colour Engine geometry (B1): chunk
+            // range only, from first/last visible
+            // index (header is layout 0, cards offset
+            // by -1). No rect mapping per scroll frame;
+            // prepares are scroll-gated in the engine.
+            ColourGridGeometryEffect(
+                staggeredState,
+                "browse|" + type + "|" +
+                    selectedCategory.orEmpty() + "|" +
+                    sort + "|" + query + "|" +
+                    filters.toString() + "|" +
+                    slice.settings.gridColumns,
+                slice.settings.gridColumns
+                    .coerceIn(2, 6),
+                indexOffset = -1,
+            )
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides
                     staggeredVisibleKeys,

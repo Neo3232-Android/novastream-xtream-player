@@ -356,7 +356,9 @@ class ColourDeltaETest {
         ColourEngine.updateVisibleWindow(session, rects, 3)
         val solves = ColourEngine.diagnostics.solveCount
         val prepares = ColourEngine.diagnostics.prepareCount
-        val geometry = ColourEngine.diagnostics.geometryCalls
+        // B1: geometry counter is atomic; diagnostics
+        // is no longer copied per geometry call.
+        val geometry = ColourEngine.geometryCallCount.get()
         repeat(20) {
             ColourEngine.updateVisibleWindow(
                 session, rects, 3,
@@ -371,7 +373,7 @@ class ColourDeltaETest {
         )
         assertEquals(
             geometry + 20,
-            ColourEngine.diagnostics.geometryCalls,
+            ColourEngine.geometryCallCount.get(),
         )
         // Offscreen peek (cache window) paints the
         // fallback and pins nothing.
