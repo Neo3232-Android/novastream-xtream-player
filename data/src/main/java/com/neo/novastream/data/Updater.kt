@@ -142,6 +142,12 @@ object Updater {
 
     fun persistedRateLimitedUntilMs(): Long = rateHorizonMs
 
+    /** Test seam: in-memory state must not leak between tests. */
+    fun resetForTest() {
+        releasesEtag = ""; releasesCache = emptyList()
+        rateHorizonMs = 0L
+    }
+
     private fun persistCache(etag: String, body: String) {
         if (etag.isNotBlank()) releasesEtag = etag
         prefs?.edit()

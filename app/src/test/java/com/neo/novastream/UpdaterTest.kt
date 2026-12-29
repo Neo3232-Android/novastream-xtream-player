@@ -195,6 +195,7 @@ class UpdaterTest {
 
     @Test
     fun manifestPrimaryPastRateResetAndFallbacks() = runBlocking {
+        Updater.resetForTest()
         val manifest = """{"releases":[{"version":"9.9.9",
           "apkUrl":"https://github.com/x/Streamora.apk",
           "apkSize":1,"apkDigest":"sha256:abc","notes":"n"}]}"""
@@ -239,5 +240,6 @@ class UpdaterTest {
             assertEquals(listOf("9.9.9"), out.releases.map { it.versionName })
             assertEquals(before + 1, server.requestCount)
         }
+        Updater.resetForTest()
     }
 }
