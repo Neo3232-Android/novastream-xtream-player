@@ -21,8 +21,15 @@ import com.neo.novastream.ui.effects.effectTouchShift
 // capped vertical reach, lively idle rays, touch bloom, and
 // no scroll fade. Exact card design untouched.
 
+// Baseline spec for idle/bloom maths only; real cards
+// pass poster bleedColors. Fixed bright reference so
+// accent changes never change glow geometry.
 private fun featuredSpec() = EffectPresets.strongArtBleed(
-    listOf(NovaColors.Magenta, NovaColors.Violet, NovaColors.Cyan),
+    listOf(
+        androidx.compose.ui.graphics.Color(0xFFE58BB4),
+        androidx.compose.ui.graphics.Color(0xFF7E1E4F),
+        androidx.compose.ui.graphics.Color(0xFFE58BB4),
+    ),
 )
 
 /** Idle light strength: B alpha 0.90 peak, breathing band. */

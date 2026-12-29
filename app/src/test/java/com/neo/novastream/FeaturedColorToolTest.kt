@@ -391,6 +391,46 @@ class FeaturedColorToolTest {
         )
     }
 
+    @Test fun bleedColorsEqualLightAllBranches() {
+        // B Equal Light + Wider: [light, deep, light],
+        // light L 0.72 sat 0.63..0.85, deep L 0.42.
+        val blue = FeaturedColorTool.bleedColors(
+            Color.hsl(220f, 0.50f, 0.30f),
+            Color.hsl(280f, 0.60f, 0.40f),
+        )
+        assertEquals(3, blue.size)
+        val light = FeaturedColorTool.hslOf(blue[0])
+        assertEquals(0.72f, light.lightness, 0.01f)
+        assertTrue(light.saturation in 0.62f..0.86f)
+        assertEquals(
+            0.42f,
+            FeaturedColorTool.hslOf(blue[1]).lightness,
+            0.01f,
+        )
+        assertEquals(blue[0], blue[2])
+        // Warm keeps Digger pink light stop.
+        val warm = FeaturedColorTool.bleedColors(
+            Color.hsl(30f, 0.80f, 0.50f),
+        )
+        assertEquals(
+            0.722f,
+            FeaturedColorTool.hslOf(warm[0]).lightness,
+            0.01f,
+        )
+        // Grey lifted 0.55/0.35/0.55.
+        val grey = FeaturedColorTool.bleedColors(Color.Gray)
+        assertEquals(
+            0.55f,
+            FeaturedColorTool.hslOf(grey[0]).lightness,
+            0.01f,
+        )
+        assertEquals(
+            0.35f,
+            FeaturedColorTool.hslOf(grey[1]).lightness,
+            0.01f,
+        )
+    }
+
     @Test fun greyArtBleedStillReturnsThreeStops() {
         // v1.2.351 crash: grey/unsampled art returned two
         // stops, glow shader read stop 2 (length=2 index=2).

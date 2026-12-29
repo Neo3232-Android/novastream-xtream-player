@@ -86,20 +86,41 @@ object EffectPresets {
      * plus inner pass 0.8x alpha / half spread / quarter
      * blur. Cyan border kept; coloured shadow excluded.
      */
-    fun strongArtBleed(colors: List<Color>): EffectSpec =
-        EffectSpec(
-            colors = normalizedEffectColors(colors),
+    fun strongArtBleed(colors: List<Color>): EffectSpec {
+        val stops = normalizedEffectColors(colors)
+        // Equal Light + Wider (Mohammed B 2026-12-29):
+        // dark hues (light-stop perceived luminance below
+        // Digger pink #E58BB4) spread 22 -> 30dp with
+        // blur scaled proportionally (sharpness 1.1 ->
+        // 0.81); bright hues unchanged. Cached spec per
+        // colour set, no per-frame work.
+        val wide = perceivedLuminance(stops[0]) <
+            perceivedLuminance(Color(0xFFE58BB4))
+        val spread = if (wide) 30f else 22f
+        return EffectSpec(
+            colors = stops,
             cornerRadiusDp = 36f,
-            spreadDp = 22f,
-            bloomSpreadDp = 30f,
-            neighbourFadeDp = 22f,
-            layerPadDp = 48f,
+            spreadDp = spread,
+            bloomSpreadDp = if (wide) 38f else 30f,
+            neighbourFadeDp = spread,
+            layerPadDp = if (wide) 56f else 48f,
             idleAlphaMin = 0.82f,
             idleAlphaMax = 0.90f,
             innerPassAlphaFactor = 0.8f,
             innerPassSpreadFactor = 0.5f,
-            falloffSharpness = 1.1f,
+            falloffSharpness = if (wide) 0.81f else 1.1f,
         )
+    }
+
+    /** WCAG relative luminance: perceived light. */
+    internal fun perceivedLuminance(color: Color): Float {
+        fun lin(c: Float): Float =
+            if (c <= 0.03928f) c / 12.92f
+            else ((c + 0.055f) / 1.055f).pow(2.4f)
+        return 0.2126f * lin(color.red) +
+            0.7152f * lin(color.green) +
+            0.0722f * lin(color.blue)
+    }
 
     /** Calmer halo for posters/buttons: shorter, softer. */
     fun nebulaGlow(colors: List<Color>): EffectSpec = EffectSpec(

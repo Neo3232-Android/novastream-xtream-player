@@ -196,10 +196,12 @@ object FeaturedColorTool {
             // v1.2.351 returned two and the glow shader
             // read colours[2] -> length=2 index=2 crash
             // on the GT 6 (API 37 shader path).
+            // Equal Light (Mohammed B 2026-12-29): grey
+            // lifted too so every card glows equally.
             return listOf(
+                Color.hsl(0f, 0f, 0.55f),
                 Color.hsl(0f, 0f, 0.35f),
-                Color.hsl(0f, 0f, 0.20f),
-                Color.hsl(0f, 0f, 0.35f),
+                Color.hsl(0f, 0f, 0.55f),
             )
         }
         if (isWarm(hsl.hue)) {
@@ -211,16 +213,28 @@ object FeaturedColorTool {
             val deep = Color.hsl(base + 21f, 0.615f, 0.306f)
             return listOf(light, deep, light)
         }
-        val vivid = Color.hsl(
+        // Equal Light + Wider (Mohammed B 2026-12-29):
+        // normalize every branch to [light, deep, light]
+        // at Digger pink's lightness floor. Same alpha/
+        // spread previously looked weaker for dark blue
+        // because its stops were far darker (L 0.42/0.20
+        // vs pink 0.722). Hue stays the poster colour.
+        val light = Color.hsl(
             hsl.hue,
-            hsl.saturation.coerceIn(0.55f, 0.90f),
+            hsl.saturation.coerceIn(0.63f, 0.85f),
+            0.72f,
+        )
+        val cleanSecondary = secondary?.takeIf {
+            isAllowedCandidate(it)
+        }
+        val companionHsl = cleanSecondary?.let { hslOf(it) }
+        val deep = Color.hsl(
+            companionHsl?.hue ?: hsl.hue,
+            (companionHsl?.saturation ?: hsl.saturation)
+                .coerceIn(0.55f, 0.80f),
             0.42f,
         )
-        val companion = secondary?.takeIf {
-            isAllowedCandidate(it)
-        }?.let { seamColor(it) }
-            ?: panelStops(color).first()
-        return listOf(vivid, companion, vivid)
+        return listOf(light, deep, light)
     }
 
     /**
