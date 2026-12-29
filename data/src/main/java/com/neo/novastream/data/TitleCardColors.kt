@@ -16,14 +16,19 @@ object TitleCardColors {
     const val MAX_ENTRIES = 5_000
 
     // Identity -> key index for window-first peek.
-    // Only |c8 candidate pools are indexed; |c6/|c7
-    // decisions are ignored so posters re-extract a
-    // fresh top-12 pool (v1.2.364 integration fix).
+    // Only |c10 candidate pools are indexed (v1.2.366
+    // once-for-all pools); older |c6-|c9 decisions are
+    // ignored so posters re-extract a fresh top-12
+    // pool. Assignment-cache entries (assign|...) load
+    // alongside pools but are never identity-indexed.
+    // BUG FIXED v1.2.366: this index still required
+    // |c8 while the engine wrote |c9, so persisted
+    // pools never reloaded after process death.
     private val byIdentity =
         java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun index(key: String) {
-        if (!key.endsWith("|c8")) return
+        if (!key.endsWith("|c10")) return
         val identity = key.split('|').take(2)
             .joinToString("|")
         byIdentity[identity] = key
@@ -39,7 +44,9 @@ object TitleCardColors {
 
     fun loadCached(cached: Map<String, String>) {
         val incoming = cached.filterKeys {
-            it.endsWith("|c8") && it !in resolved
+            (it.endsWith("|c10") ||
+                it.startsWith("assign|")) &&
+                it !in resolved
         }
         if (incoming.isEmpty()) return
         androidx.compose.runtime.snapshots.Snapshot
@@ -58,9 +65,13 @@ object TitleCardColors {
 
     private fun trimToCap() {
         if (resolved.size <= MAX_ENTRIES) return
-        val evict = resolved.entries
-            .take(resolved.size - (MAX_ENTRIES - 500))
-            .map { it.key }
+        val excess = resolved.size - (MAX_ENTRIES - 500)
+        val assignKeys = resolved.keys
+            .filter { it.startsWith("assign|") }
+        val poolKeys = resolved.keys
+            .filter { !it.startsWith("assign|") }
+        val evict = (assignKeys + poolKeys)
+            .take(excess)
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot {
                 evict.forEach { resolved.remove(it) }

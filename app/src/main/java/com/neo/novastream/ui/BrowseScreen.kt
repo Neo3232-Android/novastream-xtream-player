@@ -795,6 +795,29 @@ fun BrowseScreen(
         val windowed = remember(sorted, visibleCount) {
             sorted.subList(0, minOf(visibleCount, sorted.size))
         }
+        // Colour Engine list fingerprint: type +
+        // category + sort + query + filters + columns
+        // + ordered identities (catalog generation =
+        // identity hash, so refresh insertion changes
+        // the fingerprint and old assignments never
+        // paint at new positions).
+        remember(
+            sorted, type, selectedCategory, sort,
+            query, filters, slice.settings.gridColumns,
+        ) {
+            com.neo.novastream.ui.colour.ColourEngine
+                .registerList(
+                    "browse|" + type + "|" +
+                        selectedCategory.orEmpty() + "|" +
+                        sort + "|" + query + "|" +
+                        filters.toString() + "|" +
+                        slice.settings.gridColumns,
+                    sorted.map { "${it.type}|${it.id}" },
+                    slice.settings.gridColumns
+                        .coerceIn(2, 6),
+                )
+            true
+        }
         // Every newly entering card bounces once: no time
         // guard, identical keys, one items() call.
         // One card definition for grid + list: exact

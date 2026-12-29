@@ -1,7 +1,5 @@
 package com.neo.novastream.ui.colour
 
-import android.os.Handler
-import android.os.Looper
 import com.neo.novastream.data.UiData
 import com.neo.novastream.ui.FeaturedColorCandidate
 import com.neo.novastream.ui.FeaturedColorTool
@@ -15,44 +13,40 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 /**
- * Title Card Colour Engine integration (v1.2.364 fix).
+ * Title Card Colour Engine integration (v1.2.366
+ * once-for-all architecture, Mohammed approved
+ * 2026-12-29):
  *
- * v1.2.363 shipped a sound solver but starved it:
- * Movies/Series passed Animation v2's -1 sentinel as
- * the colour index, first-paint peek greedily assigned
- * and persisted one card at a time, and |c7 primaries
- * became pins. This engine is window-first instead:
- *
- * - Every surface passes a real colorIndex, separate
- *   from Animation v2's index sentinel.
- * - [peekPersisted] only reads a |c9 candidate pool
- *   and enqueues it for the window solve. It never
- *   assigns, commits, or persists a chosen primary.
- *   The only first-frame colour peek returns is an
- *   already-solved window assignment from this
- *   session (overlap scroll / back / tab).
- * - Visible + next-row cards buffer briefly, then
- *   solve together off Main. Solved assignments are
- *   cached per session+identity+index, so overlapping
- *   windows reuse shown colours as pins and only new
- *   cards solve around them.
- * - Persistence is pools only under |c9. |c6/|c7/|c8
- *   decisions are ignored and posters re-extract a
- *   fresh top-12 pool. A chosen colour is never
- *   persisted as a pin; a touching clash is never
- *   placed as a pin for later windows.
- * - Fallback order: strict pool, widened pool
- *   (yellow/gold secondaries at reduced weight),
- *   relax visible-distance, only then best-effort
- *   touching. Diagnostics name the stage used.
- * - No stutters: solving on one FIFO thread off
- *   Main, sampling on the bounded 2-worker queue,
- *   per-card StateFlow, remembered brushes card-side.
+ * - Every list registers a fingerprint: session
+ *   descriptor (type/category/sort/query/filters/
+ *   columns) + ordered identities + catalog
+ *   generation + rules version + pool version.
+ *   Insertion/filter/sort changes the fingerprint;
+ *   old assignments are never reused at new
+ *   positions.
+ * - Sequential chunks of 12 with the previous row
+ *   as overlap pins. Visible + next 2 rows pre-solve
+ *   in the background; scrolling over solved or
+ *   assignment-cached chunks solves nothing.
+ * - Assignment cache persists per
+ *   fingerprint|chunk|columns|rules|poolHash and is
+ *   read synchronously in composition (peekPersisted)
+ *   so reopen paints exact colours first frame.
+ * - No timer: a chunk solves only when its required
+ *   pools are known. Partial knowledge never pins,
+ *   callbacks, or repaints a known card; committed
+ *   cards are pins for the rest of the chunk/list.
+ * - Relax ladder is visible distance 30 -> 27 -> 24
+ *   only. Still failing at 24 records diagnostics
+ *   stage failed-24; a relax-to-0 assignment is
+ *   never committed.
+ * - Pools are versioned real candidate pools (|c10);
+ *   older pools are ignored and re-extracted.
  */
 object ColourEngine {
     private const val MAX = 512
     private const val MAX_SESSIONS = 24
-    const val CACHE_SUFFIX = "|c9"
+    const val CACHE_SUFFIX = "|c10"
 
     data class Diagnostics(
         val solveMs: Float = 0f,
@@ -61,12 +55,19 @@ object ColourEngine {
         val cacheMisses: Int = 0,
         val violations: List<String> = emptyList(),
         val explanation: String = "",
-        /** strict / widened / relax-visible / best-effort */
+        /** strict-30 / relax-27 / relax-24 / failed-24 / waiting-chunk / assignment-cache */
         val stage: String = "",
         val derivedCount: Int = 0,
         val derivedPercent: Float = 0f,
         val warmOnlyPercent: Float = 0f,
         val poolFamilyCoverage: Float = 0f,
+        /** Actual solver invocations: scrolling over
+         *  solved/cached chunks must not increase it. */
+        val solveCount: Int = 0,
+        val fingerprint: String = "",
+        val chunk: Int = -1,
+        val objective: ColourObjective =
+            ColourObjective(),
     )
 
     @Volatile
@@ -83,12 +84,22 @@ object ColourEngine {
             LinkedHashMap<String, Int>()
         val provisionalIdentities = mutableSetOf<String>()
         val pending = mutableListOf<Pending>()
-        var flushScheduled = false
-        var flushGeneration = 0
         var rects: Map<Int, ColourRect> = emptyMap()
         var expectedIndices: Set<Int> = emptySet()
         var columns: Int = 3
-        val provisional = mutableMapOf<String, FeaturedPalette>()
+        /** Once-for-all list identity (v1.2.366):
+         *  session descriptor (type/category/sort/
+         *  query/filters/columns) + ordered identities
+         *  + catalog generation + rules/pool version. */
+        var fingerprint: String = ""
+        var identities: List<String> = emptyList()
+        var catalogGeneration: Int = 0
+        var visibleMaxIndex: Int = -1
+        /** Pools known this process, by identity:
+         *  chunk completion + pool hash source. */
+        val knownPools =
+            LinkedHashMap<String, Pending>()
+        val solvedChunks = mutableSetOf<Int>()
     }
 
     private class Pending(
@@ -120,11 +131,6 @@ object ColourEngine {
     val solvedVersion: StateFlow<Int> =
         _solvedVersion.asStateFlow()
 
-    private val handler: Handler? by lazy {
-        runCatching { Handler(Looper.getMainLooper()) }
-            .getOrNull()
-    }
-
     private val solveScope = CoroutineScope(
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "colour-engine-solve").apply {
@@ -146,8 +152,8 @@ object ColourEngine {
     private fun session(name: String): Session =
         sessions.getOrPut(name) { Session() }
 
-    /** Fresh sampled keys canonicalize to |c9. Stored
-     *  |c6/|c7/|c8 entries are never read as pools/pins;
+    /** Fresh sampled keys canonicalize to |c10. Stored
+     *  older entries are never read as pools/pins;
      *  see [peekPersisted]. */
     fun canonicalKey(key: String): String {
         val base = key.replace(Regex("\\|c\\d+$"), "")
@@ -156,6 +162,219 @@ object ColourEngine {
 
     fun isCurrentCacheKey(key: String): Boolean =
         key.endsWith(CACHE_SUFFIX)
+
+    fun chunkOf(index: Int): Int =
+        if (index < 0) -1 else index / COLOUR_CHUNK_SIZE
+
+    /**
+     * Register one ordered list. [session] carries
+     * type/category/sort/query/filters/columns;
+     * [identities] is the full ordered identity list;
+     * [catalogGeneration] changes on catalog refresh
+     * (callers without a generation pass the identity
+     * hash, so any insertion/reorder still changes
+     * the fingerprint). Returns the fingerprint.
+     */
+    @Synchronized
+    fun registerList(
+        session: String,
+        identities: List<String>,
+        columns: Int,
+        catalogGeneration: Int =
+            identities.hashCode(),
+    ): String {
+        val fingerprint = colourHash(
+            session + "|" + columns + "|" +
+                catalogGeneration + "|r" +
+                COLOUR_RULES_VERSION + "|c" +
+                COLOUR_POOL_VERSION + "|" +
+                identities.joinToString(","),
+        )
+        val s = session(session)
+        if (s.fingerprint == fingerprint) {
+            return fingerprint
+        }
+        val firstRegistration = s.fingerprint.isEmpty()
+        s.fingerprint = fingerprint
+        s.identities = identities
+        s.columns = columns
+        s.catalogGeneration = catalogGeneration
+        if (!firstRegistration) {
+            // List changed under the same session:
+            // assignments belong to the old ordered
+            // list and must never paint at new
+            // positions. Pools stay (they are per
+            // title+poster, position independent).
+            s.placed.clear()
+            s.solvedByKey.clear()
+            s.solvedByIdentity.clear()
+            s.indexByIdentity.clear()
+            s.provisionalIdentities.clear()
+            s.solvedChunks.clear()
+            val positions = identities.withIndex()
+                .associate { it.value to it.index }
+            val kept = s.pending.filter {
+                it.identity in positions
+            }
+            kept.forEach {
+                it.index = positions[it.identity]!!
+                it.columns = columns
+            }
+            s.pending.clear()
+            s.pending += kept
+        }
+        diagnostics = diagnostics.copy(
+            fingerprint = fingerprint,
+        )
+        return fingerprint
+    }
+
+    @Synchronized
+    fun fingerprintOf(session: String): String =
+        sessions[session]?.fingerprint.orEmpty()
+
+    private fun poolHashFor(
+        s: Session,
+        chunkIdentities: List<String>,
+    ): String? {
+        val parts = mutableListOf<String>()
+        for (identity in chunkIdentities) {
+            val persisted = UiData.bridge
+                .titleCardColorForIdentity(identity)
+                ?.takeIf { isCurrentCacheKey(it.first) }
+                ?.let {
+                    FeaturedColorTool
+                        .decodeCandidates(it.second)
+                }
+                ?.takeIf { it.isNotEmpty() }
+            val pool = persisted ?: s.knownPools[identity]
+                ?.let { optionsFor(it.sampled, widen = true) }
+                ?: return null
+            parts += identity + "=" + pool.joinToString(";") {
+                "%08x:%.3f".format(
+                    it.color.value.toLong() ushr 32,
+                    it.weight,
+                )
+            }
+        }
+        return colourHash(parts.joinToString("|"))
+    }
+
+    private fun assignmentKey(
+        s: Session,
+        chunk: Int,
+        poolHash: String,
+    ): String = "assign|" + s.fingerprint + "|" +
+        chunk + "|" + s.columns + "|r" +
+        COLOUR_RULES_VERSION + "|" + poolHash
+
+    /**
+     * Synchronous assignment-cache read for
+     * composition: exact chunk assignment first
+     * frame on reopen, zero solving. Returns this
+     * card's palette or null.
+     */
+    @Synchronized
+    private fun peekAssignmentCache(
+        identity: String,
+        session: String,
+        index: Int,
+    ): FeaturedPalette? {
+        val s = sessions[session] ?: return null
+        if (s.fingerprint.isEmpty() || index < 0) {
+            return null
+        }
+        if (s.identities.getOrNull(index) != identity) {
+            return null
+        }
+        val chunk = chunkOf(index)
+        val start = chunk * COLOUR_CHUNK_SIZE
+        val chunkIdentities = s.identities.subList(
+            start,
+            minOf(s.identities.size, start + COLOUR_CHUNK_SIZE),
+        )
+        val poolHash = poolHashFor(s, chunkIdentities)
+            ?: return null
+        val raw = UiData.bridge.titleCardColor(
+            assignmentKey(s, chunk, poolHash),
+        ) ?: return null
+        val assigned = raw.split(";").mapNotNull { part ->
+            val bits = part.split("=")
+            if (bits.size != 2) return@mapNotNull null
+            val color = bits[1].toLongOrNull(16)?.let {
+                androidx.compose.ui.graphics.Color(
+                    (it shl 32).toULong(),
+                )
+            } ?: return@mapNotNull null
+            bits[0] to color
+        }.toMap()
+        if (assigned.keys != chunkIdentities.toSet()) {
+            return null
+        }
+        chunkIdentities.forEachIndexed { offset, id ->
+            val pool = UiData.bridge
+                .titleCardColorForIdentity(id)
+                ?.let {
+                    FeaturedColorTool
+                        .decodeCandidates(it.second)
+                }.orEmpty()
+            val palette = FeaturedPalette(
+                primary = assigned[id]!!,
+                secondary = pool.getOrNull(1)?.color,
+                candidates = pool.ifEmpty {
+                    listOf(
+                        FeaturedColorCandidate(
+                            assigned[id]!!, 1f,
+                        ),
+                    )
+                },
+            )
+            s.solvedByIdentity[id] = palette
+            s.indexByIdentity[id] = start + offset
+            s.placed[start + offset] = palette
+            s.provisionalIdentities -= id
+            solvedFlows["$session|$id"]?.value = palette
+        }
+        s.solvedChunks += chunk
+        diagnostics = diagnostics.copy(
+            cacheHits = diagnostics.cacheHits + 1,
+            fingerprint = s.fingerprint,
+            chunk = chunk,
+            stage = "assignment-cache",
+        )
+        return s.solvedByIdentity[identity]
+    }
+
+    @Synchronized
+    private fun persistAssignment(
+        s: Session,
+        chunk: Int,
+    ) {
+        if (s.fingerprint.isEmpty() || chunk < 0) return
+        val start = chunk * COLOUR_CHUNK_SIZE
+        if (start >= s.identities.size) return
+        val chunkIdentities = s.identities.subList(
+            start,
+            minOf(s.identities.size, start + COLOUR_CHUNK_SIZE),
+        )
+        if (chunkIdentities.any {
+                it !in s.solvedByIdentity ||
+                    it in s.provisionalIdentities
+            }
+        ) return
+        val poolHash = poolHashFor(s, chunkIdentities)
+            ?: return
+        val value = chunkIdentities.joinToString(";") { id ->
+            id + "=" + "%08x".format(
+                s.solvedByIdentity[id]!!.primary.value
+                    .toLong() ushr 32,
+            )
+        }
+        UiData.bridge.saveTitleCardColor(
+            assignmentKey(s, chunk, poolHash), value,
+        )
+        s.solvedChunks += chunk
+    }
 
     @Synchronized
     fun peek(
@@ -182,10 +401,10 @@ object ColourEngine {
     /**
      * Window-first peek: return only an already-solved
      * session assignment (first frame on overlap
-     * scroll/back/tab). A persisted |c9 pool is
+     * scroll/back/tab). A persisted |c10 pool is
      * enqueued for the off-Main window solve and null
      * is returned — peek never greedily assigns,
-     * commits, or persists a primary. |c6/|c7/|c8 pools
+     * commits, or persists a primary. Older pools
      * are ignored so the poster re-extracts top-12.
      */
     fun peekPersisted(
@@ -206,6 +425,8 @@ object ColourEngine {
             )
             return null
         }
+        peekAssignmentCache(identity, session, index)
+            ?.let { return it }
         val (key, raw) = UiData.bridge
             .titleCardColorForIdentity(identity)
             ?: run {
@@ -244,7 +465,7 @@ object ColourEngine {
 
     /** Persist a candidate POOL only (extraction
      *  primary + top-12 candidates), never a chosen
-     *  assignment. Existing |c9 pool wins. */
+     *  assignment. Existing |c10 pool wins. */
     fun persistPool(key: String, palette: FeaturedPalette) {
         val canonical = canonicalKey(key)
         val pool = FeaturedColorTool
@@ -329,6 +550,7 @@ object ColourEngine {
             derivedPercent = if (result.assignment.isEmpty()) 0f else
                 result.assignment.values.count { it.derived } * 100f /
                     result.assignment.size,
+            objective = result.objective,
         )
     }
 
@@ -453,14 +675,75 @@ object ColourEngine {
         }
     }
 
-    private fun windowSize(columns: Int): Int =
-        if (columns >= 32) 12
-        else (columns.coerceIn(1, 6) * 4).coerceAtMost(24)
+    private fun rowSize(columns: Int): Int =
+        if (columns >= 32) 4 else columns.coerceIn(1, 6)
+
+    /** Last index that must be pool-known before a
+     *  chunk may solve: visible + next 2 rows. */
+    private fun prefetchEnd(s: Session): Int =
+        if (s.visibleMaxIndex < 0) {
+            -1
+        } else {
+            s.visibleMaxIndex + 2 * rowSize(s.columns)
+        }
 
     /**
-     * Buffer a card's pool for the visible+next-row
-     * window solve off Main. Already-solved overlap
-     * cards callback immediately (first frame).
+     * A chunk is ready when every required identity
+     * (chunk identities up to visible+next-2-rows, or
+     * the whole chunk when all its pools are known)
+     * has a known pool or a committed assignment,
+     * and at least one card is waiting. No timer:
+     * unknown pools simply wait for sampling/prefetch.
+     */
+    private fun chunkReady(
+        s: Session,
+        chunk: Int,
+    ): Boolean {
+        val start = chunk * COLOUR_CHUNK_SIZE
+        val end = start + COLOUR_CHUNK_SIZE - 1
+        val pendingInChunk = s.pending.filter {
+            it.index in start..end
+        }
+        if (pendingInChunk.isEmpty()) return false
+        if (s.identities.isEmpty()) {
+            // Unregistered list (tests/diagnostics):
+            // full chunk, or geometry says the chunk
+            // is inside visible+next-2-rows and every
+            // index up to that end is known.
+            if (pendingInChunk.size >= COLOUR_CHUNK_SIZE) {
+                return true
+            }
+            val requiredEnd = minOf(end, prefetchEnd(s))
+            if (requiredEnd < start) return false
+            return (start..requiredEnd).all { idx ->
+                s.placed.containsKey(idx) ||
+                    s.pending.any { it.index == idx }
+            }
+        }
+        if (start >= s.identities.size) return false
+        val chunkIdentities = s.identities.subList(
+            start,
+            minOf(s.identities.size, end + 1),
+        )
+        fun known(identity: String): Boolean =
+            identity in s.knownPools ||
+                (identity in s.solvedByIdentity &&
+                    identity !in s.provisionalIdentities)
+        if (chunkIdentities.all { known(it) }) {
+            return true
+        }
+        val requiredEnd = minOf(end, prefetchEnd(s))
+        if (requiredEnd < start) return false
+        return chunkIdentities
+            .take(requiredEnd - start + 1)
+            .all { known(it) }
+    }
+
+    /**
+     * Buffer a card's pool for its chunk solve off
+     * Main. Already-solved cards callback immediately
+     * (first frame). No timer flush: the chunk solves
+     * when its required pools are known.
      */
     fun submit(
         key: String,
@@ -474,11 +757,16 @@ object ColourEngine {
         val identity = canonical.split('|').take(2)
             .joinToString("|")
         var immediate: FeaturedPalette? = null
-        var flushNow = false
+        var ready = false
         synchronized(this) {
             val s = session(session)
+            if (s.columns != columns &&
+                s.fingerprint.isEmpty()
+            ) {
+                s.columns = columns
+            }
             immediate = peek(identity, session, index)
-            if (immediate == null) {
+            if (immediate == null && index >= 0) {
                 val existing = s.pending
                     .firstOrNull { it.identity == identity }
                 if (existing != null) {
@@ -486,55 +774,75 @@ object ColourEngine {
                     existing.index = index
                     existing.columns = columns
                     existing.callbacks += callback
+                    s.knownPools[identity] = existing
                 } else {
-                    s.pending += Pending(
+                    val pending = Pending(
                         canonical, sampled, index, columns,
                         mutableListOf(callback),
                     )
+                    s.pending += pending
+                    s.knownPools[identity] = pending
                 }
-                flushNow = s.pending.size >=
-                    windowSize(columns)
-                if (!flushNow && !s.flushScheduled) {
-                    s.flushScheduled = true
-                    val generation = ++s.flushGeneration
-                    handler?.postDelayed(
-                        {
-                            flushScheduled(session, generation)
-                        }, 50,
-                    )
-                }
+                ready = chunkReady(s, chunkOf(index))
             }
         }
         immediate?.let(callback)
-        if (flushNow) flushAsync(session)
+        if (ready) flushAsync(session)
     }
 
-    /** Visual neighbour graph from LazyGrid layoutInfo:
-     * visible+partial rects; expected = visible + next row. */
+    /**
+     * Visual neighbour graph from layoutInfo
+     * (visible+partial rects). Records the visible
+     * end, pre-solves visible + next 2 rows from
+     * persisted pools in the background, and solves
+     * ready chunks. Solved/cached chunks solve
+     * nothing: zero scroll solves.
+     */
     fun updateVisibleWindow(
         session: String,
         rects: List<ColourRect>,
         columns: Int,
     ) {
         if (rects.isEmpty()) return
-        var shouldFlush = false
+        val precompute: List<Pair<String, Int>>
+        var ready = false
         synchronized(this) {
             val s = session(session)
             s.rects = rects.associateBy { it.index }
-            s.columns = columns
-            val maxIndex = rects.maxOf { it.index }
+            if (s.fingerprint.isEmpty()) {
+                s.columns = columns
+            }
+            s.visibleMaxIndex = rects.maxOf { it.index }
+            val end = prefetchEnd(s)
             s.expectedIndices =
                 rects.map { it.index }.toSet() +
-                    (maxIndex + 1..maxIndex + columns).toSet()
-            shouldFlush = s.pending.any {
-                it.index in s.expectedIndices
+                    (s.visibleMaxIndex + 1..end).toSet()
+            precompute = if (s.identities.isEmpty()) {
+                emptyList()
+            } else {
+                (rects.minOf { it.index }..end)
+                    .mapNotNull { idx ->
+                        s.identities.getOrNull(idx)
+                            ?.let { it to idx }
+                    }
+                    .filter { (identity, idx) ->
+                        peek(identity, session, idx) == null
+                    }
             }
+            ready = s.pending.map { chunkOf(it.index) }
+                .distinct()
+                .any { chunkReady(s, it) }
         }
-        if (shouldFlush) solveScope.launch { flush(session, complete = false) }
+        // Persisted pools for visible+next-2-rows
+        // enqueue chunk solves ahead of scroll.
+        precompute.forEach { (identity, idx) ->
+            peekPersisted(identity, session, idx, columns)
+        }
+        if (ready) flushAsync(session)
     }
 
-    /** Precompute sequential windows from persisted pools
-     * ahead of scroll (pool-only peek enqueues solve). */
+    /** Precompute sequential chunks from persisted
+     *  pools ahead of scroll (pool-only peek). */
     fun precomputePools(
         session: String,
         identities: List<String>,
@@ -549,19 +857,8 @@ object ColourEngine {
         }
     }
 
-    private fun flushScheduled(
-        session: String,
-        generation: Int,
-    ) {
-        synchronized(this) {
-            val s = sessions[session] ?: return
-            if (generation != s.flushGeneration) return
-        }
-        flushAsync(session)
-    }
-
     private fun flushAsync(session: String) {
-        solveScope.launch { flush(session) }
+        solveScope.launch { flush(session, complete = false) }
     }
 
     private data class StagedResult(
@@ -571,8 +868,12 @@ object ColourEngine {
             Map<String, List<FeaturedColorCandidate>>,
     )
 
-    /** Fallback ladder: widen pool first, relax
-     *  visible distance next, touching last. */
+    /**
+     * Relax ladder: visible distance 30 -> 27 -> 24
+     * only (capped at the preset's own distance).
+     * Still failing records stage failed-<last>;
+     * a relax-to-0 assignment is never produced.
+     */
     private fun solveStaged(
         ready: List<Pending>,
         columns: Int,
@@ -580,217 +881,249 @@ object ColourEngine {
         pins: List<ColourPin>,
         rects: Map<Int, ColourRect> = emptyMap(),
     ): StagedResult {
-        fun cardsFor(
-            optionsByKey:
-                Map<String, List<FeaturedColorCandidate>>,
-        ) = ready.map { pending ->
+        val options = ready.associate {
+            it.key to optionsFor(it.sampled, widen = true)
+        }
+        val cards = ready.map { pending ->
             ColourCard(
                 index = pending.index,
                 title = pending.key,
-                candidates = optionsByKey[pending.key]
+                candidates = options[pending.key]
                     .orEmpty().map {
                         ColourCandidate.of(it)
                     },
             )
         }
-        val strictOptions = ready.associate {
-            it.key to optionsFor(it.sampled, widen = false)
-        }
-        val widenedOptions = ready.associate {
-            it.key to optionsFor(it.sampled, widen = true)
-        }
-        fun relaxed(visible: Float) = spec.copy(
-            rules = spec.rules.copy(
-                visibleMinDist = minOf(
-                    spec.rules.visibleMinDist, visible,
-                ),
-            ),
-        )
-        val extractedSpec = spec.copy(derivedCompanions = false)
-        val stages = listOf(
-            Triple("strict", strictOptions, extractedSpec),
-            Triple("widened", widenedOptions, extractedSpec),
-            // Derived only when extracted infeasible.
-            Triple("derived", widenedOptions, spec),
-            Triple(
-                "relax-visible-18", widenedOptions,
-                relaxed(18f),
-            ),
-            Triple(
-                "relax-visible-0", widenedOptions,
-                relaxed(0f),
-            ),
-        ).distinctBy {
-            it.first + it.third.rules.visibleMinDist +
-                it.second.hashCode()
-        }
+        val ladder = listOf(
+            spec.rules.visibleMinDist, 27f, 24f,
+        ).filter { it <= spec.rules.visibleMinDist }
+            .distinct()
         var best: StagedResult? = null
-        for ((stage, options, stageSpec) in stages) {
+        var bestObjective: ColourObjective? = null
+        for (visible in ladder) {
+            val stageSpec = spec.copy(
+                rules = spec.rules.copy(
+                    visibleMinDist = visible,
+                ),
+            )
             val result = ColourSolver.solve(
-                cards = cardsFor(options),
+                cards = cards,
                 columns = columns,
                 spec = stageSpec,
                 pins = pins,
                 rects = rects,
             )
-            val staged = StagedResult(result, stage, options)
-            if (result.violations.isEmpty()) return staged
-            val touching = result.violations.count {
-                it.startsWith("TOUCHING")
+            diagnostics = diagnostics.copy(
+                solveCount = diagnostics.solveCount + 1,
+            )
+            val stage = when {
+                visible == spec.rules.visibleMinDist ->
+                    "strict-" + visible.toInt()
+                else -> "relax-" + visible.toInt()
             }
-            val bestTouching = best?.result?.violations
-                ?.count { it.startsWith("TOUCHING") }
-                ?: Int.MAX_VALUE
-            if (touching < bestTouching ||
-                (touching == bestTouching &&
-                    result.violations.size <
-                    (best?.result?.violations?.size
-                        ?: Int.MAX_VALUE))
+            val staged = StagedResult(result, stage, options)
+            if (result.violations.isEmpty()) {
+                return staged
+            }
+            // Compare across stages under the ORIGINAL
+            // rules so a relaxed stage cannot hide a
+            // repeat the strict stage counted.
+            val objective = colourObjective(
+                cards, result.assignment,
+                columns, spec, rects, pins,
+            )
+            if (bestObjective == null ||
+                objective < bestObjective
             ) {
                 best = staged
+                bestObjective = objective
             }
-            // Do not stop at a zero-touching best
-            // effort: later stages relax visible
-            // distance and may remove the repeat too.
         }
-        return best!!.copy(stage = "best-effort")
+        val failed = best!!
+        return failed.copy(
+            stage = "failed-" + ladder.last().toInt(),
+        )
     }
 
-    /**
-     * Solve the buffered window now. Synchronous for
-     * tests/diagnostics; submit path calls off Main.
-     */
+    /** Force-solve waiting chunks (tests/diagnostics
+     *  and list end). Production uses submit/geometry. */
     fun flush(session: String) = flush(session, complete = true)
 
+    /**
+     * Solve ready chunks sequentially. With
+     * [complete] false only pool-complete chunks
+     * solve; partial knowledge never pins, callbacks
+     * or repaints. Committed cards (including the
+     * previous chunk's overlap row) pin later chunks.
+     */
     fun flush(session: String, complete: Boolean) {
         synchronized(flushLock) {
-            val ready: List<Pending>
-            val rects: Map<Int, ColourRect>
-            val expected: Set<Int>
-            synchronized(this) {
-                val s = sessions[session] ?: return
-                s.flushScheduled = false
-                s.flushGeneration += 1
-                val sortedPending = s.pending
-                    .filter { it.index >= 0 }
-                    .sortedWith(
-                        compareBy({ it.index }, { it.key }),
-                    )
-                    .distinctBy { it.index }
-                rects = s.rects
-                expected = s.expectedIndices
-                val cols = sortedPending.firstOrNull()?.columns
-                    ?: s.columns
-                val covered = expected.isNotEmpty() &&
-                    expected.all { idx ->
-                        sortedPending.any { it.index == idx } ||
-                            s.placed.containsKey(idx) ||
-                            s.solvedByIdentity.values.isNotEmpty() &&
-                            s.indexByIdentity.values.contains(idx)
-                    }
-                val isComplete = complete || covered ||
-                    sortedPending.size >= windowSize(cols)
-                if (!isComplete) {
-                    // Partial window: provisional solve for
-                    // diagnostics only. No callback, no pin,
-                    // peek stays null; pending retained and
-                    // re-solved when window completes.
-                    if (sortedPending.isNotEmpty()) {
-                        val pins = pinsFor(
-                            s, sortedPending.map { it.index }, cols,
+            while (true) {
+                val ready: List<Pending>
+                val rects: Map<Int, ColourRect>
+                val chunk: Int
+                synchronized(this) {
+                    val s = sessions[session] ?: return
+                    rects = s.rects
+                    val sortedPending = s.pending
+                        .filter { it.index >= 0 }
+                        .sortedWith(
+                            compareBy(
+                                { it.index }, { it.key },
+                            ),
                         )
-                        val staged = solveStaged(
-                            sortedPending, cols,
-                            ColourPresets.forSession(session),
-                            pins, rects,
-                        )
-                        recordDiagnostics(
-                            staged.result,
-                            System.nanoTime(), "provisional",
-                        )
-                        sortedPending.forEach { pending ->
-                            pending.identity.let {
-                                s.provisionalIdentities += it
-                            }
+                        .distinctBy { it.index }
+                    if (sortedPending.isEmpty()) return
+                    val chunks = sortedPending
+                        .map { chunkOf(it.index) }
+                        .distinct().sorted()
+                    val chosen = if (complete) {
+                        chunks.first()
+                    } else {
+                        chunks.firstOrNull {
+                            chunkReady(s, it)
                         }
                     }
-                    return
+                    if (chosen == null) {
+                        diagnostics = diagnostics.copy(
+                            stage = "waiting-chunk",
+                            fingerprint = s.fingerprint,
+                            chunk = chunks.first(),
+                        )
+                        return
+                    }
+                    chunk = chosen
+                    val start = chunk * COLOUR_CHUNK_SIZE
+                    val end = start + COLOUR_CHUNK_SIZE - 1
+                    val requiredEnd = if (complete ||
+                        s.identities.isEmpty()
+                    ) {
+                        end
+                    } else {
+                        val chunkIdentities =
+                            s.identities.subList(
+                                start,
+                                minOf(
+                                    s.identities.size,
+                                    end + 1,
+                                ),
+                            )
+                        if (chunkIdentities.all {
+                                it in s.knownPools ||
+                                    it in s.solvedByIdentity
+                            }
+                        ) {
+                            end
+                        } else {
+                            minOf(end, prefetchEnd(s))
+                        }
+                    }
+                    ready = sortedPending.filter {
+                        it.index in start..requiredEnd
+                    }
+                    val readyKeys = ready.map { it.key }
+                        .toSet()
+                    s.pending.removeAll {
+                        it.key in readyKeys
+                    }
                 }
-                // Sequential windows: solve one window,
-                // retain the rest for the next solve.
-                ready = sortedPending.take(windowSize(cols))
-                val readyKeys = ready.map { it.key }.toSet()
-                s.pending.removeAll { it.key in readyKeys }
-                if (s.pending.isNotEmpty()) {
-                    // Next sequential window off Main.
-                    handler?.post { solveScope.launch { flush(session, complete = false) } }
-                }
-            }
-            if (ready.isEmpty()) return
-            val columns = ready.first().columns
-            val pins = synchronized(this) {
-                pinsFor(
-                    session(session),
-                    ready.map { it.index },
-                    columns, rects,
-                )
-            }
-            val started = System.nanoTime()
-            val staged = solveStaged(
-                ready, columns,
-                ColourPresets.forSession(session), pins, rects,
-            )
-            recordDiagnostics(
-                staged.result, started, staged.stage,
-            )
-            diagnostics = diagnostics.copy(
-                warmOnlyPercent = if (ready.isEmpty()) 0f else
-                    ready.count { pending ->
-                        staged.optionsByKey[pending.key].orEmpty()
-                            .map {
-                                megaFamily(
-                                    FeaturedColorTool
-                                        .renderedHueOf(it.color),
-                                )
-                            }.toSet() == setOf(MegaFamily.WARM)
-                    } * 100f / ready.size,
-                poolFamilyCoverage = if (ready.isEmpty()) 0f else
-                    ready.map { pending ->
-                        staged.optionsByKey[pending.key].orEmpty()
-                            .map {
-                                megaFamily(
-                                    FeaturedColorTool
-                                        .renderedHueOf(it.color),
-                                )
-                            }.toSet().size
-                    }.average().toFloat(),
-            )
-            val touchingKeys = staged.result.violations
-                .filter { it.startsWith("TOUCHING") }
-            for (pending in ready) {
-                val options = staged.optionsByKey[pending.key]
-                    .orEmpty()
-                val assignedCandidate = staged.result
-                    .assignment[pending.index]
-                val chosenColor = assignedCandidate?.color
-                val chosen = options.firstOrNull {
-                    it.color == chosenColor
-                } ?: FeaturedColorCandidate(
-                    chosenColor ?: options.first().color,
-                    assignedCandidate?.weight ?: 0.02f,
-                )
-                val clash = touchingKeys.any {
-                    it.contains("'${pending.key}'")
-                }
-                val solved = synchronized(this) {
-                    commit(
-                        session(session), session,
-                        pending.key, pending.sampled,
-                        options, chosen, pending.index,
-                        touchingClash = clash,
+                if (ready.isEmpty()) return
+                val columns = ready.first().columns
+                val pins = synchronized(this) {
+                    pinsFor(
+                        session(session),
+                        ready.map { it.index },
+                        columns, rects,
                     )
                 }
-                pending.callbacks.forEach { it(solved) }
+                val started = System.nanoTime()
+                val staged = solveStaged(
+                    ready, columns,
+                    ColourPresets.forSession(session),
+                    pins, rects,
+                )
+                recordDiagnostics(
+                    staged.result, started, staged.stage,
+                )
+                diagnostics = diagnostics.copy(
+                    fingerprint = fingerprintOf(session),
+                    chunk = chunk,
+                    objective = staged.result.objective,
+                    warmOnlyPercent = if (ready.isEmpty()) {
+                        0f
+                    } else {
+                        ready.count { pending ->
+                            staged.optionsByKey[pending.key]
+                                .orEmpty().map {
+                                    megaFamily(
+                                        FeaturedColorTool
+                                            .renderedHueOf(
+                                                it.color,
+                                            ),
+                                    )
+                                }.toSet() ==
+                                setOf(MegaFamily.WARM)
+                        } * 100f / ready.size
+                    },
+                    poolFamilyCoverage = if (ready.isEmpty()) {
+                        0f
+                    } else {
+                        ready.map { pending ->
+                            staged.optionsByKey[pending.key]
+                                .orEmpty().map {
+                                    megaFamily(
+                                        FeaturedColorTool
+                                            .renderedHueOf(
+                                                it.color,
+                                            ),
+                                    )
+                                }.toSet().size
+                        }.average().toFloat()
+                    },
+                )
+                val touchingKeys = staged.result.violations
+                    .filter { it.startsWith("TOUCHING") }
+                for (pending in ready) {
+                    val options = staged.optionsByKey[
+                        pending.key,
+                    ].orEmpty()
+                    val assignedCandidate = staged.result
+                        .assignment[pending.index]
+                    val chosenColor = assignedCandidate?.color
+                    val chosen = options.firstOrNull {
+                        it.color == chosenColor
+                    } ?: FeaturedColorCandidate(
+                        chosenColor ?: options.first().color,
+                        assignedCandidate?.weight ?: 0.02f,
+                    )
+                    val clash = touchingKeys.any {
+                        it.contains("'${pending.key}'")
+                    }
+                    val solved = synchronized(this) {
+                        commit(
+                            session(session), session,
+                            pending.key, pending.sampled,
+                            options, chosen, pending.index,
+                            touchingClash = clash,
+                        )
+                    }
+                    pending.callbacks.forEach { it(solved) }
+                }
+                synchronized(this) {
+                    persistAssignment(session(session), chunk)
+                }
+                // Next sequential chunk may now be ready
+                // (overlap row pinned); loop, never timer.
+                if (!complete) {
+                    val more = synchronized(this) {
+                        val s = sessions[session]
+                        s != null && s.pending
+                            .map { chunkOf(it.index) }
+                            .distinct()
+                            .any { chunkReady(s, it) }
+                    }
+                    if (!more) return
+                }
             }
         }
     }

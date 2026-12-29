@@ -1361,6 +1361,18 @@ fun HomeScreen(
                 }
             }
             item(key = "mylist_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row1",
+                        visibleFavorites.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("favorites"), "home|row1",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row1", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("favorites"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1418,6 +1430,18 @@ fun HomeScreen(
                 }
             }
             item(key = "diff_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row2",
+                        diffItems.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("diff"), "home|row2",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row2", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("diff"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1477,6 +1501,18 @@ fun HomeScreen(
                     }
                 }
                 item(key = "recommended_row", contentType = "home-row") {
+                    ColourListEffect(
+                            "home|row3",
+                            recommendations.map { "${it.item.type}|${it.item.id}" },
+                            64,
+                        )
+                        ColourListGeometryEffect(
+                            homeRowState("recommended"), "home|row3",
+                        ) { _, layoutIndex ->
+                            ColourGeometryTarget(
+                                "home|row3", layoutIndex, 64,
+                            )
+                        }
                     LazyRow(
                         state = homeRowState("recommended"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1548,6 +1584,18 @@ fun HomeScreen(
                             }
                         }
                         item(key = "personal_${rowTitle.hashCode()}_row", contentType = "home-row") {
+                    ColourListEffect(
+                                    "home|row4|" + rowTitle,
+                                    rowItems.map { "${it.item.type}|${it.item.id}" },
+                                    64,
+                                )
+                                ColourListGeometryEffect(
+                                    homeRowState("personal_${rowTitle.hashCode()}"), "home|row4|" + rowTitle,
+                                ) { _, layoutIndex ->
+                                    ColourGeometryTarget(
+                                        "home|row4|" + rowTitle, layoutIndex, 64,
+                                    )
+                                }
                             LazyRow(
                                 state = homeRowState("personal_${rowTitle.hashCode()}"),
                                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1559,7 +1607,7 @@ fun HomeScreen(
                                         ItemGridCard(
                                             useArtRecord = true,
                             gridColumns = 64,
-                            colorSession = "home|row4",
+                            colorSession = "home|row4|" + rowTitle,
                             colorIndex = colorIndex,
                                             item = item,
                                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
@@ -1597,6 +1645,18 @@ fun HomeScreen(
                     }
                 }
             item(key = "recent_added_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row5",
+                        state.recentlyAdded.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("recently_added"), "home|row5",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row5", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("recently_added"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1636,6 +1696,18 @@ fun HomeScreen(
                     }
                 }
             item(key = "top_rated_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row6",
+                        state.topRated.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("top_rated"), "home|row6",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row6", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("top_rated"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1678,6 +1750,18 @@ fun HomeScreen(
                 }
             }
             item(key = "top10_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row7",
+                        top10Items.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("top10"), "home|row7",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row7", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("top10"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1733,6 +1817,18 @@ fun HomeScreen(
                 }
             }
             item(key = "recent_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row8",
+                        recent.map { "${it.type}|${it.itemId}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("recently_watched"), "home|row8",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row8", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("recently_watched"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1785,6 +1881,18 @@ fun HomeScreen(
                 }
             }
             item(key = "smart_row_${collection.title}", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row9|" + collection.title,
+                        collection.items.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("smart_${collection.title}"), "home|row9|" + collection.title,
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row9|" + collection.title, layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("smart_${collection.title}"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1798,7 +1906,7 @@ fun HomeScreen(
                         ItemGridCard(
                             useArtRecord = true,
                             gridColumns = 64,
-                            colorSession = "home|row9",
+                            colorSession = "home|row9|" + collection.title,
                             colorIndex = colorIndex,
                             item = item,
                             isFavorite = "${item.type}_${item.id}" in state.favoriteKeys,
@@ -1833,6 +1941,18 @@ fun HomeScreen(
                 }
             }
             item(key = "spotlight_row", contentType = "home-row") {
+                    ColourListEffect(
+                        "home|row10",
+                        state.spotlightItems.map { "${it.type}|${it.id}" },
+                        64,
+                    )
+                    ColourListGeometryEffect(
+                        homeRowState("spotlight"), "home|row10",
+                    ) { _, layoutIndex ->
+                        ColourGeometryTarget(
+                            "home|row10", layoutIndex, 64,
+                        )
+                    }
                 LazyRow(
                     state = homeRowState("spotlight"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1982,7 +2102,29 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+                val seeAllGridState =
+                    androidx.compose.foundation.lazy.grid
+                        .rememberLazyGridState()
+                    ColourListEffect(
+                    "home|seeall|" + title + "|" +
+                        state.settings.gridColumns,
+                    items.map { "${it.type}|${it.id}" },
+                    state.settings.gridColumns
+                        .coerceIn(2, 6),
+                )
+                ColourGridGeometryEffect(
+                    seeAllGridState, title,
+                ) { _, layoutIndex ->
+                    ColourGeometryTarget(
+                        "home|seeall|" + title + "|" +
+                            state.settings.gridColumns,
+                        layoutIndex,
+                        state.settings.gridColumns
+                            .coerceIn(2, 6),
+                    )
+                }
                 LazyVerticalGrid(
+                    state = seeAllGridState,
                     columns = GridCells.Fixed(
                         state.settings.gridColumns.coerceIn(2, 6)
                     ),

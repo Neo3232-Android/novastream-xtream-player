@@ -68,9 +68,12 @@ data class ColourCandidate(
     val derived: Boolean = false,
 ) {
     val family: MegaFamily get() = megaFamily(hue)
-    /** Score weight: derived penalty beats greedy jitter. */
+    /** Lexicographic score weight: one derived spend
+     *  costs more than any extracted-weight gain, so
+     *  derived count is minimised before extracted
+     *  weight is maximised. */
     val scoreWeight: Float
-        get() = weight - if (derived) 2f else 0f
+        get() = weight - if (derived) 20f else 0f
 
     companion object {
         fun of(candidate: FeaturedColorCandidate) =
@@ -125,7 +128,157 @@ data class ColourSpec(
     /** Bounded sampling concurrency (no stutter). */
     val workers: Int = 2,
     val derivedCompanions: Boolean = true,
+    /** Harmony-best derived hues the solver may
+     *  spend from the every-15-degree pool. */
+    val derivedLimit: Int = 12,
+    /** Full-pool wide retry only on the last relax
+     *  stage, never per stage (frame budget). */
+    val allowWideRetry: Boolean = false,
+    /** Best-effort failure search seeds; 0 = default
+     *  by phase. Extracted phase uses fewer: its
+     *  best-effort objective is only a comparison
+     *  baseline for the derived phase. */
+    val failureSeeds: Int = 0,
 )
+
+/** Versioned once-for-all rules (v1.2.366): bump
+ *  when objective/rules change so assignment cache
+ *  entries from older rules are never read. */
+const val COLOUR_RULES_VERSION = 2
+/** Versioned real candidate pools: |c10. Older
+ *  |c6-|c9 entries are ignored and re-extracted. */
+const val COLOUR_POOL_VERSION = 10
+const val COLOUR_CHUNK_SIZE = 12
+
+/**
+ * Lexicographic objective (Mohammed approved
+ * 2026-12-29), minimised in this exact order:
+ * touching violations, visible repeats,
+ * same-family visible excess (cap 2 per family,
+ * same-family pairs closer than 45 degrees),
+ * derived count, then maximised extracted weight
+ * and minimum visible hue distance.
+ */
+data class ColourObjective(
+    val touching: Int = 0,
+    val visibleRepeats: Int = 0,
+    val sameFamilyExcess: Int = 0,
+    val sameFamilyClose: Int = 0,
+    val derived: Int = 0,
+    val extractedWeight: Float = 0f,
+    val minDistance: Float = 180f,
+) : Comparable<ColourObjective> {
+    override fun compareTo(other: ColourObjective): Int {
+        var c = touching.compareTo(other.touching)
+        if (c != 0) return c
+        c = visibleRepeats.compareTo(other.visibleRepeats)
+        if (c != 0) return c
+        c = (sameFamilyExcess + sameFamilyClose)
+            .compareTo(
+                other.sameFamilyExcess +
+                    other.sameFamilyClose,
+            )
+        if (c != 0) return c
+        c = derived.compareTo(other.derived)
+        if (c != 0) return c
+        c = other.extractedWeight
+            .compareTo(extractedWeight)
+        if (c != 0) return c
+        return other.minDistance.compareTo(minDistance)
+    }
+}
+
+fun colourObjective(
+    cards: List<ColourCard>,
+    assignment: Map<Int, ColourCandidate>,
+    columns: Int = 3,
+    spec: ColourSpec = ColourPresets.visibleUnique(),
+    rects: Map<Int, ColourRect> = emptyMap(),
+    pins: List<ColourPin> = emptyList(),
+): ColourObjective {
+    val sorted = cards.sortedBy { it.index }
+    var touching = 0
+    var visible = 0
+    var close = 0
+    var minDist = 180f
+    val familyCounts = mutableMapOf<MegaFamily, Int>()
+    for (card in sorted) {
+        val cand = assignment[card.index] ?: continue
+        if (cand.hue != null) {
+            familyCounts[cand.family] =
+                (familyCounts[cand.family] ?: 0) + 1
+        }
+    }
+    fun pair(
+        aIndex: Int, a: ColourCandidate,
+        bIndex: Int, b: ColourCandidate,
+    ) {
+        val rel = geometryRelation(
+            aIndex, bIndex, columns, rects,
+        )
+        if (rel == ColourRelation.FAR) return
+        val ha = a.hue
+        val hb = b.hue
+        if (ha == null || hb == null) {
+            if (ha == null && hb == null) {
+                if (rel == ColourRelation.TOUCHING) {
+                    touching++
+                } else {
+                    visible++
+                }
+            }
+            return
+        }
+        val d = hueDistance(ha, hb)
+        if (d < minDist) minDist = d
+        if (rel == ColourRelation.TOUCHING &&
+            (a.family == b.family ||
+                d < spec.rules.touchingMinDist)
+        ) {
+            touching++
+        } else if (d < spec.rules.visibleMinDist) {
+            visible++
+        }
+        if (a.family == b.family && d < 45f) close++
+    }
+    for (i in sorted.indices) {
+        val a = assignment[sorted[i].index] ?: continue
+        for (j in i + 1 until sorted.size) {
+            val b = assignment[sorted[j].index]
+                ?: continue
+            pair(sorted[i].index, a, sorted[j].index, b)
+        }
+        for (pin in pins) {
+            pair(sorted[i].index, a, pin.index, pin.candidate)
+        }
+    }
+    return ColourObjective(
+        touching = touching,
+        visibleRepeats = visible,
+        sameFamilyExcess = familyCounts.values
+            .sumOf { maxOf(0, it - 2) },
+        sameFamilyClose = close,
+        derived = assignment.values.count { it.derived },
+        extractedWeight = assignment.values
+            .filter { !it.derived }
+            .sumOf { it.weight.toDouble() }.toFloat(),
+        minDistance = minDist,
+    )
+}
+
+/** Stable FNV-1a 64 hash, hex. Fingerprints and
+ *  pool hashes must not depend on JVM identity
+ *  hash seeds: same list, same fingerprint,
+ *  across process restarts. */
+fun colourHash(text: String): String {
+    var hash = -3750763034362895579L
+    for (ch in text) {
+        hash = hash xor ch.code.toLong()
+        hash *= 1099511628211L
+    }
+    return java.lang.Long.toUnsignedString(hash, 16)
+        .padStart(16, '0')
+}
 
 object ColourPresets {
     /** Default title cards: no repeat family visible,

@@ -929,6 +929,46 @@ fun SearchScreen(
         // same spring, never finished offscreen on a slow
         // scroll. Grid keys are live_/vod_/series_; card
         // motion keys are LIVE_/VOD_/SERIES_.
+        // Colour Engine visual neighbour graph for Search
+        // (same geometry Browse got in v1.2.365): actual
+        // visible+partial rects, per section session.
+        val searchColourIndex = remember(
+            liveWindow, vodWindow, seriesWindow, query,
+        ) {
+            buildMap<String, ColourGeometryTarget> {
+                liveWindow.forEachIndexed { i, item ->
+                    put("live_${item.id}", ColourGeometryTarget(
+                        "search|$query|${item.type}|3", i, 3))
+                }
+                vodWindow.forEachIndexed { i, item ->
+                    put("vod_${item.id}", ColourGeometryTarget(
+                        "search|$query|${item.type}|3", i, 3))
+                }
+                seriesWindow.forEachIndexed { i, item ->
+                    put("series_${item.id}", ColourGeometryTarget(
+                        "search|$query|${item.type}|3", i, 3))
+                }
+            }
+        }
+        // Search chunks: each section is its own
+        // fingerprinted list (query + type + columns
+        // + ordered identities), solved in sequential
+        // 12-card chunks like every other surface.
+        ColourListEffect(
+            "search|" + query + "|LIVE|3",
+            live.map { "${it.type}|${it.id}" }, 3,
+        )
+        ColourListEffect(
+            "search|" + query + "|VOD|3",
+            vod.map { "${it.type}|${it.id}" }, 3,
+        )
+        ColourListEffect(
+            "search|" + query + "|SERIES|3",
+            series.map { "${it.type}|${it.id}" }, 3,
+        )
+        ColourGridGeometryEffect(
+            uiState.gridState, searchColourIndex,
+        ) { key, _ -> searchColourIndex[key as? String] }
         val searchVisibleKeys = remember {
             mutableStateOf<Set<String>>(emptySet())
         }

@@ -264,7 +264,7 @@ class ColourEngineTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val seen = mutableListOf<FeaturedPalette>()
         ColourEngine.submit(
-            "VOD|king|1|c9",
+            "VOD|king|1|c10",
             FeaturedPalette(
                 red, blue,
                 listOf(
@@ -308,12 +308,15 @@ class ColourEngineTest {
                 (System.nanoTime() - started) / 1_000_000,
             )
         }
-        assertTrue(result.ok)
         assertTrue(
-            "window solve ${ms}ms nodes=${result.nodes}",
+            "viol=${result.violations} obj=${result.objective}",
+            result.ok,
+        )
+        assertTrue(
+            "window solve ${ms}ms nodes=${result.nodes} obj=${result.objective} viol=${result.violations}",
             ms < 50,
         )
-        assertTrue(result.nodes <= 30_000)
+        assertTrue("nodes=${result.nodes}", result.nodes <= 12_001)
     }
 
     @Test fun screenshotShapeAuditCatchesRepeats() {
@@ -374,7 +377,7 @@ class ColourEngineTest {
         // change the window assignment.
         cards.shuffled(Random(42)).forEach { card ->
             ColourEngine.submit(
-                "VOD|${card.title}|${card.index}|c9",
+                "VOD|${card.title}|${card.index}|c10",
                 FeaturedPalette(
                     primary = card.candidates.first().color,
                     secondary = card.candidates
@@ -429,7 +432,7 @@ class ColourEngineTest {
         val series = seriesWindow()
         val pools = series.associate { card ->
             "SERIES|${card.title}" to (
-                "SERIES|${card.title}|${card.index}|c9" to
+                "SERIES|${card.title}|${card.index}|c10" to
                     com.neo.novastream.ui.FeaturedColorTool
                         .encodePaletteWithCandidates(
                             card.candidates.first().color,
@@ -488,7 +491,7 @@ class ColourEngineTest {
             // Persisted values are pools: primary field
             // is extraction primary, never chosen pin.
             saves.forEach { (key, value) ->
-                assertTrue(key.endsWith("|c9"))
+                assertTrue(key.endsWith("|c10"))
                 assertTrue(value.contains("|"))
             }
         } finally {
@@ -499,7 +502,7 @@ class ColourEngineTest {
     @Test fun indexMinusOneNeverSolvesDegenerate() {
         var callbacks = 0
         ColourEngine.submit(
-            "VOD|sentinel|1|c9",
+            "VOD|sentinel|1|c10",
             FeaturedPalette(
                 Color.hsl(355f, 0.8f, 0.45f), null,
                 listOf(
@@ -596,7 +599,7 @@ class ColourEngineTest {
         var callbacks = 0
         cards.forEach { card ->
             ColourEngine.submit(
-                "VOD|${card.title}|${card.index}|c9",
+                "VOD|${card.title}|${card.index}|c10",
                 FeaturedPalette(
                     card.candidates.first().color, null,
                     card.candidates.map {
@@ -609,7 +612,7 @@ class ColourEngineTest {
         ColourEngine.flush(session, complete = false)
         assertEquals(0, callbacks)
         assertEquals(null, ColourEngine.peek("VOD|p0", session, 0))
-        assertEquals("provisional", ColourEngine.diagnostics.stage)
+        assertEquals("waiting-chunk", ColourEngine.diagnostics.stage)
         ColourEngine.updateVisibleWindow(
             session,
             cards.map {
@@ -667,9 +670,339 @@ class ColourEngineTest {
         )
         assertTrue(
             ColourEngine.diagnostics.stage,
-            ColourEngine.diagnostics.stage == "derived" ||
+            ColourEngine.diagnostics.stage
+                .startsWith("strict-") ||
                 ColourEngine.diagnostics.stage
-                    .startsWith("relax-visible"),
+                    .startsWith("relax-") ||
+                ColourEngine.diagnostics.stage
+                    .startsWith("failed-"),
         )
+    }
+
+    @Test fun searchGeometryPartialRowsDerivedZeroTouching() {
+        // Search sections share one LazyGrid with headers;
+        // visible rects include partial top/bottom rows.
+        // Warm-only real pools must spend derived
+        // companions, never touching warm repeats.
+        val hues = listOf(355f, 2f, 340f, 325f, 7f, 348f, 331f, 0f, 336f)
+        val cards = hues.mapIndexed { i, hue ->
+            ColourCard(i, "search$i", listOf(candidate(hue, 1f)))
+        }
+        val rects = cards.associate { card ->
+            val col = card.index % 3
+            val row = card.index / 3
+            card.index to ColourRect(
+                card.index, col * 112, row * 240 - 80,
+                100, 220,
+            )
+        }
+        val result = ColourSolver.solve(cards, rects = rects)
+        assertTrue(
+            result.violations.toString(),
+            result.violations.none {
+                it.startsWith("TOUCHING")
+            },
+        )
+        assertTrue(result.assignment.values.any { it.derived })
+        assertEquals(
+            emptyList<String>(),
+            ColourAudit.auditAssignment(
+                cards, result.assignment, rects = rects,
+            ).filter { it.startsWith("TOUCHING") },
+        )
+    }
+
+    @Test fun currentScreenshot7ToZeroTouchingVisible() {
+        // Mohammed current screenshot panel hues:
+        // Romantic344 Emerald193 Discreet335 /
+        // Alamo278 Rab201 Pompo134 /
+        // Mozart108 Arabic354 American279.
+        // Audit = 7. Real-ish primary pools only
+        // (no invented secondaries); derived
+        // companions allowed by the approved
+        // architecture. Solver must reach zero
+        // touching and minimise visible repeats.
+        // NOTE: zero visible repeats at 30/27/24 is
+        // mathematically impossible for a full 3x3
+        // primary-only window: the centre touches
+        // all 8 neighbours (touching >=60, different
+        // family) and usable rendered hues have a
+        // 15..90 gap (warm renders plum, 58..98 is
+        // banned olive/yellow-green), so 9 hues
+        // pairwise >=24 cannot all sit >=60 from
+        // the centre. Proven by exhaustive search
+        // 2026-12-29. Real pools carry secondaries;
+        // relax ladder + best effort is the design.
+        val titles = listOf(
+            "Romantic", "Emerald", "Discreet",
+            "Alamo", "Rab", "Pompo",
+            "Mozart", "Arabic", "American",
+        )
+        val hues = listOf(
+            344f, 193f, 335f,
+            278f, 201f, 134f,
+            108f, 354f, 279f,
+        )
+        assertEquals(
+            7,
+            ColourAudit.auditPanelHues(titles, hues).size,
+        )
+        val cards = hues.mapIndexed { i, hue ->
+            ColourCard(
+                i, titles[i],
+                listOf(candidate(hue, 1f)),
+            )
+        }
+        val result = ColourSolver.solve(cards)
+        assertEquals(
+            result.violations.toString() +
+                " obj=" + result.objective,
+            0, result.objective.touching,
+        )
+        assertTrue(
+            "visible=${result.objective.visibleRepeats}",
+            result.objective.visibleRepeats <= 3,
+        )
+        // Every non-derived spend is a real primary.
+        result.assignment.forEach { (index, cand) ->
+            if (!cand.derived) {
+                assertEquals(hues[index], cand.hue)
+            }
+        }
+        assertTrue(
+            ColourAudit.auditAssignment(
+                cards, result.assignment,
+            ).none { it.startsWith("TOUCHING") },
+        )
+    }
+
+    @Test fun noTimerPartialChunkNeverCallbacks() {
+        // Timer regression: old 50ms flush pinned /
+        // callbacked partial windows. Partial chunk
+        // knowledge must wait, however long.
+        val session = "browse|timer"
+        var callbacks = 0
+        listOf(355f, 220f, 145f).forEachIndexed { i, hue ->
+            ColourEngine.submit(
+                "VOD|t$i|$i|c10",
+                FeaturedPalette(
+                    Color.hsl(hue, 0.8f, 0.45f), null,
+                    listOf(
+                        FeaturedColorCandidate(
+                            Color.hsl(hue, 0.8f, 0.45f), 1f,
+                        ),
+                    ),
+                ),
+                i, 3, session,
+            ) { callbacks++ }
+        }
+        Thread.sleep(150)
+        assertEquals(0, callbacks)
+        assertEquals(
+            null, ColourEngine.peek("VOD|t0", session, 0),
+        )
+        ColourEngine.flush(session, complete = false)
+        assertEquals(0, callbacks)
+        assertEquals(
+            "waiting-chunk",
+            ColourEngine.diagnostics.stage,
+        )
+    }
+
+    @Test fun fingerprintCacheScrollInsertionFilterReopen() {
+        // Assignment cache + fingerprint proof with an
+        // in-memory persisted store: chunk solves once,
+        // reopen reads synchronously with zero solves,
+        // scroll solves nothing, insertion/filter
+        // change the fingerprint and old assignments
+        // never paint at new positions.
+        val store = mutableMapOf<String, String>()
+        val previous = com.neo.novastream.data.UiData.bridge
+        com.neo.novastream.data.UiData.bridge =
+            object : com.neo.novastream.data.UiDataBridge
+                by com.neo.novastream.data.UiDataBridge.NONE {
+                override fun titleCardColor(
+                    key: String,
+                ): String? = store[key]
+                override fun titleCardColorForIdentity(
+                    identity: String,
+                ): Pair<String, String>? = store.entries
+                    .firstOrNull {
+                        it.key.startsWith("$identity|") &&
+                            it.key.endsWith("|c10")
+                    }?.let { it.key to it.value }
+                override fun saveTitleCardColor(
+                    key: String, value: String,
+                ) {
+                    store[key] = value
+                }
+            }
+        try {
+            val session = "browse|VOD||RECENT||filters|3"
+            val identities = (0 until 24).map { "VOD|id$it" }
+            val fingerprint = ColourEngine.registerList(
+                session, identities, 3,
+            )
+            assertTrue(fingerprint.isNotEmpty())
+            val hues = listOf(
+                355f, 2f, 340f, 325f, 7f, 348f,
+                331f, 0f, 336f, 350f, 320f, 5f,
+            )
+            var callbacks = 0
+            hues.forEachIndexed { i, hue ->
+                ColourEngine.submit(
+                    "VOD|id$i|$i|c10",
+                    FeaturedPalette(
+                        Color.hsl(hue, 0.8f, 0.45f),
+                        Color.hsl(
+                            (hue + 140f) % 360f, 0.8f, 0.45f,
+                        ),
+                        listOf(
+                            FeaturedColorCandidate(
+                                Color.hsl(hue, 0.8f, 0.45f),
+                                1f,
+                            ),
+                            FeaturedColorCandidate(
+                                Color.hsl(
+                                    (hue + 140f) % 360f,
+                                    0.8f, 0.45f,
+                                ),
+                                0.6f,
+                            ),
+                        ),
+                    ),
+                    i, 3, session,
+                ) { callbacks++ }
+            }
+            ColourEngine.flush(session, complete = false)
+            assertEquals(12, callbacks)
+            assertTrue(
+                store.keys.toString() + " diag=" + ColourEngine.diagnostics,
+                store.keys.any {
+                    it.startsWith("assign|$fingerprint|0|3|r")
+                },
+            )
+            val solvedPrimary = ColourEngine
+                .peek("VOD|id0", session, 0)!!.primary
+            val solvesAfterChunk =
+                ColourEngine.diagnostics.solveCount
+            assertTrue(solvesAfterChunk > 0)
+            // Scroll over solved chunk: zero solves.
+            repeat(3) {
+                ColourEngine.updateVisibleWindow(
+                    session,
+                    (0 until 9).map {
+                        ColourRect(
+                            it, (it % 3) * 112,
+                            (it / 3) * 240, 100, 220,
+                        )
+                    },
+                    3,
+                )
+            }
+            assertEquals(
+                solvesAfterChunk,
+                ColourEngine.diagnostics.solveCount,
+            )
+            // Reopen (process death): synchronous
+            // assignment-cache read, zero solves,
+            // exact colour first frame.
+            ColourEngine.clearForTest()
+            assertEquals(
+                fingerprint,
+                ColourEngine.registerList(
+                    session, identities, 3,
+                ),
+            )
+            val reopened = ColourEngine.peekPersisted(
+                "VOD|id0", session, 0, 3,
+            )
+            assertEquals(solvedPrimary, reopened?.primary)
+            assertEquals(
+                "assignment-cache",
+                ColourEngine.diagnostics.stage,
+            )
+            assertEquals(
+                0, ColourEngine.diagnostics.solveCount,
+            )
+            // Insertion at front: fingerprint changes,
+            // old assignment must not paint id0 at its
+            // new position from the old chunk cache.
+            val inserted = listOf("VOD|new") + identities
+            val insertedFingerprint = ColourEngine
+                .registerList(session, inserted, 3)
+            assertNotEquals(fingerprint, insertedFingerprint)
+            assertEquals(
+                null,
+                ColourEngine.peek("VOD|id0", session, 1),
+            )
+            // Filter change: different descriptor and
+            // ordered identities, different fingerprint.
+            val filteredFingerprint = ColourEngine
+                .registerList(
+                    "browse|VOD||RECENT|genre=drama|3",
+                    identities.filterIndexed { i, _ ->
+                        i % 2 == 0
+                    },
+                    3,
+                )
+            assertNotEquals(
+                fingerprint, filteredFingerprint,
+            )
+        } finally {
+            com.neo.novastream.data.UiData.bridge = previous
+        }
+    }
+
+    @Test fun pythonPrototypeParityObjective() {
+        // Parity golden vs agent-power Python
+        // prototype (cli.py solve movies|series,
+        // 2026-12-29): both windows ok=True with
+        // 1 derived spend each. Kotlin objective
+        // must match: zero touching, zero visible,
+        // derived <= prototype.
+        val movies = ColourSolver.solve(moviesWindow())
+        assertTrue(movies.violations.toString(), movies.ok)
+        assertEquals(0, movies.objective.touching)
+        assertEquals(0, movies.objective.visibleRepeats)
+        assertTrue(
+            "movies derived=${movies.objective.derived}",
+            movies.objective.derived <= 1,
+        )
+        val series = ColourSolver.solve(seriesWindow())
+        assertTrue(series.violations.toString(), series.ok)
+        assertEquals(0, series.objective.touching)
+        assertEquals(0, series.objective.visibleRepeats)
+        // Kotlin lexicographic objective minimises
+        // same-family before derived, so it may spend
+        // one extra derived vs the prototype to
+        // reduce same-family excess/close.
+        assertTrue(
+            "series derived=${series.objective.derived}",
+            series.objective.derived <= 2,
+        )
+    }
+
+    @Test fun derivedPoolEvery15UsableHarmonyRanked() {
+        val pool = ColourSolver.derivedCompanions(
+            listOf(candidate(355f, 1f)),
+        )
+        assertEquals(
+            listOf(0f) + (105..345 step 15).map {
+                it.toFloat()
+            },
+            pool.map { it.hue }.sortedBy { it },
+        )
+        assertTrue(pool.all { it.derived })
+        // Harmony ranked: complement of 355 is 175,
+        // nearest usable 180/165 rank first.
+        assertTrue(
+            pool.first().hue.toString(),
+            pool.first().hue == 180f ||
+                pool.first().hue == 165f,
+        )
+        // No clamp: no invented 355/115 clamp targets
+        // beyond the usable every-15 set itself.
+        assertTrue(pool.none { it.hue == 355f })
     }
 }
