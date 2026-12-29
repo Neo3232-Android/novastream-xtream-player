@@ -16,18 +16,30 @@ object TitleCardColors {
     const val MAX_ENTRIES = 5_000
 
     // Identity -> key index for synchronous first-paint
-    // peek (v6): cards must paint exact colour on the
-    // first frame, never neutral then colour. Only
-    // current-version (|c6) entries are indexed; v5
-    // charcoal entries are ignored.
+    // peek: cards must paint exact colour on the
+    // first frame, never neutral then colour. Colour
+    // Engine pools are |c7; a |c6 pool is indexed only
+    // as fallback candidates (never a pin) until the
+    // engine re-saves it as |c7. Older entries ignored.
     private val byIdentity =
         java.util.concurrent.ConcurrentHashMap<String, String>()
 
     private fun index(key: String) {
-        if (!key.endsWith("|c6")) return
+        if (!key.endsWith("|c7") &&
+            !key.endsWith("|c6")
+        ) {
+            return
+        }
         val identity = key.split('|').take(2)
             .joinToString("|")
-        byIdentity[identity] = key
+        val existing = byIdentity[identity]
+        // |c7 always wins over a |c6 fallback pool.
+        if (existing == null ||
+            key.endsWith("|c7") ||
+            !existing.endsWith("|c7")
+        ) {
+            byIdentity[identity] = key
+        }
     }
 
     fun forIdentity(

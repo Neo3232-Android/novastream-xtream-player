@@ -559,19 +559,22 @@ object FeaturedColorTool {
     }
 
     /**
-     * Perceptual family (Mohammed 2026-12-29):
-     * lime/green/teal/cyan is ONE family to the eye.
-     * -1 charcoal, 0 green, 1 blue, 2 violet/plum,
-     * 3 rose/red, 4 orange/yellow.
+     * Perceptual mega-family (Mohammed 2026-12-29,
+     * Colour Engine): warm plum/rose/red/orange
+     * (285-45) is ONE family — plum beside red is a
+     * repeat; green/teal/cyan (75-192) is ONE;
+     * blue 192-257; violet 257-285; gold 45-75.
+     * -1 charcoal, 0 green, 1 blue, 2 violet,
+     * 3 warm, 4 gold. Judged on rendered panel hue.
      */
     fun perceptualFamilyOf(color: Color): Int {
         val hue = renderedHueOf(color) ?: return -1
         return when {
-            hue in 75f..192f -> 0
-            hue in 192f..257f -> 1
-            hue in 257f..327f -> 2
-            hue >= 327f || hue < 17f -> 3
-            else -> 4
+            hue >= 285f || hue < 45f -> 3
+            hue < 75f -> 4
+            hue < 192f -> 0
+            hue < 257f -> 1
+            else -> 2
         }
     }
 
@@ -592,9 +595,10 @@ object FeaturedColorTool {
             (secondary?.let { hex(it) } ?: "")
     }
 
-    /** v6: persist the whole candidate pool (top 8,
-     *  weights) so a restored colour is a candidate
-     *  that can yield to a neighbour, never a pin. */
+    /** Persist the whole candidate pool (top 12,
+     *  weights) under |c7 so a restored colour is a
+     *  candidate that can yield to a neighbour,
+     *  never a pin (Colour Engine, 2026-12-29). */
     fun encodePaletteWithCandidates(
         primary: Color,
         secondary: Color?,
@@ -602,10 +606,10 @@ object FeaturedColorTool {
     ): String {
         fun hex(c: Color): String =
             "%08x".format(c.value.toLong() ushr 32)
-        // v6: never persist charcoal in the pool.
+        // Never persist charcoal in the pool.
         val pool = candidates
             .filter { hslOf(it.color).saturation >= 0.07f }
-            .take(8).joinToString(";") {
+            .take(12).joinToString(";") {
             hex(it.color) + ":" +
                 "%.3f".format(it.weight)
         }
@@ -633,12 +637,12 @@ object FeaturedColorTool {
             )
         }.filter {
             hslOf(it.color).saturation >= 0.07f
-        }.take(8)
+        }.take(12)
     }
 
     fun decodePalette(raw: String?): Pair<Color, Color?>? {
         if (raw.isNullOrBlank()) return null
-        // v6 fix: strip |pool first, else secondary
+        // Strip |pool first, else secondary
         // field is "secondary|pool" and never parses.
         val parts = raw.substringBefore('|').split(",")
         fun parse(s: String): Color? =

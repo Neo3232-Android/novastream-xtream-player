@@ -289,13 +289,20 @@ class EffectsEngineTest {
             File("../../ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"),
         ).first { it.exists() }.readText()
         assertTrue(poster.contains("FeaturedPalette"))
-        assertTrue(poster.contains("val skin ="))
+        // Extraction moved to the Colour Engine
+        // (ui/colour/ColourExtraction.kt, 2026-12-29).
+        val extraction = listOf(
+            File("ui/src/main/java/com/neo/novastream/ui/colour/ColourExtraction.kt"),
+            File("../ui/src/main/java/com/neo/novastream/ui/colour/ColourExtraction.kt"),
+            File("../../ui/src/main/java/com/neo/novastream/ui/colour/ColourExtraction.kt"),
+        ).first { it.exists() }.readText()
+        assertTrue(extraction.contains("val skin ="))
         assertTrue(poster.contains(">= 45.0"))
         assertTrue(chrome.contains("secondaryHue"))
         // Whole-list unique picker: ranked art alternatives,
         // global pairwise de-duplication, nearest-hue steering.
         assertTrue(poster.contains("FeaturedColorCandidate"))
-        assertTrue(poster.contains("ratio < 0.05f"))
+        assertTrue(extraction.contains("ratio < 0.03f"))
         assertTrue(chrome.contains("featuredUniqueAssignment"))
         assertTrue(chrome.contains("featuredSequencePalettes"))
         assertTrue(hero.contains("assignedPalettes[realIndex(page)]"))

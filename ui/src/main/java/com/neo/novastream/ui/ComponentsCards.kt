@@ -1,5 +1,7 @@
 package com.neo.novastream.ui
 
+import com.neo.novastream.ui.colour.ColourEngine
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloat
@@ -215,7 +217,7 @@ fun ItemGridCard(
     ) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peekPersisted(
+                ColourEngine.peekPersisted(
                     identity, colorSession,
                     index, gridColumns,
                 )
@@ -226,7 +228,7 @@ fun ItemGridCard(
     }
     // Per-card observable: only this card recomposes
     // when its colour solves (no grid-wide work).
-    val solvedPalette by TitleCardColorAssignment
+    val solvedPalette by ColourEngine
         .solvedFlow(identity, colorSession)
         .collectAsState()
     LaunchedEffect(solvedPalette) {
@@ -250,10 +252,20 @@ fun ItemGridCard(
             Brush.verticalGradient(it.panel)
         }
     }
+    // Remembered brushes: no per-recomposition
+    // gradient allocation on scroll (no stutter).
+    val titleFillBrush = remember(artColors) {
+        artColors?.let { Brush.linearGradient(it.titleFill) }
+    }
+    val titleOutlineBrush = remember(artColors) {
+        artColors?.let {
+            Brush.linearGradient(it.titleOutline)
+        }
+    }
     val onArtColor: ((FeaturedPalette, String) -> Unit)? =
         if (artColour) {
             { sampled, key ->
-                TitleCardColorAssignment.submit(
+                ColourEngine.submit(
                     key, sampled, index,
                     gridColumns, colorSession,
                 ) { assigned ->
@@ -557,12 +569,8 @@ fun ItemGridCard(
                     if (artColors != null) {
                         TitleGradientText(
                             text = displayName,
-                            fillBrush = Brush.linearGradient(
-                                artColors.titleFill,
-                            ),
-                            outlineBrush = Brush.linearGradient(
-                                artColors.titleOutline,
-                            ),
+                            fillBrush = titleFillBrush!!,
+                            outlineBrush = titleOutlineBrush!!,
                             style = MaterialTheme.typography
                                 .titleSmall,
                             modifier = Modifier.weight(1f),

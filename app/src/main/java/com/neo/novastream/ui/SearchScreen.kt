@@ -137,6 +137,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import com.neo.novastream.ui.R
+import com.neo.novastream.ui.colour.ColourEngine
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1456,7 +1457,7 @@ internal fun SearchResultCard(
     ) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peekPersisted(
+                ColourEngine.peekPersisted(
                     identity, colorSession, index, 3,
                 )
             } else {
@@ -1464,7 +1465,7 @@ internal fun SearchResultCard(
             },
         )
     }
-    val solvedPalette by TitleCardColorAssignment
+    val solvedPalette by ColourEngine
         .solvedFlow(identity, colorSession)
         .collectAsState()
     LaunchedEffect(solvedPalette) {
@@ -1488,6 +1489,16 @@ internal fun SearchResultCard(
     val artBrush = remember(artColors) {
         artColors?.let {
             Brush.verticalGradient(it.panel)
+        }
+    }
+    // Remembered brushes: no per-recomposition
+    // gradient allocation on scroll (no stutter).
+    val titleFillBrush = remember(artColors) {
+        artColors?.let { Brush.linearGradient(it.titleFill) }
+    }
+    val titleOutlineBrush = remember(artColors) {
+        artColors?.let {
+            Brush.linearGradient(it.titleOutline)
         }
     }
     Column(
@@ -1538,7 +1549,7 @@ internal fun SearchResultCard(
                 modifier = Modifier.fillMaxSize(),
                 onArtColor = if (artColour) {
                     { sampled, key ->
-                        TitleCardColorAssignment.submit(
+                        ColourEngine.submit(
                             key, sampled, index, 3,
                             colorSession,
                         ) { assigned ->
@@ -1601,12 +1612,8 @@ internal fun SearchResultCard(
         if (artColors != null) {
             TitleGradientText(
                 text = item.name,
-                fillBrush = Brush.linearGradient(
-                    artColors.titleFill,
-                ),
-                outlineBrush = Brush.linearGradient(
-                    artColors.titleOutline,
-                ),
+                fillBrush = titleFillBrush!!,
+                outlineBrush = titleOutlineBrush!!,
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier
                     .height(40.dp)

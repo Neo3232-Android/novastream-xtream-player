@@ -58,14 +58,20 @@ class HomeSmoothnessBatch4Test {
             "../ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",
         )
-        assertTrue(poster.contains("fun sampleFrom("))
-        assertTrue(poster.contains("canvas.drawBitmap("))
+        // Sampling moved to the Colour Engine
+        // (ui/colour/ColourExtraction.kt, 2026-12-29).
+        val extraction = src(
+            "../ui/src/main/java/com/neo/novastream/ui/" +
+                "colour/ColourExtraction.kt",
+        )
+        assertTrue(extraction.contains("fun sampleFrom("))
+        assertTrue(extraction.contains("canvas.drawBitmap("))
         // Hardware bitmaps copy to software first: drawing
         // them into a software canvas throws on many
         // devices and silently lost the art colour.
-        assertTrue(poster.contains("Bitmap.Config.HARDWARE"))
+        assertTrue(extraction.contains("Bitmap.Config.HARDWARE"))
         assertTrue(poster.contains("sampledColorInFlight"))
-        assertFalse(poster.contains("createScaledBitmap(\n            software"))
+        assertFalse(extraction.contains("createScaledBitmap(\n            software"))
     }
 
     @Test
