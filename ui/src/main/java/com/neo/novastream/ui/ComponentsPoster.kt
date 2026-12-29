@@ -412,7 +412,7 @@ fun PosterImage(
                     .decodePalette(raw)
                 val pool = FeaturedColorTool
                     .decodeCandidates(raw)
-                // Pool-only |c8: no pool = re-extract
+                // Pool-only |c9: no pool = re-extract
                 // top-12 from the loaded poster.
                 if (decoded != null && pool.isNotEmpty()) {
                     sampledColorKey[0] = effectiveUrl
@@ -992,7 +992,7 @@ data class FeaturedPalette(
  *  poster identity. Art identity change = new key =
  *  re-sample; same poster never recolours. */
 fun titleCardColorKey(item: StreamItem, artKey: String): String =
-    "${item.type}|${item.id}|${artKey.hashCode()}|c8"
+    "${item.type}|${item.id}|${artKey.hashCode()}|c9"
 
 /**
  * Title-card colour assignment lives in the Colour
@@ -1031,7 +1031,7 @@ internal fun featuredArtColorResult(
     bitmap: android.graphics.Bitmap,
     visible: Boolean = true,
 ): ArtColorOutcome {
-    featuredArtColors[key + "|c8"]?.let {
+    featuredArtColors[key + "|c9"]?.let {
         return ArtColorOutcome(it, false)
     }
     return runCatching {
@@ -1056,7 +1056,7 @@ private fun featuredArtColorLocked(
     key: String,
     bitmap: android.graphics.Bitmap,
 ): FeaturedPalette? {
-    featuredArtColors[key + "|c8"]?.let { return it }
+    featuredArtColors[key + "|c9"]?.let { return it }
     val extraction = ColourExtraction
         .extractFromBitmap(bitmap, poolSize = 12)
     val candidates = extraction.candidates
@@ -1073,7 +1073,7 @@ private fun featuredArtColorLocked(
         secondary?.color,
         candidates,
     )
-    featuredArtColors[key + "|c8"] = sampled
+    featuredArtColors[key + "|c9"] = sampled
     return sampled
 }
 

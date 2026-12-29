@@ -809,6 +809,7 @@ fun BrowseScreen(
                     colorSession = "browse|" + type + "|" +
                         selectedCategory.orEmpty() + "|" +
                         sort + "|" + query + "|" +
+                        filters.toString() + "|" +
                         slice.settings.gridColumns,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
@@ -971,6 +972,29 @@ fun BrowseScreen(
                         .POSTER_GRID,
                     chunk = ArtPrefetch.CHUNK,
                 )
+                // Colour Engine sequential precompute:
+                // persisted pools for next windows solve
+                // ahead of scroll, off Main, pool-only.
+                val colourSession = "browse|" + type + "|" +
+                    selectedCategory.orEmpty() + "|" + sort +
+                    "|" + query + "|" + filters.toString() +
+                    "|" + slice.settings.gridColumns
+                val precomputeStart = (lastVisible + 1)
+                    .coerceAtLeast(0)
+                com.neo.novastream.ui.colour.ColourEngine
+                    .precomputePools(
+                        colourSession,
+                        sorted.subList(
+                            precomputeStart,
+                            minOf(
+                                sorted.size,
+                                precomputeStart + 24,
+                            ),
+                        ).map { "${it.type}|${it.id}" },
+                        precomputeStart,
+                        slice.settings.gridColumns
+                            .coerceIn(2, 6),
+                    )
             }
         }
 
@@ -1058,6 +1082,40 @@ fun BrowseScreen(
                     staggeredState.layoutInfo.visibleItemsInfo
                         .mapNotNull { it.key as? String }.toSet()
                 }.collect { staggeredVisibleKeys.value = it }
+            }
+            // Colour Engine visual neighbour graph:
+            // actual visible+partial rects from layoutInfo
+            // (header is index 0, cards offset by -1).
+            LaunchedEffect(staggeredState, sorted, filters) {
+                snapshotFlow {
+                    staggeredState.layoutInfo.visibleItemsInfo
+                        .filter { it.index > 0 }
+                        .map {
+                            com.neo.novastream.ui.colour
+                                .ColourRect(
+                                    index = it.index - 1,
+                                    x = it.offset.x,
+                                    y = it.offset.y,
+                                    width = it.size.width,
+                                    height = it.size.height,
+                                )
+                        }
+                }.collect { rects ->
+                    if (rects.isNotEmpty()) {
+                        com.neo.novastream.ui.colour
+                            .ColourEngine.updateVisibleWindow(
+                                "browse|" + type + "|" +
+                                    selectedCategory.orEmpty() +
+                                    "|" + sort + "|" + query +
+                                    "|" + filters.toString() +
+                                    "|" + slice.settings
+                                        .gridColumns,
+                                rects,
+                                slice.settings.gridColumns
+                                    .coerceIn(2, 6),
+                            )
+                    }
+                }
             }
             CompositionLocalProvider(
                 com.neo.novastream.ui.LocalEntranceVisibleKeys provides

@@ -1,3 +1,4 @@
+// Colour extraction family quota ratio 0.01 (v1.2.365 derived engine).
 package com.neo.novastream
 // v6: 0.30 charcoal candidate removed from title-card assignment; guard below unchanged.
 

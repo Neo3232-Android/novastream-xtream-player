@@ -253,11 +253,11 @@ class TitleCardColorTest {
         val teal = Color.hsl(175f, 0.7f, 0.4f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         ColourEngine.assign(
-            "VOD|avengers|1|c8",
+            "VOD|avengers|1|c9",
             palette(listOf(green, red)), 4, 3,
         )
         val under = ColourEngine.assign(
-            "VOD|turkish|2|c8",
+            "VOD|turkish|2|c9",
             palette(listOf(teal, red)), 7, 3,
         )
         assertEquals(red, under.primary)
@@ -273,11 +273,11 @@ class TitleCardColorTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         val esref = ColourEngine.assign(
-            "SERIES|esref|1|c8",
+            "SERIES|esref|1|c9",
             palette(listOf(teal, blue)), 3, 3, "series",
         )
         val only = ColourEngine.assign(
-            "SERIES|only|2|c8",
+            "SERIES|only|2|c9",
             palette(listOf(green, red)), 0, 3, "series",
         )
         assertNotEquals(
@@ -312,7 +312,7 @@ class TitleCardColorTest {
         // window solve runs in index order.
         for (i in order) {
             ColourEngine.submit(
-                "SERIES|s$i|$i|c8", palette(cards[i]),
+                "SERIES|s$i|$i|c9", palette(cards[i]),
                 i, 3, "series-shot",
             ) { solved[i] = it.primary }
         }
@@ -347,7 +347,7 @@ class TitleCardColorTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         ColourEngine.assign(
-            "VOD|n|1|c8", palette(listOf(green, red)),
+            "VOD|n|1|c9", palette(listOf(green, red)),
             0, 3, "restore",
         )
         val restoredPool = FeaturedColorTool
@@ -367,7 +367,7 @@ class TitleCardColorTest {
             )
         assertEquals(2, restoredPool.size)
         val assigned = ColourEngine.assign(
-            "VOD|r|2|c8",
+            "VOD|r|2|c9",
             FeaturedPalette(green, blue, restoredPool),
             1, 3, "restore",
         )
@@ -380,11 +380,11 @@ class TitleCardColorTest {
         val green = Color.hsl(140f, 0.7f, 0.4f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         val a = ColourEngine.assign(
-            "SERIES|a|1|c8", palette(listOf(green, red)),
+            "SERIES|a|1|c9", palette(listOf(green, red)),
             0, 3, "series|all|recent|3",
         )
         val b = ColourEngine.assign(
-            "VOD|b|2|c8", palette(listOf(green, red)),
+            "VOD|b|2|c9", palette(listOf(green, red)),
             0, 3, "movies|all|recent|3",
         )
         assertEquals(green, a.primary)
@@ -410,7 +410,7 @@ class TitleCardColorTest {
         )
         assertTrue(
             titleCardColorKey(item, "artA")
-                .endsWith("|c8"),
+                .endsWith("|c9"),
         )
     }
 
@@ -422,13 +422,13 @@ class TitleCardColorTest {
         val hues = listOf(140f, 220f, 275f, 355f, 25f)
         hues.forEachIndexed { i, hue ->
             ColourEngine.assign(
-                "SERIES|n$i|$i|c8",
+                "SERIES|n$i|$i|c9",
                 palette(listOf(Color.hsl(hue, 0.75f, 0.45f))),
                 listOf(0, 1, 2, 3, 5)[i], 3, "surround",
             )
         }
         val centre = ColourEngine.assign(
-            "SERIES|centre|9|c8",
+            "SERIES|centre|9|c9",
             palette(
                 hues.map { Color.hsl(it, 0.75f, 0.45f) },
             ),
@@ -475,7 +475,7 @@ class TitleCardColorTest {
             .solvedVersion.value
         val red = Color.hsl(355f, 0.8f, 0.45f)
         ColourEngine.assign(
-            "SERIES|obs|1|c8", palette(listOf(red)),
+            "SERIES|obs|1|c9", palette(listOf(red)),
             0, 3, "obs-session",
         )
         assertTrue(
@@ -534,7 +534,7 @@ class TitleCardColorTest {
         val solved = arrayOfNulls<Color>(9)
         hues.forEachIndexed { i, hue ->
             ColourEngine.submit(
-                "SERIES|t$i|$i|c8",
+                "SERIES|t$i|$i|c9",
                 palette(
                     listOf(
                         Color.hsl(hue, 0.75f, 0.45f),
@@ -559,24 +559,24 @@ class TitleCardColorTest {
         }
     }
 
-    @Test fun c8KeyAndOldPoolIgnored() {
+    @Test fun c9KeyAndOldPoolIgnored() {
         val item = StreamItem(
             id = "1", name = "King 2026",
             type = ContentType.VOD,
         )
         val key = titleCardColorKey(item, "artA")
-        assertTrue(key.endsWith("|c8"))
+        assertTrue(key.endsWith("|c9"))
         assertTrue(!key.endsWith("|c6"))
-        // Fresh extraction canonicalizes to |c8;
+        // Fresh extraction canonicalizes to |c9;
         // stored |c6/|c7 pools are ignored (above).
         assertEquals(
-            "VOD|1|42|c8",
+            "VOD|1|42|c9",
             ColourEngine.canonicalKey("VOD|1|42|c6"),
         )
     }
 
     @Test fun firstPaintWindowAssignmentInstantNoFade() {
-        // Window-first: peek of a |c8 pool enqueues it
+        // Window-first: peek of a |c9 pool enqueues it
         // and returns null (no greedy assign/commit);
         // after the off-Main window solve, overlap
         // peek is synchronous exact colour first frame.
@@ -598,7 +598,7 @@ class TitleCardColorTest {
                 identity: String,
             ): Pair<String, String>? =
                 if (identity == "SERIES|instant") {
-                    "SERIES|instant|42|c8" to raw
+                    "SERIES|instant|42|c9" to raw
                 } else {
                     null
                 }
@@ -709,7 +709,7 @@ class TitleCardColorTest {
         val started = System.nanoTime()
         hues.forEachIndexed { i, hue ->
             ColourEngine.assign(
-                "SERIES|perf$i|$i|c8",
+                "SERIES|perf$i|$i|c9",
                 palette(
                     listOf(
                         Color.hsl(hue, 0.75f, 0.45f),

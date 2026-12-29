@@ -61,16 +61,45 @@ object ColourSolver {
         columns: Int = 3,
         spec: ColourSpec = ColourPresets.visibleUnique(),
         pins: List<ColourPin> = emptyList(),
+        rects: Map<Int, ColourRect> = emptyMap(),
+    ): ColourResult {
+        if (!spec.derivedCompanions) {
+            return solveOnce(cards, columns, spec, pins, rects)
+        }
+        val extracted = solveOnce(
+            cards, columns,
+            spec.copy(derivedCompanions = false),
+            pins, rects,
+        )
+        if (extracted.ok) return extracted
+        val derived = solveOnce(
+            cards, columns,
+            spec.copy(
+                nodeBudget = maxOf(spec.nodeBudget, 30_000),
+            ),
+            pins, rects,
+        )
+        return if (derived.violations.size <
+            extracted.violations.size
+        ) derived else extracted
+    }
+
+    private fun solveOnce(
+        cards: List<ColourCard>,
+        columns: Int = 3,
+        spec: ColourSpec = ColourPresets.visibleUnique(),
+        pins: List<ColourPin> = emptyList(),
+        rects: Map<Int, ColourRect> = emptyMap(),
     ): ColourResult {
         val rules = spec.rules
         val sorted = cards.sortedBy { it.index }
         val n = sorted.size
         if (n == 0) return ColourResult(emptyMap(), 0f)
-        val opts = sorted.map { options(it) }
+        val opts = sorted.map { options(it, spec) }
         val maxOpts = opts.maxOf { it.size }
 
         fun relationCode(a: Int, b: Int): Int =
-            when (colourRelation(a, b, columns)) {
+            when (geometryRelation(a, b, columns, rects)) {
                 ColourRelation.FAR -> FAR
                 ColourRelation.VISIBLE -> VISIBLE
                 ColourRelation.TOUCHING -> TOUCHING
@@ -170,7 +199,7 @@ object ColourSolver {
         // warm chain). Same seeds every run.
         val pickOpt = IntArray(maxOpts)
         val pickPen = FloatArray(maxOpts)
-        for (seed in 0 until 60) {
+        for (seed in 0 until 400) {
             val rng = Random(1234 + seed)
             val greedy = IntArray(n) { -1 }
             var gScore = 0f
@@ -203,8 +232,13 @@ object ColourSolver {
                 var bestValue = Float.NEGATIVE_INFINITY
                 for (k in 0 until pickCount) {
                     val a = pickOpt[k]
-                    val value = opts[pick][a].weight -
-                        pickPen[k] + rng.nextFloat() * 0.55f
+                    val jitter = if (opts[pick][a].derived) {
+                        rng.nextFloat() * 2.6f
+                    } else {
+                        rng.nextFloat() * 0.55f
+                    }
+                    val value = opts[pick][a].scoreWeight -
+                        pickPen[k] + jitter
                     if (value > bestValue) {
                         bestValue = value
                         bestA = a
@@ -213,7 +247,7 @@ object ColourSolver {
                 }
                 greedy[pick] = bestA
                 chosenIdx[pick] = bestA
-                gScore += opts[pick][bestA].weight - bestPen
+                gScore += opts[pick][bestA] .scoreWeight - bestPen
             }
             saved.copyInto(chosenIdx)
             if (!dead && greedy.all { it >= 0 } &&
@@ -249,7 +283,7 @@ object ColourSolver {
                 if (count == 0) return
                 var bestNet = Float.NEGATIVE_INFINITY
                 for (k in 0 until count) {
-                    val net = opts[i][feasOpt[k]].weight -
+                    val net = opts[i][feasOpt[k]] .scoreWeight -
                         feasPen[k]
                     if (net > bestNet) bestNet = net
                 }
@@ -272,7 +306,7 @@ object ColourSolver {
             val localOpt = pickOpt.copyOf(pickCount)
             val localPen = pickPen.copyOf(pickCount)
             val order = (0 until pickCount).sortedByDescending {
-                opts[pick][localOpt[it]].weight - localPen[it]
+                opts[pick][localOpt[it]] .scoreWeight - localPen[it]
             }
             for (k in order) {
                 if (nodes > nodeLimit) return
@@ -280,7 +314,7 @@ object ColourSolver {
                 chosenIdx[pick] = a
                 rec(
                     done + 1,
-                    score + opts[pick][a].weight - localPen[k],
+                    score + opts[pick][a] .scoreWeight - localPen[k],
                     nodeLimit,
                 )
                 chosenIdx[pick] = -1
@@ -303,7 +337,7 @@ object ColourSolver {
             }
             var bestNet = Float.NEGATIVE_INFINITY
             for (k in 0 until count) {
-                val net = opts[i][feasOpt[k]].weight -
+                val net = opts[i][feasOpt[k]] .scoreWeight -
                     feasPen[k]
                 if (net > bestNet) bestNet = net
             }
@@ -346,7 +380,7 @@ object ColourSolver {
             )
         }
         return explainFailure(
-            sorted, opts, columns, spec, pins, nodes,
+            sorted, opts, columns, spec, pins, nodes, rects,
         )
     }
 
@@ -356,20 +390,55 @@ object ColourSolver {
      *  grey/B&W/snow, or the pool is empty. */
     internal fun options(
         card: ColourCard,
+        spec: ColourSpec = ColourPresets.visibleUnique(),
     ): List<ColourCandidate> {
         val coloured = card.candidates.filter { it.hue != null }
+        val derived = if (spec.derivedCompanions &&
+            !card.genuineCharcoal && coloured.isNotEmpty()
+        ) derivedCompanions(coloured) else emptyList()
         val opts = if (card.genuineCharcoal ||
             coloured.isEmpty()
         ) {
             coloured + ColourCandidate.CHARCOAL
         } else {
-            coloured
+            coloured + derived
         }
         // Deterministic order: weight desc, hue asc.
         return opts.sortedWith(
-            compareByDescending<ColourCandidate> { it.weight }
+            compareByDescending<ColourCandidate> { it.scoreWeight }
                 .thenBy { it.hue ?: 999f },
         )
+    }
+
+    /** Analogous/split/complementary companions from
+     * strongest extracted hue. Targets avoid warm-art
+     * 10-58 (renders plum) and banned 58-98. */
+    internal fun derivedCompanions(
+        coloured: List<ColourCandidate>,
+    ): List<ColourCandidate> {
+        val primary = coloured.maxByOrNull { it.weight }
+            ?: return emptyList()
+        val base = primary.hue ?: return emptyList()
+        val offsets = listOf(180f, 165f, 195f, 150f, 210f, 135f, 225f, 90f, -90f, 105f, -105f, 120f, -120f, 75f, -75f, 60f, -60f, 45f, -45f, 30f, -30f)
+        val seen = coloured.mapNotNull { it.hue }.toMutableList()
+        val out = mutableListOf<ColourCandidate>()
+        for ((i, off) in offsets.withIndex()) {
+            var target = ((base + off) % 360f + 360f) % 360f
+            if (target in 10f..98f) {
+                target = if (target < 54f) 355f else 115f
+            }
+            if (seen.any { hueDistance(it, target) < 12f }) continue
+            seen += target
+            out += ColourCandidate(
+                color = androidx.compose.ui.graphics.Color.hsl(
+                    target, 0.72f, 0.42f,
+                ),
+                weight = 0.02f - i * 0.001f,
+                hue = target,
+                derived = true,
+            )
+        }
+        return out
     }
 
     private fun pairOk(
@@ -462,11 +531,12 @@ object ColourSolver {
         spec: ColourSpec,
         pins: List<ColourPin>,
         nodes: Int,
+        rects: Map<Int, ColourRect> = emptyMap(),
     ): ColourResult {
         val n = cards.size
         val rules = spec.rules
         fun relationCode(a: Int, b: Int): Int =
-            when (colourRelation(a, b, columns)) {
+            when (geometryRelation(a, b, columns, rects)) {
                 ColourRelation.FAR -> FAR
                 ColourRelation.VISIBLE -> VISIBLE
                 ColourRelation.TOUCHING -> TOUCHING
@@ -474,7 +544,7 @@ object ColourSolver {
         fun totalCost(assign: IntArray): Float {
             var cost = 0f
             for (i in 0 until n) {
-                cost -= opts[i][assign[i]].weight * 0.35f
+                cost -= opts[i][assign[i]].scoreWeight * 0.35f
                 for (j in i + 1 until n) {
                     cost += pairCost(
                         opts[i][assign[i]],
@@ -509,7 +579,7 @@ object ColourSolver {
                 var bestValue = Float.POSITIVE_INFINITY
                 for (a in opts[i].indices) {
                     var cost =
-                        -opts[i][a].weight * 0.35f
+                        -opts[i][a].scoreWeight * 0.35f
                     for (j in 0 until n) {
                         if (assign[j] < 0) continue
                         cost += pairCost(
@@ -573,7 +643,7 @@ object ColourSolver {
             cards[i].index to opts[i][assign[i]]
         }
         val violations = ColourAudit.auditAssignment(
-            cards, assignment, columns, spec,
+            cards, assignment, columns, spec, rects,
         )
         val single = cards.indices.filter { i ->
             opts[i].map { it.family }.toSet().size == 1 &&

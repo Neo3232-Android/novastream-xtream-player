@@ -25,7 +25,7 @@ import java.util.concurrent.Executors
  *
  * - Every surface passes a real colorIndex, separate
  *   from Animation v2's index sentinel.
- * - [peekPersisted] only reads a |c8 candidate pool
+ * - [peekPersisted] only reads a |c9 candidate pool
  *   and enqueues it for the window solve. It never
  *   assigns, commits, or persists a chosen primary.
  *   The only first-frame colour peek returns is an
@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
  *   cached per session+identity+index, so overlapping
  *   windows reuse shown colours as pins and only new
  *   cards solve around them.
- * - Persistence is pools only under |c8. |c6/|c7
+ * - Persistence is pools only under |c9. |c6/|c7/|c8
  *   decisions are ignored and posters re-extract a
  *   fresh top-12 pool. A chosen colour is never
  *   persisted as a pin; a touching clash is never
@@ -52,7 +52,7 @@ import java.util.concurrent.Executors
 object ColourEngine {
     private const val MAX = 512
     private const val MAX_SESSIONS = 24
-    const val CACHE_SUFFIX = "|c8"
+    const val CACHE_SUFFIX = "|c9"
 
     data class Diagnostics(
         val solveMs: Float = 0f,
@@ -63,6 +63,10 @@ object ColourEngine {
         val explanation: String = "",
         /** strict / widened / relax-visible / best-effort */
         val stage: String = "",
+        val derivedCount: Int = 0,
+        val derivedPercent: Float = 0f,
+        val warmOnlyPercent: Float = 0f,
+        val poolFamilyCoverage: Float = 0f,
     )
 
     @Volatile
@@ -81,6 +85,10 @@ object ColourEngine {
         val pending = mutableListOf<Pending>()
         var flushScheduled = false
         var flushGeneration = 0
+        var rects: Map<Int, ColourRect> = emptyMap()
+        var expectedIndices: Set<Int> = emptySet()
+        var columns: Int = 3
+        val provisional = mutableMapOf<String, FeaturedPalette>()
     }
 
     private class Pending(
@@ -138,8 +146,8 @@ object ColourEngine {
     private fun session(name: String): Session =
         sessions.getOrPut(name) { Session() }
 
-    /** Fresh sampled keys canonicalize to |c8. Stored
-     *  |c6/|c7 entries are never read as pools/pins;
+    /** Fresh sampled keys canonicalize to |c9. Stored
+     *  |c6/|c7/|c8 entries are never read as pools/pins;
      *  see [peekPersisted]. */
     fun canonicalKey(key: String): String {
         val base = key.replace(Regex("\\|c\\d+$"), "")
@@ -156,6 +164,7 @@ object ColourEngine {
         index: Int = -1,
     ): FeaturedPalette? {
         val s = sessions[session] ?: return null
+        if (identity in s.provisionalIdentities) return null
         val solved = s.solvedByIdentity[identity]
             ?: return null
         val solvedIndex = s.indexByIdentity[identity]
@@ -163,7 +172,7 @@ object ColourEngine {
         // window problem, not a pin from the old one.
         if (index >= 0 && solvedIndex != null &&
             solvedIndex != index &&
-            identity !in s.provisionalIdentities
+            true
         ) {
             return null
         }
@@ -173,10 +182,10 @@ object ColourEngine {
     /**
      * Window-first peek: return only an already-solved
      * session assignment (first frame on overlap
-     * scroll/back/tab). A persisted |c8 pool is
+     * scroll/back/tab). A persisted |c9 pool is
      * enqueued for the off-Main window solve and null
      * is returned — peek never greedily assigns,
-     * commits, or persists a primary. |c6/|c7 pools
+     * commits, or persists a primary. |c6/|c7/|c8 pools
      * are ignored so the poster re-extracts top-12.
      */
     fun peekPersisted(
@@ -235,15 +244,25 @@ object ColourEngine {
 
     /** Persist a candidate POOL only (extraction
      *  primary + top-12 candidates), never a chosen
-     *  assignment. Existing |c8 pool wins. */
+     *  assignment. Existing |c9 pool wins. */
     fun persistPool(key: String, palette: FeaturedPalette) {
         val canonical = canonicalKey(key)
-        if (UiData.bridge.titleCardColor(canonical) != null) {
-            return
-        }
         val pool = FeaturedColorTool
             .sanitize(palette.candidates).take(12)
             .ifEmpty { optionsFor(palette, widen = true) }
+        val existingRaw = UiData.bridge.titleCardColor(canonical)
+        if (existingRaw != null) {
+            val existing = FeaturedColorTool.decodeCandidates(existingRaw)
+            fun families(list: List<FeaturedColorCandidate>) =
+                list.map {
+                    megaFamily(FeaturedColorTool.renderedHueOf(it.color))
+                }.toSet().size
+            // Refresh stale/narrow pools; keep richer existing.
+            if (families(existing) > families(pool) ||
+                (families(existing) == families(pool) &&
+                    existing.size >= pool.size)
+            ) return
+        }
         UiData.bridge.saveTitleCardColor(
             canonical,
             FeaturedColorTool.encodePaletteWithCandidates(
@@ -284,10 +303,11 @@ object ColourEngine {
         columns: Int = 3,
         spec: ColourSpec = ColourPresets.visibleUnique(),
         pins: List<ColourPin> = emptyList(),
+        rects: Map<Int, ColourRect> = emptyMap(),
     ): ColourResult {
         val started = System.nanoTime()
         val result = ColourSolver.solve(
-            cards, columns, spec, pins,
+            cards, columns, spec, pins, rects,
         )
         recordDiagnostics(result, started, "strict")
         return result
@@ -305,6 +325,10 @@ object ColourEngine {
             violations = result.violations,
             explanation = result.explanation,
             stage = stage,
+            derivedCount = result.assignment.values.count { it.derived },
+            derivedPercent = if (result.assignment.isEmpty()) 0f else
+                result.assignment.values.count { it.derived } * 100f /
+                    result.assignment.size,
         )
     }
 
@@ -343,13 +367,14 @@ object ColourEngine {
         s: Session,
         indices: List<Int>,
         columns: Int,
+        rects: Map<Int, ColourRect> = s.rects,
     ): List<ColourPin> {
         if (indices.all { it < 0 }) return emptyList()
         return s.placed.entries
             .filter { (placedIndex, _) ->
                 placedIndex !in indices && indices.any {
-                    it >= 0 && colourRelation(
-                        it, placedIndex, columns,
+                    it >= 0 && geometryRelation(
+                        it, placedIndex, columns, rects,
                     ) != ColourRelation.FAR
                 }
             }
@@ -408,7 +433,9 @@ object ColourEngine {
             }
         }
         _solvedVersion.value += 1
-        solvedFlows["$session|$identity"]?.value = assigned
+        if (!touchingClash) {
+            solvedFlows["$session|$identity"]?.value = assigned
+        }
         trim(s.solvedByKey)
         trim(s.solvedByIdentity)
         // Pool only: extraction primary + candidates.
@@ -482,6 +509,46 @@ object ColourEngine {
         if (flushNow) flushAsync(session)
     }
 
+    /** Visual neighbour graph from LazyGrid layoutInfo:
+     * visible+partial rects; expected = visible + next row. */
+    fun updateVisibleWindow(
+        session: String,
+        rects: List<ColourRect>,
+        columns: Int,
+    ) {
+        if (rects.isEmpty()) return
+        var shouldFlush = false
+        synchronized(this) {
+            val s = session(session)
+            s.rects = rects.associateBy { it.index }
+            s.columns = columns
+            val maxIndex = rects.maxOf { it.index }
+            s.expectedIndices =
+                rects.map { it.index }.toSet() +
+                    (maxIndex + 1..maxIndex + columns).toSet()
+            shouldFlush = s.pending.any {
+                it.index in s.expectedIndices
+            }
+        }
+        if (shouldFlush) solveScope.launch { flush(session, complete = false) }
+    }
+
+    /** Precompute sequential windows from persisted pools
+     * ahead of scroll (pool-only peek enqueues solve). */
+    fun precomputePools(
+        session: String,
+        identities: List<String>,
+        startIndex: Int,
+        columns: Int,
+    ) {
+        identities.forEachIndexed { offset, identity ->
+            peekPersisted(
+                identity, session,
+                startIndex + offset, columns,
+            )
+        }
+    }
+
     private fun flushScheduled(
         session: String,
         generation: Int,
@@ -511,6 +578,7 @@ object ColourEngine {
         columns: Int,
         spec: ColourSpec,
         pins: List<ColourPin>,
+        rects: Map<Int, ColourRect> = emptyMap(),
     ): StagedResult {
         fun cardsFor(
             optionsByKey:
@@ -538,9 +606,12 @@ object ColourEngine {
                 ),
             ),
         )
+        val extractedSpec = spec.copy(derivedCompanions = false)
         val stages = listOf(
-            Triple("strict", strictOptions, spec),
-            Triple("widened", widenedOptions, spec),
+            Triple("strict", strictOptions, extractedSpec),
+            Triple("widened", widenedOptions, extractedSpec),
+            // Derived only when extracted infeasible.
+            Triple("derived", widenedOptions, spec),
             Triple(
                 "relax-visible-18", widenedOptions,
                 relaxed(18f),
@@ -560,6 +631,7 @@ object ColourEngine {
                 columns = columns,
                 spec = stageSpec,
                 pins = pins,
+                rects = rects,
             )
             val staged = StagedResult(result, stage, options)
             if (result.violations.isEmpty()) return staged
@@ -588,23 +660,71 @@ object ColourEngine {
      * Solve the buffered window now. Synchronous for
      * tests/diagnostics; submit path calls off Main.
      */
-    fun flush(session: String) {
+    fun flush(session: String) = flush(session, complete = true)
+
+    fun flush(session: String, complete: Boolean) {
         synchronized(flushLock) {
             val ready: List<Pending>
+            val rects: Map<Int, ColourRect>
+            val expected: Set<Int>
             synchronized(this) {
                 val s = sessions[session] ?: return
                 s.flushScheduled = false
                 s.flushGeneration += 1
-                ready = s.pending
+                val sortedPending = s.pending
                     .filter { it.index >= 0 }
                     .sortedWith(
                         compareBy({ it.index }, { it.key }),
                     )
-                    // One card per grid index: duplicate
-                    // indices would collide in the
-                    // solver assignment map.
                     .distinctBy { it.index }
-                s.pending.clear()
+                rects = s.rects
+                expected = s.expectedIndices
+                val cols = sortedPending.firstOrNull()?.columns
+                    ?: s.columns
+                val covered = expected.isNotEmpty() &&
+                    expected.all { idx ->
+                        sortedPending.any { it.index == idx } ||
+                            s.placed.containsKey(idx) ||
+                            s.solvedByIdentity.values.isNotEmpty() &&
+                            s.indexByIdentity.values.contains(idx)
+                    }
+                val isComplete = complete || covered ||
+                    sortedPending.size >= windowSize(cols)
+                if (!isComplete) {
+                    // Partial window: provisional solve for
+                    // diagnostics only. No callback, no pin,
+                    // peek stays null; pending retained and
+                    // re-solved when window completes.
+                    if (sortedPending.isNotEmpty()) {
+                        val pins = pinsFor(
+                            s, sortedPending.map { it.index }, cols,
+                        )
+                        val staged = solveStaged(
+                            sortedPending, cols,
+                            ColourPresets.forSession(session),
+                            pins, rects,
+                        )
+                        recordDiagnostics(
+                            staged.result,
+                            System.nanoTime(), "provisional",
+                        )
+                        sortedPending.forEach { pending ->
+                            pending.identity.let {
+                                s.provisionalIdentities += it
+                            }
+                        }
+                    }
+                    return
+                }
+                // Sequential windows: solve one window,
+                // retain the rest for the next solve.
+                ready = sortedPending.take(windowSize(cols))
+                val readyKeys = ready.map { it.key }.toSet()
+                s.pending.removeAll { it.key in readyKeys }
+                if (s.pending.isNotEmpty()) {
+                    // Next sequential window off Main.
+                    handler?.post { solveScope.launch { flush(session, complete = false) } }
+                }
             }
             if (ready.isEmpty()) return
             val columns = ready.first().columns
@@ -612,27 +732,53 @@ object ColourEngine {
                 pinsFor(
                     session(session),
                     ready.map { it.index },
-                    columns,
+                    columns, rects,
                 )
             }
             val started = System.nanoTime()
             val staged = solveStaged(
                 ready, columns,
-                ColourPresets.forSession(session), pins,
+                ColourPresets.forSession(session), pins, rects,
             )
             recordDiagnostics(
                 staged.result, started, staged.stage,
+            )
+            diagnostics = diagnostics.copy(
+                warmOnlyPercent = if (ready.isEmpty()) 0f else
+                    ready.count { pending ->
+                        staged.optionsByKey[pending.key].orEmpty()
+                            .map {
+                                megaFamily(
+                                    FeaturedColorTool
+                                        .renderedHueOf(it.color),
+                                )
+                            }.toSet() == setOf(MegaFamily.WARM)
+                    } * 100f / ready.size,
+                poolFamilyCoverage = if (ready.isEmpty()) 0f else
+                    ready.map { pending ->
+                        staged.optionsByKey[pending.key].orEmpty()
+                            .map {
+                                megaFamily(
+                                    FeaturedColorTool
+                                        .renderedHueOf(it.color),
+                                )
+                            }.toSet().size
+                    }.average().toFloat(),
             )
             val touchingKeys = staged.result.violations
                 .filter { it.startsWith("TOUCHING") }
             for (pending in ready) {
                 val options = staged.optionsByKey[pending.key]
                     .orEmpty()
-                val chosenColor = staged.result
-                    .assignment[pending.index]?.color
+                val assignedCandidate = staged.result
+                    .assignment[pending.index]
+                val chosenColor = assignedCandidate?.color
                 val chosen = options.firstOrNull {
                     it.color == chosenColor
-                } ?: options.first()
+                } ?: FeaturedColorCandidate(
+                    chosenColor ?: options.first().color,
+                    assignedCandidate?.weight ?: 0.02f,
+                )
                 val clash = touchingKeys.any {
                     it.contains("'${pending.key}'")
                 }

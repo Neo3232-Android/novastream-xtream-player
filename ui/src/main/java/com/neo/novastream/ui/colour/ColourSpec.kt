@@ -61,8 +61,16 @@ data class ColourCandidate(
     val color: Color,
     val weight: Float,
     val hue: Float? = FeaturedColorTool.renderedHueOf(color),
+    /** Derived companion harmony (Mohammed approved
+     * 2026-12-29): deterministic from primary hue,
+     * labelled, low weight, spent only when extracted
+     * candidates cannot satisfy constraints. */
+    val derived: Boolean = false,
 ) {
     val family: MegaFamily get() = megaFamily(hue)
+    /** Score weight: derived penalty beats greedy jitter. */
+    val scoreWeight: Float
+        get() = weight - if (derived) 2f else 0f
 
     companion object {
         fun of(candidate: FeaturedColorCandidate) =
@@ -116,13 +124,14 @@ data class ColourSpec(
     val prefetchRows: Int = 2,
     /** Bounded sampling concurrency (no stutter). */
     val workers: Int = 2,
+    val derivedCompanions: Boolean = true,
 )
 
 object ColourPresets {
     /** Default title cards: no repeat family visible,
      *  touching cards always distinct. */
     fun visibleUnique() = ColourSpec(
-        "Visible Unique", ColourRules(30f, 60f, 75f, 0.35f),
+        "Visible Unique", ColourRules(30f, 60f, 75f, 1.2f),
     )
 
     /** Calmer surfaces (Home rows): touching distinct,
@@ -135,6 +144,7 @@ object ColourPresets {
      *  only softly separated. Featured glow unchanged. */
     fun featuredHarmony() = ColourSpec(
         "Featured Harmony", ColourRules(12f, 45f, 60f, 0.05f),
+        derivedCompanions = false,
     )
 
     /** Home rows are calmer; every grid is strict. */
@@ -181,4 +191,37 @@ fun colourRelation(
         abs(rowA - rowB) <= 3 -> ColourRelation.VISIBLE
         else -> ColourRelation.FAR
     }
+}
+
+/** Visual rectangle from LazyGrid layoutInfo. */
+data class ColourRect(
+    val index: Int, val x: Int, val y: Int,
+    val width: Int, val height: Int,
+)
+
+/** Geometry neighbour graph: expanded rectangles
+ * intersect = touching (incl diagonals/partial rows);
+ * both visible = visible; otherwise index fallback. */
+fun geometryRelation(
+    a: Int, b: Int, columns: Int,
+    rects: Map<Int, ColourRect>,
+): ColourRelation {
+    val ra = rects[a]; val rb = rects[b]
+    if (ra == null || rb == null) {
+        return colourRelation(a, b, columns)
+    }
+    val margin = 56
+    val touching =
+        ra.x - margin < rb.x + rb.width &&
+        rb.x - margin < ra.x + ra.width &&
+        ra.y - margin < rb.y + rb.height &&
+        rb.y - margin < ra.y + ra.height
+    return if (touching) ColourRelation.TOUCHING
+    else ColourRelation.VISIBLE
+}
+
+fun relationKey(a: Int, b: Int): Long {
+    val lo = minOf(a, b).toLong()
+    val hi = maxOf(a, b).toLong()
+    return (lo shl 32) or (hi and 0xffffffffL)
 }

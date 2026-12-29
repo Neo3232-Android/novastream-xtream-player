@@ -216,7 +216,7 @@ fun ItemGridCard(
         if (colorIndex >= 0) colorIndex else index
     // Instant colour (Mohammed hard requirement):
     // window-first peek: solved overlap assignment
-    // paints frame one; |c8 pools enqueue for the
+    // paints frame one; |c9 pools enqueue for the
     // off-Main window solve. No colour animation.
     var artPalette by remember(
         identity, artColour, colorSession,

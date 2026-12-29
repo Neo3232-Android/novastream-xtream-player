@@ -14,6 +14,7 @@ object ColourAudit {
         assignment: Map<Int, ColourCandidate>,
         columns: Int = 3,
         spec: ColourSpec = ColourPresets.visibleUnique(),
+        rects: Map<Int, ColourRect> = emptyMap(),
     ): List<String> {
         val sorted = cards.sortedBy { it.index }
         val out = mutableListOf<String>()
@@ -21,8 +22,9 @@ object ColourAudit {
             for (b in a + 1 until sorted.size) {
                 val ca = assignment[sorted[a].index] ?: continue
                 val cb = assignment[sorted[b].index] ?: continue
-                val relation = colourRelation(
-                    sorted[a].index, sorted[b].index, columns,
+                val relation = geometryRelation(
+                    sorted[a].index, sorted[b].index,
+                    columns, rects,
                 )
                 if (relation == ColourRelation.FAR) continue
                 val ha = ca.hue

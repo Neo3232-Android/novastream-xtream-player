@@ -1,3 +1,4 @@
+// Colour extraction family quota ratio 0.01 (v1.2.365 derived engine).
 package com.neo.novastream
 // v6: 0.05 charcoal weight + 0.15 recent penalty removed from title-card assignment; guards below unchanged.
 
@@ -302,7 +303,7 @@ class EffectsEngineTest {
         // Whole-list unique picker: ranked art alternatives,
         // global pairwise de-duplication, nearest-hue steering.
         assertTrue(poster.contains("FeaturedColorCandidate"))
-        assertTrue(extraction.contains("ratio < 0.03f"))
+        assertTrue(extraction.contains("tryAdd(c, 0.01f)"))
         assertTrue(chrome.contains("featuredUniqueAssignment"))
         assertTrue(chrome.contains("featuredSequencePalettes"))
         assertTrue(hero.contains("assignedPalettes[realIndex(page)]"))

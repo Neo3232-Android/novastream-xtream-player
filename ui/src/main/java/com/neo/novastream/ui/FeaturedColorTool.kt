@@ -596,7 +596,7 @@ object FeaturedColorTool {
     }
 
     /** Persist the whole candidate pool (top 12,
-     *  weights) under |c8 so a restored colour is a
+     *  weights) under |c9 so a restored colour is a
      *  candidate that can yield to a neighbour,
      *  never a pin (Colour Engine, 2026-12-29). */
     fun encodePaletteWithCandidates(

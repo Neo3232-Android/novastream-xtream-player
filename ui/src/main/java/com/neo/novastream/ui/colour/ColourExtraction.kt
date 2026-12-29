@@ -163,25 +163,46 @@ object ColourExtraction {
             .sortedByDescending { it[3] }
         val best = ranked.firstOrNull()
             ?: return Result(emptyList(), genuineCharcoal = true)
-        val raw = mutableListOf(
-            FeaturedColorCandidate(clusterColor(best), 1f),
-        )
-        val selectedHues = mutableListOf(clusterHue(best))
-        for (c in ranked.drop(1)) {
-            if (raw.size >= poolSize) break
+        // Per-family quota first: best real group from
+        // every rendered mega-family (ratio >=1%) before
+        // filling by weight, so a small blue sky/green
+        // prop survives a warm-heavy poster. Then fill
+        // top-12 by weight, hue-distinct >=12deg.
+        val raw = mutableListOf<FeaturedColorCandidate>()
+        val selectedHues = mutableListOf<Double>()
+        fun tryAdd(c: DoubleArray, minRatio: Float): Boolean {
+            if (raw.size >= poolSize) return false
             val ratio = (c[3] / best[3]).toFloat()
-            if (ratio < 0.03f) break
+            if (ratio < minRatio) return false
             val hue = clusterHue(c)
-            val tooClose = selectedHues.any { selected ->
-                val d = abs(hue - selected)
-                minOf(d, 360.0 - d) < 12.0
-            }
-            if (tooClose) continue
+            if (selectedHues.any { selected ->
+                    val d = abs(hue - selected)
+                    minOf(d, 360.0 - d) < 12.0
+                }
+            ) return false
             raw += FeaturedColorCandidate(
-                clusterColor(c), ratio,
+                clusterColor(c),
+                if (raw.isEmpty()) 1f else ratio,
             )
             selectedHues += hue
+            return true
         }
+        tryAdd(best, 0f)
+        val familiesSeen = raw.map {
+            megaFamily(FeaturedColorTool.renderedHueOf(it.color))
+        }.toMutableSet()
+        for (c in ranked.drop(1)) {
+            val family = megaFamily(
+                FeaturedColorTool.renderedHueOf(clusterColor(c)),
+            )
+            if (family in familiesSeen) continue
+            if (tryAdd(c, 0.01f)) familiesSeen += family
+        }
+        for (c in ranked.drop(1)) {
+            if (raw.size >= poolSize) break
+            tryAdd(c, 0.015f)
+        }
+        raw.sortByDescending { it.weight }
         // Banned candidates drop while an allowed real
         // colour exists; vivid same-hue only as last
         // resort. Empty = genuine charcoal art.
