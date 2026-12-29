@@ -29,6 +29,11 @@ interface UiDataBridge {
     fun tmdbRaw(key: String): String?
     fun plausibleRating(rating: Double): Boolean
     fun imdbRatingFor(item: StreamItem): Double?
+    /** IMDb priority (Mohammed): TMDB pill is backup only;
+     *  true when a background IMDb retry is due (miss aged
+     *  out or hit stale) so the badge can replace TMDB. */
+    fun imdbRetryDue(imdbRaw: String?, tmdbRaw: String?): Boolean =
+        false
     fun resolveImdb(item: StreamItem)
     fun resolveTmdb(item: StreamItem)
 

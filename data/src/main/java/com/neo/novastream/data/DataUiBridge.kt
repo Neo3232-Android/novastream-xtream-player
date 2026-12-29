@@ -22,6 +22,15 @@ object DataUiBridge : UiDataBridge {
     override fun imdbRatingFor(item: StreamItem): Double? =
         ImdbRatings.ratingFor(item)
 
+    override fun imdbRetryDue(
+        imdbRaw: String?,
+        tmdbRaw: String?,
+    ): Boolean = ImdbRatings.retryDue(
+        imdbRaw,
+        tmdbRaw,
+        System.currentTimeMillis() / 86_400_000L,
+    )
+
     // Batch 5/6: both badge resolves join the one unified
     // IdentityMetadata fetch (deduped per identity).
     override fun resolveImdb(item: StreamItem) =

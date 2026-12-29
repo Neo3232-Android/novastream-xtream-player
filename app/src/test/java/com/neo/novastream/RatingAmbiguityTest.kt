@@ -339,6 +339,82 @@ class RatingProviderDetailTest {
     }
 
     @Test
+    fun `imdb priority retry due replaces tmdb backup`() {
+        val today = 20_000L
+        // Focker In-Law: IMDb miss cached before rating
+        // existed, TMDB 6.9 showing as backup. Retry due
+        // after 1 day, not locked for 7.
+        assertTrue(
+            ImdbRatings.retryDue(
+                "!${today - 1}", "6.9|Comedy|$today", today,
+            ),
+        )
+        assertFalse(
+            ImdbRatings.retryDue(
+                "!$today", "6.9|Comedy|$today", today,
+            ),
+        )
+        // Matched id, no rating yet: retry after 1 day.
+        assertTrue(
+            ImdbRatings.retryDue(
+                "!${today - 1}|tt1234567|Comedy", null, today,
+            ),
+        )
+        // Plain absent, no TMDB proof: 7-day miss stands.
+        assertFalse(
+            ImdbRatings.retryDue("!${today - 3}", null, today),
+        )
+        assertTrue(
+            ImdbRatings.retryDue("!${today - 7}", null, today),
+        )
+        // Stale IMDb hit refreshes after 30 days; fresh hit
+        // and fresh miss cause zero badge effects.
+        assertTrue(
+            ImdbRatings.retryDue(
+                "6.3|tt1234567|Comedy|${today - 30}",
+                null,
+                today,
+            ),
+        )
+        assertFalse(
+            ImdbRatings.retryDue(
+                "6.3|tt1234567|Comedy|${today - 29}",
+                null,
+                today,
+            ),
+        )
+        assertTrue(ImdbRatings.retryDue(null, null, today))
+    }
+
+    @Test
+    fun `refresh miss never erases known imdb rating`() {
+        val item = StreamItem(
+            id = "focker",
+            name = "Focker In-Law",
+            type = ContentType.VOD,
+            releaseDate = "2025",
+        )
+        val key = ImdbRatings.cacheKey(item)
+        val oldDay = System.currentTimeMillis() / 86_400_000L - 40
+        ImdbRatings.resolved[key] =
+            "6.3|tt1234567|Comedy|$oldDay"
+        try {
+            assertTrue(ImdbRatings.needsResolve(item))
+            ImdbRatings.recordMiss(item)
+            assertEquals(6.3, ImdbRatings.ratingFor(item)!!, 0.001)
+            assertFalse(ImdbRatings.needsResolve(item))
+            ImdbRatings.recordAmbiguous(item)
+            assertEquals(6.3, ImdbRatings.ratingFor(item)!!, 0.001)
+            ImdbRatings.recordDefinitive(
+                item, 0.0, "tt1234567", listOf("Comedy"),
+            )
+            assertEquals(6.3, ImdbRatings.ratingFor(item)!!, 0.001)
+        } finally {
+            ImdbRatings.resolved.remove(key)
+        }
+    }
+
+    @Test
     fun `provider duration aliases parse`() {
         assertEquals(7680L, XtreamApi.parseDurationSecs("02:08:00"))
         assertEquals(5760L, XtreamApi.parseDurationSecs("96 min"))

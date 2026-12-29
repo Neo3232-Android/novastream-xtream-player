@@ -182,26 +182,63 @@ object ImdbRatings {
         return TmdbRatings.ratingFromCache(item, tmdbCache) ?: 0.0
     }
 
-    /** True when this title still needs a network resolution:
-     *  unknown, an old hit missing its genre segment, an
-     * absent miss older than 7 days, or an ambiguous
-     * retry stamp older than 1 day. */
+    /**
+     * IMDb priority (Mohammed 2026-12-30): as long as a title
+     * has an IMDb rating it must show IMDb; TMDB is backup
+     * only while IMDb fails to show, so no title sits without
+     * a rating, and IMDb retries in the background and
+     * replaces TMDB when it resolves. Focker In-Law showed
+     * TMDB 6.9 while IMDb had 6.3: the IMDb miss was cached
+     * before the rating existed and the badge never retried
+     * while a TMDB hit showed.
+     *
+     * Retry due when: unknown; ambiguous stamp >= 1 day;
+     * miss >= 1 day when the title is proven rated elsewhere
+     * (TMDB hit) or matched with an IMDb id (rating may have
+     * appeared since); plain absent miss >= 7 days; hit
+     * missing genre segment; hit stale >= 30 days (ratings
+     * move, refresh authoritative value).
+     */
+    fun retryDue(
+        imdbRaw: String?,
+        tmdbRaw: String?,
+        today: Long,
+    ): Boolean {
+        val cached = imdbRaw ?: return true
+        if (cached.startsWith("?")) {
+            val day = cached.substringBefore('|')
+                .drop(1).toLongOrNull() ?: 0L
+            return today - day >= 1
+        }
+        if (cached.startsWith("!")) {
+            val day = cached.substringBefore('|')
+                .drop(1).toLongOrNull() ?: 0L
+            val tmdbRated = tmdbRaw
+                ?.takeUnless {
+                    it.startsWith("!") || it.startsWith("?")
+                }
+                ?.substringBefore('|')?.toDoubleOrNull()
+                ?.let { TmdbRatings.plausible(it) } == true
+            val matchedId = cached.contains("|tt")
+            val ttl = if (tmdbRated || matchedId) 1L else 7L
+            return today - day >= ttl
+        }
+        // Hit: old entry without genre segment backfills once.
+        if (cached.count { it == '|' } < 2) return true
+        val day = cached.split('|').getOrNull(3)
+            ?.toLongOrNull() ?: return false
+        return today - day >= 30
+    }
+
+    /** True when this title still needs a network resolution. */
     fun needsResolve(item: StreamItem): Boolean {
         if (item.type == ContentType.LIVE) return false
-        val cached = resolved[cacheKey(item)] ?: return true
-        // Hit with genre segment = done. Old hit without it
-        // refetches once to backfill Cinemeta genres.
-        if (!cached.startsWith("!") &&
-            !cached.startsWith("?") &&
-            cached.count { it == '|' } >= 2
-        ) return false
-        if (!cached.startsWith("!") &&
-            !cached.startsWith("?")
-        ) return true
-        val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
-        val today = System.currentTimeMillis() / 86_400_000L
-        return today - missDay >=
-            if (cached.startsWith("?")) 1 else 7
+        val key = cacheKey(item)
+        return retryDue(
+            resolved[key],
+            TmdbRatings.resolved[key],
+            System.currentTimeMillis() / 86_400_000L,
+        )
     }
 
     /** Kick off resolution for a displayed title (no-op if
@@ -214,6 +251,29 @@ object ImdbRatings {
             ?.startsWith("?") == true
         if (!needsResolve(item) && !ambiguous) return
         IdentityMetadata.requestVisible(item, force = ambiguous)
+    }
+
+
+    /** Existing plausible IMDb hit, if any. A refresh that
+     *  now answers miss/ambiguous/no-rating must never erase
+     *  a known IMDb rating (IMDb priority): keep the hit and
+     *  restamp its day so retry waits another cycle. */
+    private fun keepHitRestamped(item: StreamItem): Boolean {
+        val key = cacheKey(item)
+        val existing = resolved[key] ?: return false
+        val rating = existing
+            .takeUnless { it.startsWith("!") || it.startsWith("?") }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            ?.takeIf { TmdbRatings.plausible(it) } ?: return false
+        val today = System.currentTimeMillis() / 86_400_000L
+        val parts = existing.split('|').toMutableList()
+        while (parts.size < 4) parts.add("")
+        if (parts[3] != today.toString()) {
+            parts[3] = today.toString()
+            resolved[key] = parts.joinToString("|")
+            persist?.invoke()
+        }
+        return true
     }
 
     /**
@@ -232,6 +292,7 @@ object ImdbRatings {
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
         ) return
+        if (rating <= 0 && keepHitRestamped(item)) return
         val today = System.currentTimeMillis() / 86_400_000L
         resolved[cacheKey(item)] =
             encodeOrMiss(rating, imdbId, genres, today)
@@ -243,6 +304,7 @@ object ImdbRatings {
      *  absent): 7-day miss. Transient failures and ambiguous
      *  same-title/same-year results never land here. */
     fun recordMiss(item: StreamItem) {
+        if (keepHitRestamped(item)) return
         if (!needsResolve(item) &&
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
@@ -256,6 +318,7 @@ object ImdbRatings {
 
     /** Ambiguous identity: short 1-day retry, not a miss. */
     fun recordAmbiguous(item: StreamItem) {
+        if (keepHitRestamped(item)) return
         if (!needsResolve(item) &&
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
@@ -284,8 +347,12 @@ object ImdbRatings {
             val missDay = cached.substringBefore('|')
                 .drop(1).toLongOrNull() ?: 0L
             val today = System.currentTimeMillis() / 86_400_000L
-            val ttl = if (cached.startsWith("?")) 1 else 7
-            if (today - missDay < ttl) return null
+            if (!retryDue(
+                    cached,
+                    TmdbRatings.resolved[cacheKey(item)],
+                    today,
+                )
+            ) return null
         }
         return IdentityMetadata.fetch(item).imdbId
     }

@@ -212,9 +212,12 @@ fun ImdbRatingBadge(
     // no genre segment) and IMDb gave no rating: that refetch
     // backfills TMDB genres so Featured/detail meta can show
     // them (Bad Day 2026, v1.2.121).
-    if (imdbRaw == null || imdbRaw.startsWith("?") ||
+    // IMDb priority: TMDB pill is backup while IMDb fails
+    // to show; when an IMDb retry is due (miss aged out /
+    // hit stale) resolve in background and IMDb replaces
+    // TMDB on landing. Fresh miss = zero effects, no herd.
+    if (UiData.bridge.imdbRetryDue(imdbRaw, tmdbRaw) ||
         tmdbRaw?.startsWith("?") == true ||
-        (imdb != null && imdbRaw.count { it == '|' } < 2) ||
         (imdb == null && (tmdbRaw == null ||
             (!tmdbRaw.startsWith("!") && '|' !in tmdbRaw)))) {
         LaunchedEffect(imdbKey) {
