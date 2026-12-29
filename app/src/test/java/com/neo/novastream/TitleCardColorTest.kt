@@ -307,14 +307,14 @@ class TitleCardColorTest {
             spread.drop(card) + spread.take(card)
         }
         val order = listOf(4, 0, 8, 3, 6, 1, 7, 2, 5)
-        val solved = arrayOfNulls<Color>(9)
+        val solved = arrayOfNulls<FeaturedPalette>(9)
         // Async sampling order is scrambled; buffered
         // window solve runs in index order.
         for (i in order) {
             ColourEngine.submit(
                 "SERIES|s$i|$i|c10", palette(cards[i]),
                 i, 3, "series-shot",
-            ) { solved[i] = it.primary }
+            ) { solved[i] = it }
         }
         ColourEngine.flush("series-shot")
         for (i in 0 until 9) {
@@ -323,17 +323,19 @@ class TitleCardColorTest {
                 val dr = kotlin.math.abs(i / 3 - j / 3)
                 val dc = kotlin.math.abs(i % 3 - j % 3)
                 if (dr <= 1 && dc <= 1) {
-                    val fi = FeaturedColorTool
-                        .perceptualFamilyOf(solved[i]!!)
-                    val fj = FeaturedColorTool
-                        .perceptualFamilyOf(solved[j]!!)
+                    fun panel(p: FeaturedPalette) =
+                        p.panel ?: FeaturedColorTool
+                            .titleCardPanelRepresentative(
+                                p.primary,
+                            )
+                    val d = com.neo.novastream.ui.colour
+                        .deltaE(
+                            panel(solved[i]!!),
+                            panel(solved[j]!!),
+                        )
                     assertTrue(
-                        "touching $i/$j family $fi hues " +
-                            solved.map {
-                                FeaturedColorTool
-                                    .renderedHueOf(it!!)
-                            },
-                        fi < 0 || fj < 0 || fi != fj,
+                        "touching $i/$j DeltaE $d",
+                        d >= 0.13f,
                     )
                 }
             }
@@ -613,7 +615,9 @@ class TitleCardColorTest {
                 .peekPersisted(
                     "SERIES|instant", "series", 0, 3,
                 )
-            assertEquals(null, peeked)
+            // First frame: curated fallback, coloured,
+            // never charcoal, never a greedy pin.
+            assertTrue(peeked.panel != null)
             assertEquals(
                 null,
                 ColourEngine.peek("SERIES|instant", "series", 0),
@@ -622,12 +626,14 @@ class TitleCardColorTest {
                 "peek must not persist a chosen primary: $saves",
                 saves.isEmpty(),
             )
+            // Background pool load lands, then flush.
+            Thread.sleep(500)
             ColourEngine.flush("series")
             assertEquals(
                 red,
                 ColourEngine.peekPersisted(
                     "SERIES|instant", "series", 0, 3,
-                )?.primary,
+                ).primary,
             )
             assertEquals(
                 red,
@@ -656,12 +662,14 @@ class TitleCardColorTest {
                 "SERIES|old|42|c7" to raw
         }
         try {
-            assertEquals(
-                null,
+            // Old pool ignored: first frame is the
+            // curated fallback, no assignment commits.
+            assertTrue(
                 ColourEngine.peekPersisted(
                     "SERIES|old", "old-session", 0, 3,
-                ),
+                ).panel != null,
             )
+            Thread.sleep(300)
             ColourEngine.flush("old-session")
             assertEquals(
                 null,

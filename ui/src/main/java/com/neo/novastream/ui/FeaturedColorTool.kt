@@ -25,6 +25,13 @@ import kotlin.math.abs
  * its deep plum companion. No random, no steering of
  * the art hue itself.
  */
+/** Never-charcoal primary for Art Colour cards
+ *  before a palette exists (peek normally always
+ *  returns one): curated Teal panel colour. */
+val CuratedFallbackPrimary: Color
+    get() = com.neo.novastream.ui.colour.CuratedPalette
+        .TEAL.panel
+
 enum class FeaturedTone {
     ALLOWED, BROWN, OLIVE, YELLOW_GREEN, MUTED, SKIN,
     CHARCOAL,
@@ -531,6 +538,71 @@ object FeaturedColorTool {
                 Color.hsl(panelHue, 0.70f, 0.20f),
             ),
             meta = Color.hsl(titleHue, 0.45f, 0.84f),
+        )
+    }
+
+    /**
+     * Representative RENDERED title-card panel colour
+     * for an art colour: the OKLab mean of the two
+     * panel gradient stops titleCardColors actually
+     * paints. The Colour Engine's Delta E law judges
+     * this colour, never the raw art hue (warm art
+     * renders plum, dark stops compress hue gaps).
+     */
+    fun titleCardPanelRepresentative(color: Color): Color {
+        val stops = titleCardColors(color).panel
+        val labs = stops.map {
+            com.neo.novastream.ui.colour.OkLab.of(it)
+        }
+        val mean = com.neo.novastream.ui.colour.OkLab(
+            labs.map { it.l }.average().toFloat(),
+            labs.map { it.a }.average().toFloat(),
+            labs.map { it.b }.average().toFloat(),
+        )
+        return com.neo.novastream.ui.colour.Oklch.color(
+            mean.l, mean.chroma, mean.hue,
+        )
+    }
+
+    /**
+     * Title-card colours for an explicit rendered
+     * panel colour (Colour Engine curated fallback /
+     * derived / lightness-variant candidates, palette
+     * v2 OKLCH families). The panel colour IS the
+     * representative: gradient runs L+0.07 -> L-0.09
+     * at the same OKLCH hue so its OKLab mean is the
+     * panel colour the solver judged. This is how a
+     * vivid orange panel renders orange instead of
+     * the warm-art plum companion; extracted art
+     * colours keep titleCardColors exactly as before.
+     * Featured panel/button/glow paths are untouched.
+     */
+    fun titleCardColorsForPanel(panel: Color): TitleCardColors {
+        val lab = com.neo.novastream.ui.colour.OkLab.of(panel)
+        val hue = lab.hue
+        fun at(
+            lightness: Float,
+            chromaScale: Float = 1f,
+        ): Color = com.neo.novastream.ui.colour.Oklch.color(
+            lightness.coerceIn(0.05f, 0.95f),
+            lab.chroma * chromaScale,
+            hue,
+        )
+        return TitleCardColors(
+            panel = listOf(
+                at(lab.l + 0.07f),
+                at(lab.l - 0.09f, 0.92f),
+            ),
+            outline = at(lab.l + 0.30f, 0.95f),
+            titleFill = listOf(
+                at(0.96f, 0.18f),
+                at(0.84f, 0.42f),
+            ),
+            titleOutline = listOf(
+                at(lab.l + 0.02f, 0.85f),
+                at(lab.l - 0.08f, 0.85f),
+            ),
+            meta = at(0.86f, 0.38f),
         )
     }
 

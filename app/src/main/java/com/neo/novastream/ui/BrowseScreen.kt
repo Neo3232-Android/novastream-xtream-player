@@ -801,23 +801,18 @@ fun BrowseScreen(
         // identity hash, so refresh insertion changes
         // the fingerprint and old assignments never
         // paint at new positions).
-        remember(
-            sorted, type, selectedCategory, sort,
-            query, filters, slice.settings.gridColumns,
-        ) {
-            com.neo.novastream.ui.colour.ColourEngine
-                .registerList(
-                    "browse|" + type + "|" +
-                        selectedCategory.orEmpty() + "|" +
-                        sort + "|" + query + "|" +
-                        filters.toString() + "|" +
-                        slice.settings.gridColumns,
-                    sorted.map { "${it.type}|${it.id}" },
-                    slice.settings.gridColumns
-                        .coerceIn(2, 6),
-                )
-            true
-        }
+        // Off Main, once per list snapshot: identity
+        // mapping + incremental fingerprint never run
+        // in composition over the whole catalog.
+        ColourListEffectItems(
+            "browse|" + type + "|" +
+                selectedCategory.orEmpty() + "|" +
+                sort + "|" + query + "|" +
+                filters.toString() + "|" +
+                slice.settings.gridColumns,
+            sorted,
+            slice.settings.gridColumns.coerceIn(2, 6),
+        )
         // Every newly entering card bounces once: no time
         // guard, identical keys, one items() call.
         // One card definition for grid + list: exact
@@ -1110,8 +1105,15 @@ fun BrowseScreen(
             // actual visible+partial rects from layoutInfo
             // (header is index 0, cards offset by -1).
             LaunchedEffect(staggeredState, sorted, filters) {
+                // Distinct by visible index set: scroll
+                // frames with the same cards do no
+                // colour work at all.
                 snapshotFlow {
                     staggeredState.layoutInfo.visibleItemsInfo
+                        .map { it.index }
+                }.distinctUntilChanged().collect {
+                    val rects = staggeredState.layoutInfo
+                        .visibleItemsInfo
                         .filter { it.index > 0 }
                         .map {
                             com.neo.novastream.ui.colour
@@ -1123,7 +1125,6 @@ fun BrowseScreen(
                                     height = it.size.height,
                                 )
                         }
-                }.collect { rects ->
                     if (rects.isNotEmpty()) {
                         com.neo.novastream.ui.colour
                             .ColourEngine.updateVisibleWindow(

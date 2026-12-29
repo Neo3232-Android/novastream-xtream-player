@@ -1517,13 +1517,20 @@ internal fun SearchResultCard(
             artPalette = solvedPalette
         }
     }
-    // Window-first colour: no animation; solved
-    // overlap assignment paints first frame.
+    // First frame always coloured: solved
+    // assignment, assignment cache, or curated
+    // palette-v2 fallback. Never charcoal.
     val primary = artPalette?.primary
-        ?: Color.hsl(0f, 0f, 0.13f)
+        ?: com.neo.novastream.ui.CuratedFallbackPrimary
+    val panel = artPalette?.panel
     val artColors = if (artColour) {
-        remember(primary) {
-            FeaturedColorTool.titleCardColors(primary)
+        remember(primary, panel) {
+            if (panel != null) {
+                FeaturedColorTool
+                    .titleCardColorsForPanel(panel)
+            } else {
+                FeaturedColorTool.titleCardColors(primary)
+            }
         }
     } else {
         null
@@ -1593,6 +1600,20 @@ internal fun SearchResultCard(
                     { sampled, key ->
                         ColourEngine.submit(
                             key, sampled, colorIndex, 3,
+                            colorSession,
+                        ) { assigned ->
+                            if (artPalette != assigned) {
+                                artPalette = assigned
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+                onArtNoColour = if (artColour) {
+                    { key ->
+                        ColourEngine.submitUnknown(
+                            key, colorIndex, 3,
                             colorSession,
                         ) { assigned ->
                             if (artPalette != assigned) {

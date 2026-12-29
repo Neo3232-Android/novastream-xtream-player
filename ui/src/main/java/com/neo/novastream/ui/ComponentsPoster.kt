@@ -276,6 +276,10 @@ fun PosterImage(
     fallbackItem: StreamItem? = null,
     providerArtTrusted: Boolean = true,
     onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
+    // Grey/banned-only art is final: the engine
+    // freezes the curated fallback instead of
+    // waiting forever (charcoal chunk bug).
+    onArtNoColour: ((String) -> Unit)? = null,
 ) {
     val isLive = type == ContentType.LIVE || fitLogo
     var failedUrls by remember(url, title, fallbackItem) {
@@ -532,6 +536,15 @@ fun PosterImage(
                                         ),
                                     )
                                 }
+                                if (outcome.palette == null &&
+                                    outcome.genuineNoColour
+                                ) {
+                                    onArtNoColour?.invoke(
+                                        titleCardColorKey(
+                                            item, urlKey,
+                                        ),
+                                    )
+                                }
                             }
                         }
                     }
@@ -637,6 +650,7 @@ fun ArtImage(
     cropArt: Boolean = false,
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)? = null,
     onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
+    onArtNoColour: ((String) -> Unit)? = null,
     // Title cards: deliver persisted assigned colour
     // before bitmap sampling (instant/stable).
     artColorPersisted: Boolean = false,
@@ -674,6 +688,7 @@ fun ArtImage(
         cropAllArt = cropArt,
         onWideArtChanged = onWideArtChanged,
         onArtColor = onArtColor,
+        onArtNoColour = onArtNoColour,
         artColorPersisted = artColorPersisted,
     )
 }
@@ -727,6 +742,7 @@ private fun ArtDecisionImage(
     cropAllArt: Boolean,
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)?,
     onArtColor: ((FeaturedPalette, String) -> Unit)?,
+    onArtNoColour: ((String) -> Unit)? = null,
     artColorPersisted: Boolean = false,
 ) {
     val slot = live.slot
@@ -932,6 +948,12 @@ private fun ArtDecisionImage(
                                                 item, key,
                                             ),
                                         )
+                                    } else if (genuineNoColour) {
+                                        onArtNoColour?.invoke(
+                                            titleCardColorKey(
+                                                item, key,
+                                            ),
+                                        )
                                     }
                                 } finally {
                                     if (sampledColorInFlight[0] == key) {
@@ -986,6 +1008,12 @@ data class FeaturedPalette(
     val candidates: List<FeaturedColorCandidate> = listOf(
         FeaturedColorCandidate(primary, 1f),
     ),
+    /** Explicit rendered title-card panel colour
+     *  (Colour Engine curated fallback / derived /
+     *  lightness variant). Null = panel derives from
+     *  [primary] exactly as before; Featured hero
+     *  never sets it. */
+    val panel: Color? = null,
 )
 
 /** Persisted title-card colour key: title identity +
@@ -1260,7 +1288,9 @@ private fun precomputeTitleCardColor(
     // Same bounded 2-worker queue, background
     // priority: prefetch never competes with scroll
     // or visible sampling, no thread per poster.
-    ArtColorSamplingQueue.submitAsync(visible = false) {
+    ArtColorSamplingQueue.submitAsync(
+        visible = false, dedupeKey = key,
+    ) {
         val palette = runCatching {
             featuredArtColorLocked(decision.cacheKey, bitmap)
         }.getOrNull() ?: return@submitAsync

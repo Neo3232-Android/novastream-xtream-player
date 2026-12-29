@@ -245,11 +245,20 @@ fun ItemGridCard(
             artPalette = solvedPalette
         }
     }
+    // Peek always returns a coloured palette for
+    // Art Colour (solved, assignment cache, or the
+    // curated palette-v2 fallback): never charcoal.
     val primary = artPalette?.primary
-        ?: Color.hsl(0f, 0f, 0.13f)
+        ?: CuratedFallbackPrimary
+    val panel = artPalette?.panel
     val artColors = if (artColour) {
-        remember(primary) {
-            FeaturedColorTool.titleCardColors(primary)
+        remember(primary, panel) {
+            if (panel != null) {
+                FeaturedColorTool
+                    .titleCardColorsForPanel(panel)
+            } else {
+                FeaturedColorTool.titleCardColors(primary)
+            }
         }
     } else {
         null
@@ -274,6 +283,23 @@ fun ItemGridCard(
             { sampled, key ->
                 ColourEngine.submit(
                     key, sampled, effectiveColorIndex,
+                    gridColumns, colorSession,
+                ) { assigned ->
+                    if (artPalette != assigned) {
+                        artPalette = assigned
+                    }
+                }
+            }
+        } else {
+            null
+        }
+    // Grey/banned-only art: curated fallback freezes,
+    // neighbours never block, never charcoal.
+    val onArtNoColour: ((String) -> Unit)? =
+        if (artColour) {
+            { key ->
+                ColourEngine.submitUnknown(
+                    key, effectiveColorIndex,
                     gridColumns, colorSession,
                 ) { assigned ->
                     if (artPalette != assigned) {
@@ -371,6 +397,7 @@ fun ItemGridCard(
                         title = displayName,
                         modifier = Modifier.fillMaxWidth(),
                         onArtColor = onArtColor,
+                        onArtNoColour = onArtNoColour,
                         artColorPersisted = artColour,
                     )
                 } else {
@@ -383,6 +410,7 @@ fun ItemGridCard(
                         fallbackArt = !isLive,
                         fallbackItem = item,
                         onArtColor = onArtColor,
+                        onArtNoColour = onArtNoColour,
                         modifier = Modifier
                             .fillMaxWidth()
                             .then(

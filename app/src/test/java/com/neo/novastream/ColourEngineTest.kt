@@ -67,7 +67,6 @@ class ColourEngineTest {
         ColourCard(
             8, "Mermaids 1990",
             pool(216f, listOf(340f, 145f, 275f)),
-            genuineCharcoal = true,
         ),
     )
 
@@ -82,7 +81,6 @@ class ColourEngineTest {
         ColourCard(
             4, "Whispers",
             pool(195f, listOf(340f, 275f)),
-            genuineCharcoal = true,
         ),
         ColourCard(5, "American Dad", pool(0f, listOf(95f, 205f, 275f, 160f, 60f))),
         ColourCard(6, "Waladi", pool(315f, listOf(28f, 205f, 145f, 95f, 275f))),
@@ -166,7 +164,10 @@ class ColourEngineTest {
         val result = ColourSolver.solve(
             cards,
             spec = ColourPresets.visibleUnique()
-                .copy(derivedCompanions = false),
+                .copy(
+                    derivedCompanions = false,
+                    lightnessVariants = false,
+                ),
         )
         assertTrue(!result.ok)
         assertTrue(result.explanation.contains("RedOnly"))
@@ -191,14 +192,21 @@ class ColourEngineTest {
     }
 
     @Test fun presets() {
+        // Delta E law (OKLCH rebuild): touching
+        // >= 0.13, visible >= 0.10, aim 0.12.
         assertEquals(
-            30f,
+            0.13f,
             ColourPresets.visibleUnique()
-                .rules.visibleMinDist,
+                .rules.touchingMinDeltaE,
+        )
+        assertEquals(
+            0.10f,
+            ColourPresets.visibleUnique()
+                .rules.visibleMinDeltaE,
         )
         assertTrue(
             ColourPresets.featuredHarmony()
-                .rules.touchingMinDist < 60f,
+                .rules.touchingMinDeltaE < 0.13f,
         )
         assertEquals(
             "Neighbour Distinct",
@@ -368,10 +376,36 @@ class ColourEngineTest {
         )
     }
 
+    /** Delta E audit of committed palettes on the
+     *  rendered panel colour (explicit panel for
+     *  derived/variant/fallback spends). */
+    private fun auditPalettes(
+        cards: List<ColourCard>,
+        palettes: List<FeaturedPalette>,
+    ): List<String> {
+        val assignment = cards.sortedBy { it.index }
+            .mapIndexed { i, card ->
+                val palette = palettes[i]
+                card.index to ColourCandidate
+                    .panelCandidate(
+                        panel = palette.panel
+                            ?: com.neo.novastream.ui
+                                .FeaturedColorTool
+                                .titleCardPanelRepresentative(
+                                    palette.primary,
+                                ),
+                        weight = 1f,
+                    )
+            }.toMap()
+        return ColourAudit.auditAssignment(
+            cards, assignment,
+        )
+    }
+
     private fun submitWindow(
         cards: List<ColourCard>,
         session: String,
-    ): List<Float?> {
+    ): List<FeaturedPalette> {
         val solved = mutableMapOf<Int, FeaturedPalette>()
         // Shuffled trickle: sampling order must not
         // change the window assignment.
@@ -394,8 +428,7 @@ class ColourEngineTest {
         ColourEngine.flush(session)
         assertEquals(cards.size, solved.size)
         return cards.sortedBy { it.index }.map {
-            com.neo.novastream.ui.FeaturedColorTool
-                .renderedHueOf(solved[it.index]!!.primary)
+            solved[it.index]!!
         }
     }
 
@@ -404,31 +437,30 @@ class ColourEngineTest {
         // engine integration (real indices, window
         // solve) must audit zero TOUCHING violations.
         val movies = moviesWindow()
-        val movieHues = submitWindow(movies, "browse|VOD")
-        val movieAudit = ColourAudit.auditPanelHues(
-            movies.map { it.title }, movieHues,
-        )
+        val moviePalettes = submitWindow(movies, "browse|VOD")
+        val movieAudit = auditPalettes(movies, moviePalettes)
         assertTrue(
             movieAudit.toString(),
-            movieAudit.none { it.startsWith("TOUCHING") },
+            movieAudit.isEmpty(),
         )
         ColourEngine.clearForTest()
         val series = seriesWindow()
-        val seriesHues = submitWindow(series, "browse|SERIES")
-        val seriesAudit = ColourAudit.auditPanelHues(
-            series.map { it.title }, seriesHues,
-        )
+        val seriesPalettes =
+            submitWindow(series, "browse|SERIES")
+        val seriesAudit = auditPalettes(series, seriesPalettes)
         assertTrue(
             seriesAudit.toString(),
-            seriesAudit.none { it.startsWith("TOUCHING") },
+            seriesAudit.isEmpty(),
         )
     }
 
     @Test fun greedyPeekSimulationFailsOldPassesNew() {
         // Old v1.2.363 peek assigned+committed each
-        // card alone (index -1), so Only/Arabic both
-        // painted red. New peek returns null for every
-        // pool, then one window solve separates them.
+        // card alone, so Only/Arabic both painted red.
+        // New peek paints the curated fallback first
+        // frame (never charcoal, never a greedy pin),
+        // loads pools in the background, then one
+        // window solve separates them by Delta E.
         val series = seriesWindow()
         val pools = series.associate { card ->
             "SERIES|${card.title}" to (
@@ -462,31 +494,36 @@ class ColourEngineTest {
             }
         try {
             series.forEach { card ->
+                val peeked = ColourEngine.peekPersisted(
+                    "SERIES|${card.title}",
+                    "browse|SERIES", card.index, 3,
+                )
+                assertTrue(
+                    "first frame coloured, panel set",
+                    peeked.panel != null,
+                )
                 assertEquals(
                     null,
-                    ColourEngine.peekPersisted(
+                    ColourEngine.peek(
                         "SERIES|${card.title}",
-                        "browse|SERIES", card.index, 3,
+                        "browse|SERIES", card.index,
                     ),
                 )
             }
             assertTrue("peek persisted: $saves", saves.isEmpty())
+            // Background pool loads land, then flush.
+            Thread.sleep(500)
             ColourEngine.flush("browse|SERIES")
-            val hues = series.map { card ->
-                com.neo.novastream.ui.FeaturedColorTool
-                    .renderedHueOf(
-                        ColourEngine.peek(
-                            "SERIES|${card.title}",
-                            "browse|SERIES", card.index,
-                        )!!.primary,
-                    )
+            val palettes = series.map { card ->
+                ColourEngine.peek(
+                    "SERIES|${card.title}",
+                    "browse|SERIES", card.index,
+                )!!
             }
-            val audit = ColourAudit.auditPanelHues(
-                series.map { it.title }, hues,
-            )
+            val audit = auditPalettes(series, palettes)
             assertTrue(
                 audit.toString(),
-                audit.none { it.startsWith("TOUCHING") },
+                audit.isEmpty(),
             )
             // Persisted values are pools: primary field
             // is extraction primary, never chosen pin.
@@ -522,17 +559,17 @@ class ColourEngineTest {
     }
 
 
-    @Test fun currentScreenshotAuditCounts12And14() {
+    @Test fun currentScreenshotAuditCounts14And16() {
         val movies = ColourAudit.auditPanelHues(
             listOf("WWE","Cloud","Anbar","Sidi","Hourglass","Teri","Ritual","Ray","Nanny"),
             listOf(2f,175f,345f,325f,238f,277f,355f,243f,324f),
         )
-        assertEquals(movies.toString(), 12, movies.size)
+        assertEquals(movies.toString(), 14, movies.size)
         val series = ColourAudit.auditPanelHues(
             listOf("Only","Zaman","Flower","Esref","Whispers","American","Waladi","TrueLove","Kingmakers"),
             listOf(166f,3f,262f,229f,336f,0f,331f,7f,348f),
         )
-        assertEquals(series.toString(), 14, series.size)
+        assertEquals(series.toString(), 16, series.size)
     }
 
     @Test fun warmOnlyRealPoolsDerivedZeroTouching() {
@@ -564,7 +601,15 @@ class ColourEngineTest {
         )
         val derived = ColourSolver.solve(redPair)
         assertTrue(derived.violations.toString(), derived.ok)
-        assertEquals(1, derived.assignment.values.count { it.derived })
+        // One card keeps its red; the other spends a
+        // lightness variant (preferred) or a derived
+        // companion. Never both reds touching.
+        assertEquals(
+            1,
+            derived.assignment.values.count {
+                it.derived || it.variant
+            },
+        )
     }
 
     @Test fun geometryVariableHeightsNeighbourGraph() {
@@ -660,10 +705,8 @@ class ColourEngineTest {
         val cards = listOf(
             card(0, 355f), card(1, 220f), card(2, 340f),
         )
-        val hues = submitWindow(cards, "browse|VOD")
-        val audit = ColourAudit.auditPanelHues(
-            cards.map { it.title }, hues,
-        )
+        val palettes = submitWindow(cards, "browse|VOD")
+        val audit = auditPalettes(cards, palettes)
         assertTrue(
             audit.toString(),
             audit.none { it.startsWith("TOUCHING") },
@@ -671,11 +714,7 @@ class ColourEngineTest {
         assertTrue(
             ColourEngine.diagnostics.stage,
             ColourEngine.diagnostics.stage
-                .startsWith("strict-") ||
-                ColourEngine.diagnostics.stage
-                    .startsWith("relax-") ||
-                ColourEngine.diagnostics.stage
-                    .startsWith("failed-"),
+                .startsWith("deltae"),
         )
     }
 
@@ -717,22 +756,15 @@ class ColourEngineTest {
         // Romantic344 Emerald193 Discreet335 /
         // Alamo278 Rab201 Pompo134 /
         // Mozart108 Arabic354 American279.
-        // Audit = 7. Real-ish primary pools only
-        // (no invented secondaries); derived
-        // companions allowed by the approved
-        // architecture. Solver must reach zero
-        // touching and minimise visible repeats.
-        // NOTE: zero visible repeats at 30/27/24 is
-        // mathematically impossible for a full 3x3
-        // primary-only window: the centre touches
-        // all 8 neighbours (touching >=60, different
-        // family) and usable rendered hues have a
-        // 15..90 gap (warm renders plum, 58..98 is
-        // banned olive/yellow-green), so 9 hues
-        // pairwise >=24 cannot all sit >=60 from
-        // the centre. Proven by exhaustive search
-        // 2026-12-29. Real pools carry secondaries;
-        // relax ladder + best effort is the design.
+        // Critique-color audit (palette coherence:
+        // major): Romantic/Discreet plum pair and
+        // Alamo/American violet pair are Delta E
+        // about 0.02-0.03, Emerald/Rab teal pair
+        // about 0.04. Real-ish primary pools only
+        // (no invented secondaries); derived +
+        // lightness variants are always in the pool,
+        // so the Delta E law is feasible here: zero
+        // touching AND zero visible violations.
         val titles = listOf(
             "Romantic", "Emerald", "Discreet",
             "Alamo", "Rab", "Pompo",
@@ -743,9 +775,18 @@ class ColourEngineTest {
             278f, 201f, 134f,
             108f, 354f, 279f,
         )
-        assertEquals(
-            7,
-            ColourAudit.auditPanelHues(titles, hues).size,
+        val screenshotAudit =
+            ColourAudit.auditPanelHues(titles, hues)
+        assertTrue(
+            screenshotAudit.toString(),
+            screenshotAudit.size >= 6,
+        )
+        assertTrue(
+            screenshotAudit.toString(),
+            screenshotAudit.any {
+                it.contains("Romantic") &&
+                    it.contains("Discreet")
+            },
         )
         val cards = hues.mapIndexed { i, hue ->
             ColourCard(
@@ -759,20 +800,29 @@ class ColourEngineTest {
                 " obj=" + result.objective,
             0, result.objective.touching,
         )
-        assertTrue(
-            "visible=${result.objective.visibleRepeats}",
-            result.objective.visibleRepeats <= 3,
+        assertEquals(
+            result.violations.toString(),
+            0, result.objective.visibleRepeats,
         )
-        // Every non-derived spend is a real primary.
+        assertTrue(
+            "minDeltaE=${result.objective.minDeltaE}",
+            result.objective.minDeltaE >= 0.10f,
+        )
+        assertTrue(
+            "minTouching=${result.objective.minTouchingDeltaE}",
+            result.objective.minTouchingDeltaE >= 0.13f,
+        )
+        // Every extracted spend is a real primary.
         result.assignment.forEach { (index, cand) ->
-            if (!cand.derived) {
+            if (!cand.derived && !cand.variant) {
                 assertEquals(hues[index], cand.hue)
             }
         }
-        assertTrue(
+        assertEquals(
+            emptyList<String>(),
             ColourAudit.auditAssignment(
                 cards, result.assignment,
-            ).none { it.startsWith("TOUCHING") },
+            ),
         )
     }
 
@@ -973,10 +1023,10 @@ class ColourEngineTest {
         assertTrue(series.violations.toString(), series.ok)
         assertEquals(0, series.objective.touching)
         assertEquals(0, series.objective.visibleRepeats)
-        // Kotlin lexicographic objective minimises
-        // same-family before derived, so it may spend
-        // one extra derived vs the prototype to
-        // reduce same-family excess/close.
+        // Delta E objective: derived is minimised
+        // after the min-Delta E aim, variants before
+        // derived, so counts may differ from the
+        // hue-era prototype.
         assertTrue(
             "series derived=${series.objective.derived}",
             series.objective.derived <= 2,
@@ -984,25 +1034,43 @@ class ColourEngineTest {
     }
 
     @Test fun derivedPoolEvery15UsableHarmonyRanked() {
+        // Usable OKLCH circle every 15 degrees, two
+        // lightness levels; gold/lime band 60-135
+        // excluded, vivid orange allowed.
         val pool = ColourSolver.derivedCompanions(
             listOf(candidate(355f, 1f)),
         )
+        assertEquals(36, pool.size)
+        val hues = pool.map {
+            kotlin.math.round(it.panelLab.hue / 15f)
+                .toInt() * 15 % 360
+        }.toSet()
         assertEquals(
-            listOf(0f) + (105..345 step 15).map {
-                it.toFloat()
-            },
-            pool.map { it.hue }.sortedBy { it },
+            ((0..45 step 15) + (150..345 step 15))
+                .toSet(),
+            hues,
         )
         assertTrue(pool.all { it.derived })
-        // Harmony ranked: complement of 355 is 175,
-        // nearest usable 180/165 rank first.
-        assertTrue(
-            pool.first().hue.toString(),
-            pool.first().hue == 180f ||
-                pool.first().hue == 165f,
+        // Two lightness levels per hue.
+        assertEquals(
+            2,
+            pool.count {
+                kotlin.math.round(it.panelLab.hue / 15f)
+                    .toInt() * 15 % 360 == 180
+            },
         )
-        // No clamp: no invented 355/115 clamp targets
-        // beyond the usable every-15 set itself.
-        assertTrue(pool.none { it.hue == 355f })
+        // Harmony ranked: complement of the red
+        // primary panel ranks first (teal/azure).
+        val firstHue = pool.first().panelLab.hue
+        assertTrue(
+            "firstHue=$firstHue",
+            firstHue in 160f..230f,
+        )
+        // No brown/mustard/olive: no derived panel
+        // in the banned OKLCH band.
+        assertTrue(
+            pool.none { it.panelLab.hue in 55f..140f },
+        )
     }
+
 }

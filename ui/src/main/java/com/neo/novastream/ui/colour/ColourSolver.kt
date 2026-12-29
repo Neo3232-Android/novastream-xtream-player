@@ -3,38 +3,38 @@ package com.neo.novastream.ui.colour
 import kotlin.random.Random
 
 /**
- * Deterministic whole-window solver (port of the
- * proven Python prototype). Takes the FULL visible
- * window's candidate pools and finds the optimal
- * assignment under hard perceptual constraints, or
- * explains exactly why no valid assignment exists.
+ * Deterministic whole-window solver, OKLCH rebuild
+ * (Mohammed approved 2026-12-29). Takes the FULL
+ * window's candidate pools and finds the assignment
+ * under the Delta E law on rendered panel colours:
+ * touching >= 0.13, visible >= 0.10, aim 0.12.
+ * Objective lexicographic: zero touching
+ * violations, zero visible violations, max minimum
+ * Delta E (capped at aim), min derived, min
+ * variants, max extracted weight. If the law is
+ * infeasible with the pools at hand it maximises
+ * minimum Delta E lexicographically by violation
+ * cost and explains the clash; it never relaxes to
+ * hue-only rules.
  *
- * Why not greedy: greedy/async assignment in
- * sampling-completion order is what produced similar
- * neighbours and 2-reds-3-greens screens. Here the
- * input order is irrelevant — cards sort by grid
- * index, candidate order is deterministic, restarts
- * are seeded, and the budget counts search nodes,
- * never wall-clock. Same window, same colours,
- * however the posters trickled in.
+ * Candidate pool per card, always: extracted real
+ * poster colours, lightness variants of the top
+ * extracted hues (same hue, brighter panel), and
+ * derived harmony companions from the usable OKLCH
+ * circle every 15 degrees at two lightness levels
+ * (gold/lime band excluded; vivid orange allowed,
+ * brown/mustard/olive never). Unknown cards spend
+ * their curated position fallback unless that would
+ * break the law, in which case a derived escape is
+ * spent and counted.
  *
- * Search: MRV backtracking + forward checking +
- * penalty-aware branch-and-bound, with seeded greedy
- * restarts first for a feasible incumbent. Pairwise
- * compatibility is precomputed into flat tables; the
- * search does primitive lookups only, no allocation
- * in the hot loop (Android perf budget: window solve
- * inside a frame, off Main).
- *
- * Honest limit: with gold/yellow/lime banned, the
- * rendered hue circle has a gap, so a full 3x3
- * window is sometimes mathematically infeasible
- * under every hard rule at once. Then the solver
- * returns the best effort it can prove by search:
- * touching distinctness is protected first (similar
- * neighbours are what Mohammed sees), visible
- * repeats far apart are sacrificed first, and the
- * explanation names the clash.
+ * Search: seeded greedy restarts + MRV
+ * backtracking with forward checking and
+ * penalty-aware branch-and-bound over precomputed
+ * pairwise Delta E tables. Deterministic node
+ * budget, never wall-clock: same window, same
+ * colours, however posters trickled in. Runs off
+ * Main; scrolling never solves.
  */
 data class ColourResult(
     /** Grid index -> spent candidate. */
@@ -52,15 +52,13 @@ data class ColourResult(
 
 object ColourSolver {
 
-    // Derived pool depends only on primary hue;
-    // cache it across stages/chunks (background
-    // solve budget, no per-stage regeneration).
+    // Derived pool depends only on primary panel
+    // hue; cache across stages/chunks.
     private val derivedCache =
         java.util.concurrent.ConcurrentHashMap<
             Int, List<ColourCandidate>,
             >()
 
-    // Relation codes for the flat tables.
     private const val FAR = 0
     private const val VISIBLE = 1
     private const val TOUCHING = 2
@@ -72,17 +70,6 @@ object ColourSolver {
         pins: List<ColourPin> = emptyList(),
         rects: Map<Int, ColourRect> = emptyMap(),
     ): ColourResult {
-        // Derived companions are ALWAYS in the pool
-        // (v1.2.366). Search is two-phase for frame
-        // budget: extracted-only first (min derived =
-        // 0 is already optimal when it also has zero
-        // same-family excess/close), then the full
-        // derived pool only when it can improve the
-        // lexicographic objective (same-family is
-        // minimised before derived count) or when
-        // extracted colours are infeasible. The better
-        // objective wins; bounded search is flagged
-        // provenOptimal=false when it cannot prove.
         fun withObjective(result: ColourResult) =
             result.copy(
                 objective = colourObjective(
@@ -90,6 +77,15 @@ object ColourSolver {
                     columns, spec, rects, pins,
                 ),
             )
+        fun emptyObjective() = ColourObjective(
+            touching = Int.MAX_VALUE / 2,
+            visibleRepeats = Int.MAX_VALUE / 2,
+            minDeltaE = 0f,
+            minTouchingDeltaE = 0f,
+        )
+        // Phase 1: extracted + variants only. When it
+        // satisfies the law at the aim, derived count
+        // 0 is already lexicographically optimal.
         val extractedRaw = solveOnce(
             cards, columns,
             spec.copy(
@@ -101,77 +97,38 @@ object ColourSolver {
                 },
             ),
             pins, rects,
+            explainFailure = !spec.derivedCompanions,
         )
-        val extracted = if (extractedRaw.assignment.isEmpty() &&
+        val extracted = if (
+            extractedRaw.assignment.isEmpty() &&
             cards.isNotEmpty()
         ) {
-            extractedRaw.copy(
-                objective = ColourObjective(
-                    touching = Int.MAX_VALUE / 2,
-                    visibleRepeats = Int.MAX_VALUE / 2,
-                ),
-            )
+            extractedRaw.copy(objective = emptyObjective())
         } else {
             withObjective(extractedRaw)
         }
         if (!spec.derivedCompanions) return extracted
         if (extracted.ok &&
-            extracted.objective.sameFamilyExcess +
-            extracted.objective.sameFamilyClose == 0
+            extracted.objective.effectiveMinDeltaE >=
+            spec.rules.visibleAimDeltaE - 0.001f
         ) {
             return extracted
         }
+        // Phase 2: full derived pool. It wins only on
+        // a strictly better lexicographic objective,
+        // so derived is spent to satisfy the law or
+        // reach the aim, never for decoration.
         val derivedRaw = solveOnce(
-            cards, columns,
-            when {
-                extracted.ok -> spec.copy(nodeBudget = 800)
-                // Single visible window (<=9 cards)
-                // with extracted infeasible: full
-                // every-15 pool + larger budget.
-                // This is Mohammed's screenshot case;
-                // zero touching is the gate.
-                cards.size <= 9 -> spec.copy(
-                    derivedLimit = 18,
-                    nodeBudget = 12_000,
-                )
-                else -> spec
-            },
-            pins, rects,
-            explainFailure = !extracted.ok,
+            cards, columns, spec, pins, rects,
+            explainFailure = true,
         )
-        var derived = if (derivedRaw.assignment.isEmpty() &&
+        val derived = if (
+            derivedRaw.assignment.isEmpty() &&
             cards.isNotEmpty()
         ) {
-            derivedRaw.copy(
-                objective = ColourObjective(
-                    touching = Int.MAX_VALUE / 2,
-                    visibleRepeats = Int.MAX_VALUE / 2,
-                ),
-            )
+            derivedRaw.copy(objective = emptyObjective())
         } else {
             withObjective(derivedRaw)
-        }
-        if (derived.objective.touching > 0 &&
-            spec.derivedLimit < 18 &&
-            spec.allowWideRetry
-        ) {
-            // Rare hard chunk: spend the full
-            // every-15-degree pool with a larger
-            // deterministic budget (background solve,
-            // never scroll path).
-            val wide = withObjective(
-                solveOnce(
-                    cards, columns,
-                    spec.copy(
-                        derivedLimit = 18,
-                        nodeBudget = 12_000,
-                    ),
-                    pins, rects,
-                ),
-            )
-            if (wide.objective < derived.objective) {
-                derived = wide
-            }
         }
         return if (derived.objective < extracted.objective) {
             derived
@@ -179,7 +136,6 @@ object ColourSolver {
             extracted
         }
     }
-
     private fun solveOnce(
         cards: List<ColourCard>,
         columns: Int = 3,
@@ -300,7 +256,7 @@ object ColourSolver {
         // warm chain). Same seeds every run.
         val pickOpt = IntArray(maxOpts)
         val pickPen = FloatArray(maxOpts)
-        for (seed in 0 until if (spec.derivedCompanions) 24 else 160) {
+        for (seed in 0 until if (spec.derivedCompanions) 32 else 160) {
             val rng = Random(1234 + seed)
             val greedy = IntArray(n) { -1 }
             var gScore = 0f
@@ -333,15 +289,16 @@ object ColourSolver {
                 var bestValue = Float.NEGATIVE_INFINITY
                 for (k in 0 until pickCount) {
                     val a = pickOpt[k]
-                    val jitter = if (opts[pick][a].derived) {
-                        rng.nextFloat() * 1.2f
-                    } else {
-                        rng.nextFloat() * 0.55f
+                    val jitter = when {
+                        opts[pick][a].derived ||
+                            opts[pick][a].fallback ->
+                            rng.nextFloat() * 1.2f
+                        opts[pick][a].variant ->
+                            rng.nextFloat() * 0.8f
+                        else -> rng.nextFloat() * 0.55f
                     }
-                    // Greedy hunts feasibility first:
-                    // full same-family penalty would
-                    // push it into derived dead ends.
-                    // Exact search optimises the full
+                    // Greedy hunts feasibility first;
+                    // exact search optimises the full
                     // lexicographic score afterwards.
                     val value = opts[pick][a].scoreWeight -
                         minOf(pickPen[k], 1.5f) + jitter
@@ -480,7 +437,7 @@ object ColourSolver {
             val nodeLimit = if (bestAssign == null) {
                 spec.nodeBudget
             } else {
-                minOf(spec.nodeBudget, 80)
+                minOf(spec.nodeBudget, 400)
             }
             rec(0, 0f, nodeLimit)
         }
@@ -518,104 +475,205 @@ object ColourSolver {
         )
     }
 
-    /** Charcoal is NEVER a competing candidate for
-     *  colourful art (the grey-grid bug). It exists
-     *  only when the poster genuinely sampled
-     *  grey/B&W/snow, or the pool is empty. */
+    /**
+     * Options for one card. Extracted colours are
+     * Delta E-deduped (two poster groups whose
+     * rendered panels are within 0.03 are one spend);
+     * top extracted hues also offer a lightness
+     * variant; derived companions are always in the
+     * pool when the spec allows them. Unknown cards
+     * offer their curated fallback first and derived
+     * escapes after it. Charcoal is never an option
+     * for a title card (Classic style only).
+     */
     internal fun options(
         card: ColourCard,
         spec: ColourSpec = ColourPresets.visibleUnique(),
     ): List<ColourCandidate> {
-        val coloured = card.candidates.filter { it.hue != null }
-        // Solver spends at most 8 hue-distinct real
-        // groups; the persisted pool keeps top-12.
+        if (card.unknown) {
+            val fallback = card.candidates.firstOrNull()
+                ?: CuratedPalette.fallbackCandidate(
+                    card.index, 3,
+                )
+            if (!spec.derivedCompanions) {
+                return listOf(fallback)
+            }
+            val escapes = derivedSpend(
+                listOf(fallback), spec.derivedLimit,
+            ).map { it.copy(fallback = true, derived = false) }
+            return listOf(fallback) + escapes
+        }
+        val coloured = card.candidates.filter {
+            it.hue != null && !it.derived
+        }
         val extracted = mutableListOf<ColourCandidate>()
         for (cand in coloured.sortedByDescending {
             it.weight
         }) {
             if (extracted.any {
-                    hueDistance(it.hue!!, cand.hue!!) < 12f
+                    it.panelLab.deltaE(cand.panelLab) < 0.03f
                 }
             ) continue
             extracted += cand
-            if (extracted.size >= 8) break
+            if (extracted.size >= 6) break
         }
-        // Pool is every usable hue at 15-degree
-        // steps; solver spends the 12 harmony-best
-        // (complement/split/triadic/square/analogous
-        // spread) so chunk search stays in frame
-        // budget off Main.
-        val derived = if (spec.derivedCompanions &&
-            !card.genuineCharcoal && coloured.isNotEmpty()
-        ) derivedCompanions(coloured).take(spec.derivedLimit)
-        else emptyList()
-        val opts = if (card.genuineCharcoal ||
-            coloured.isEmpty()
-        ) {
-            extracted + ColourCandidate.CHARCOAL
+        if (extracted.isEmpty()) {
+            // No usable real colour: curated fallback
+            // shape, never charcoal.
+            val fallback = CuratedPalette
+                .fallbackCandidate(card.index, 3)
+            return options(
+                card.copy(
+                    candidates = listOf(fallback),
+                    unknown = true,
+                ),
+                spec,
+            )
+        }
+        val variants = if (spec.lightnessVariants) {
+            extracted.take(3).mapNotNull {
+                lightnessVariant(it)
+            }
         } else {
-            extracted + derived
+            emptyList()
         }
-        // Deterministic order: weight desc, hue asc.
-        return opts.sortedWith(
-            compareByDescending<ColourCandidate> { it.scoreWeight }
-                .thenBy { it.hue ?: 999f },
+        val derived = if (spec.derivedCompanions) {
+            derivedSpend(extracted, spec.derivedLimit)
+        } else {
+            emptyList()
+        }
+        return (extracted + variants + derived)
+            .sortedWith(
+                compareByDescending<ColourCandidate> {
+                    it.scoreWeight
+                }.thenBy { it.hue ?: 999f },
+            )
+    }
+
+    /**
+     * Same art hue, brighter rendered panel
+     * (OKLCH L + 0.16, chroma kept vivid). Dark
+     * maroon vs bright rose, deep teal vs bright
+     * cyan: lightness separation is real separation
+     * in Delta E and keeps the poster's hue identity
+     * instead of inventing a companion hue.
+     */
+    fun lightnessVariant(
+        candidate: ColourCandidate,
+    ): ColourCandidate? {
+        val lab = candidate.panelLab
+        val lifted = (lab.l + 0.16f).coerceAtMost(0.56f)
+        if (lifted - lab.l < 0.08f) return null
+        val panel = Oklch.color(
+            lifted,
+            maxOf(
+                lab.chroma * 1.15f,
+                Oklch.maxChroma(lifted, lab.hue) * 0.92f,
+            ),
+            lab.hue,
+        )
+        if (OkLab.of(panel).deltaE(lab) < 0.08f) {
+            return null
+        }
+        return ColourCandidate.panelCandidate(
+            panel = panel,
+            weight = candidate.weight * 0.9f,
+            variant = true,
         )
     }
 
-    /** Derived pool (v1.2.366): every usable
-     *  rendered hue at 15-degree steps, harmony
-     *  ranked against the strongest extracted hue,
-     *  never clamped into another hue. Usable =
-     *  rendered hue a title card can actually show:
-     *  warm art hues 10-58 render plum and 58-98 is
-     *  the banned olive/yellow-green band, so the
-     *  usable rendered set is 0 plus 105..345. */
+    /**
+     * Full derived pool: every usable OKLCH hue at
+     * 15-degree steps, two lightness levels,
+     * gamut-safe vivid panels. Usable excludes the
+     * gold/lime band (60-135: gold, yellow,
+     * yellow-green, lime at panel darkness read
+     * mustard/olive, banned by Mohammed); vivid
+     * orange (30/45) is allowed at high lightness
+     * only, never dark enough to read brown.
+     * Harmony-ranked against the strongest extracted
+     * panel hue: complement, split, triadic, square,
+     * analogous.
+     */
     fun derivedCompanions(
         coloured: List<ColourCandidate>,
     ): List<ColourCandidate> {
         val primary = coloured.maxByOrNull { it.weight }
             ?: return emptyList()
-        val base = primary.hue ?: return emptyList()
+        val base = primary.panelLab.hue
         derivedCache[base.toInt()]?.let { return it }
-        val usable = listOf(0f) +
-            (105..345 step 15).map { it.toFloat() }
-        // Harmony rank: complement, split-complement,
-        // triadic, square, then analogous neighbours.
+        val usable = (0..45 step 15).toList() +
+            (150..345 step 15).toList()
         val harmonyOffsets = listOf(
             180f, 150f, 210f, 120f, 240f, 90f, 270f,
             60f, 300f, 30f, 330f, 0f,
         )
-        // Precompute ranks once: a comparator that
-        // recomputes harmony per comparison was the
-        // hard-chunk frame-budget bottleneck.
         val ranks = FloatArray(usable.size) { idx ->
             var best = Float.POSITIVE_INFINITY
             for ((i, off) in harmonyOffsets.withIndex()) {
                 val target =
                     ((base + off) % 360f + 360f) % 360f
-                val rank = hueDistance(usable[idx], target) +
-                    i * 4f
+                val rank = Oklch.hueDistance(
+                    usable[idx].toFloat(), target,
+                ) + i * 4f
                 if (rank < best) best = rank
             }
             best
         }
-        val ranked = usable.indices
+        val rankedHues = usable.indices
             .sortedWith(
                 compareBy({ ranks[it] }, { usable[it] }),
             )
             .map { usable[it] }
-            .mapIndexed { rank, hue ->
-                ColourCandidate(
-                    color = androidx.compose.ui.graphics
-                        .Color.hsl(hue, 0.72f, 0.42f),
-                    weight = 0.02f - rank * 0.0005f,
-                    hue = hue,
+        val pool = mutableListOf<ColourCandidate>()
+        rankedHues.forEachIndexed { rank, hue ->
+            val levels = if (hue == 30 || hue == 45) {
+                listOf(0.48f, 0.56f)
+            } else {
+                listOf(0.36f, 0.52f)
+            }
+            for ((levelIndex, lightness) in
+                levels.withIndex()) {
+                pool += ColourCandidate.panelCandidate(
+                    panel = Oklch.vividPanel(
+                        hue.toFloat(), lightness,
+                    ),
+                    weight = 0.02f - rank * 0.0005f -
+                        levelIndex * 0.0002f,
                     derived = true,
                 )
             }
-        derivedCache[base.toInt()] = ranked
-        return ranked
+        }
+        derivedCache[base.toInt()] = pool
+        return pool
+    }
+
+    /** Derived options actually branched on: the
+     *  harmony-best hues, spread at least 30 degrees
+     *  apart so the subset still covers the circle,
+     *  both lightness levels each. */
+    private fun derivedSpend(
+        coloured: List<ColourCandidate>,
+        limit: Int,
+    ): List<ColourCandidate> {
+        val pool = derivedCompanions(coloured)
+        if (pool.size <= limit) return pool
+        val hues = mutableListOf<Float>()
+        for (cand in pool) {
+            val hue = cand.panelLab.hue
+            if (hues.all {
+                    Oklch.hueDistance(it, hue) >= 30f
+                }
+            ) {
+                hues += hue
+            }
+            if (hues.size * 2 >= limit) break
+        }
+        return pool.filter { cand ->
+            hues.any {
+                Oklch.hueDistance(it, cand.panelLab.hue) < 1f
+            }
+        }.take(limit)
     }
 
     private fun pairOk(
@@ -625,22 +683,17 @@ object ColourSolver {
         rules: ColourRules,
     ): Boolean {
         if (relation == FAR) return true
-        val ha = a.hue
-        val hb = b.hue
-        if (ha == null || hb == null) {
-            // Charcoal beside charcoal is a visible
-            // repeat; charcoal beside colour is fine.
-            return !(ha == null && hb == null)
+        val d = a.panelLab.deltaE(b.panelLab)
+        return if (relation == TOUCHING) {
+            d >= rules.touchingMinDeltaE
+        } else {
+            d >= rules.visibleMinDeltaE
         }
-        val d = hueDistance(ha, hb)
-        if (d < rules.visibleMinDist) return false
-        if (relation == TOUCHING) {
-            if (a.family == b.family) return false
-            if (d < rules.touchingMinDist) return false
-        }
-        return true
     }
 
+    /** Shaping penalty below the Delta E aims:
+     *  pushes the minimum distance up toward the
+     *  aim without ever outweighing a derived spend. */
     private fun pairPenalty(
         a: ColourCandidate,
         b: ColourCandidate,
@@ -648,35 +701,22 @@ object ColourSolver {
         rules: ColourRules,
     ): Float {
         if (relation == FAR) return 0f
-        val ha = a.hue ?: return 0f
-        val hb = b.hue ?: return 0f
-        val d = hueDistance(ha, hb)
-        var p = 0f
-        if (a.family == b.family) {
-            // Same-family visible is minimised BEFORE
-            // derived count: a close (<45) same-family
-            // pair costs more than one derived spend;
-            // a far same-family pair (cap-2 excess
-            // pressure) costs less than derived.
-            p += rules.sameFamilyVisiblePenalty *
-                if (d < 45f) 20f else 2.5f
+        val d = a.panelLab.deltaE(b.panelLab)
+        return if (relation == TOUCHING) {
+            val short = rules.touchingAimDeltaE - d
+            if (short > 0f) short * short * 60f else 0f
+        } else {
+            val short = rules.visibleAimDeltaE + 0.01f - d
+            if (short > 0f) short * short * 40f else 0f
         }
-        // Maximise minimum distance, last objective:
-        // small shaping only, never beats the terms
-        // above.
-        if (d < 60f) p += (60f - d) / 100f
-        if (relation == TOUCHING &&
-            d < rules.touchingPreferred
-        ) {
-            p += (rules.touchingPreferred - d) / 75f
-        }
-        return p
     }
 
-    /** Violation cost for best-effort search: touching
-     *  clashes cost far more than visible repeats, so
-     *  an infeasible window sacrifices far-apart
-     *  repeats before similar neighbours. */
+    /** Violation cost for best-effort search:
+     *  touching violations cost far more than
+     *  visible ones, and shortfall magnitude shapes
+     *  toward maximum minimum Delta E, so an
+     *  infeasible window sacrifices far-apart pairs
+     *  before similar neighbours. */
     private fun pairCost(
         a: ColourCandidate,
         b: ColourCandidate,
@@ -684,30 +724,27 @@ object ColourSolver {
         rules: ColourRules,
     ): Float {
         if (relation == FAR) return 0f
-        val ha = a.hue
-        val hb = b.hue
-        if (ha == null || hb == null) {
-            return if (ha == null && hb == null) {
-                if (relation == TOUCHING) 10000f else 1000f
-            } else {
-                0f
-            }
-        }
-        val d = hueDistance(ha, hb)
+        val d = a.panelLab.deltaE(b.panelLab)
         var cost = 0f
         if (relation == TOUCHING) {
-            if (a.family == b.family) cost += 10000f
-            if (d < rules.touchingMinDist) {
-                cost += 4000f +
-                    (rules.touchingMinDist - d) * 10f
+            val short = rules.touchingMinDeltaE - d
+            if (short > 0f) {
+                cost += 10000f + short * 20000f
             }
-        }
-        if (d < rules.visibleMinDist) {
-            cost += 1000f +
-                (rules.visibleMinDist - d) * 5f
-        }
-        if (a.family == b.family && d < 45f) {
-            cost += 100f
+            val aimShort = rules.touchingAimDeltaE - d
+            if (aimShort > 0f) {
+                cost += aimShort * aimShort * 800f
+            }
+        } else {
+            val short = rules.visibleMinDeltaE - d
+            if (short > 0f) {
+                cost += 1000f + short * 8000f
+            }
+            val aimShort =
+                rules.visibleAimDeltaE + 0.01f - d
+            if (aimShort > 0f) {
+                cost += aimShort * aimShort * 400f
+            }
         }
         return cost
     }
@@ -872,13 +909,13 @@ object ColourSolver {
             cards, assignment, columns, spec, rects,
         )
         val single = cards.indices.filter { i ->
-            opts[i].map { it.family }.toSet().size == 1 &&
-                opts[i].first().hue != null
+            opts[i].none { it.derived || it.fallback } &&
+                opts[i].size <= 2
         }.map { cards[it].title }
         val explanation = buildString {
             append(
-                "No assignment satisfies every hard " +
-                    "constraint with these candidate pools. ",
+                "No assignment satisfies the Delta E law " +
+                    "with these candidate pools. ",
             )
             append(
                 "Best effort protects touching neighbours " +
@@ -887,8 +924,8 @@ object ColourSolver {
             )
             if (single.isNotEmpty()) {
                 append(
-                    "Cards whose poster offers only one " +
-                        "colour family: " +
+                    "Cards whose poster offers a narrow " +
+                        "candidate pool: " +
                         single.joinToString(", ") +
                         ". Widen their candidate pool " +
                         "(secondary/tertiary poster colours) " +

@@ -3,35 +3,38 @@ package com.neo.novastream.ui.colour
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.ui.FeaturedColorCandidate
 import com.neo.novastream.ui.FeaturedColorTool
+import com.neo.novastream.ui.FeaturedPalette
 import kotlin.math.abs
 
 /**
- * Title Card Colour Engine (Mohammed approved
- * 2026-12-29) — pure core, mirroring the glow
- * EffectsEngine layout (ui/effects/EffectSpec.kt):
- * spec + presets + perceptual families here, solver,
- * extraction, engine and audit beside it.
+ * Title Card Colour Engine, OKLCH rebuild
+ * (Mohammed approved 2026-12-29 after v1.2.366
+ * Movies charcoal / Series repeats / scroll lag).
  *
- * Built after hand-rolled title-card colouring kept
- * failing on the GT 6 (similar neighbours, 2 reds +
- * 3 greens on one screen, charcoal takeover, sudden
- * colouring). The engine owns the hard parts once;
- * every grid reuses a preset instead of copy-pasted
- * assignment logic. Prototype proven first in
- * agent-power/title-card-colour-solver (11/11 tests);
- * this is the same algorithm in Kotlin.
+ * The law is perceptual: Delta E in OKLab on the
+ * RENDERED panel colour. Touching cards (diagonals
+ * included) must be Delta E >= 0.13 apart, any two
+ * cards visible together >= 0.10 (aim 0.12). HSL hue
+ * gaps are not the law: plum beside maroon is about
+ * 0.02-0.05 Delta E and two blues 30 hue-degrees
+ * apart about 0.05-0.09 at panel darkness, which is
+ * why the old cap-2/family + hue>=30 rules kept
+ * shipping repeats Mohammed could see.
  *
- * All hues here are RENDERED panel hues
- * (FeaturedColorTool.renderedHueOf): warm art renders
- * a deep plum panel, so plum is what neighbours are
- * judged against — never the raw art hue.
+ * Critique-color audit of the failing screens
+ * (palette coherence: major issue): close pairs
+ * named with measured Delta E in ColourEngineTest
+ * (Romantic/Discreet plum pair, Alamo/American
+ * violet pair, Emerald/Rab teal pair, Only/Zaman/
+ * American/Waladi/TrueLove/Kingmakers warm chain).
+ * Palette v2 (curated families below) measures min
+ * visible Delta E about 0.13 / touching about 0.15;
+ * the old preview's closest pairs were 0.036-0.052.
  */
 
-/** Perceptual mega-families: what Mohammed's eye
- *  reads as "the same colour again", wider than raw
- *  hue buckets. Warm plum/rose/red/orange is ONE
- *  family (plum beside red is a repeat), and
- *  green/teal/cyan is ONE family. */
+/** Perceptual mega-families, kept for diagnostics
+ *  and extraction quotas only. They are no longer a
+ *  solver constraint: Delta E is. */
 enum class MegaFamily {
     WARM, GOLD, GREEN, BLUE, VIOLET, CHARCOAL,
 }
@@ -53,138 +56,194 @@ fun hueDistance(a: Float, b: Float): Float {
     return minOf(d, 360f - d)
 }
 
-/** One real poster colour the solver may spend.
- *  [hue] is the rendered panel hue; null = charcoal,
- *  which exists only for genuine grey/B&W/snow art
- *  and never competes for colourful posters. */
+/**
+ * One colour the solver may spend.
+ *
+ * [color] is the art/primary colour; [panelColor]
+ * is the representative RENDERED panel colour the
+ * Delta E law judges. Extracted candidates derive
+ * it from titleCardColors (warm art -> plum panel);
+ * derived, lightness-variant and curated-fallback
+ * candidates carry it explicitly so a vivid orange
+ * panel really renders orange.
+ *
+ * Kinds, in preference order: extracted (real
+ * poster colour) > [variant] (same art hue, panel
+ * lightness lifted: dark maroon vs bright rose are
+ * visibly different cards) > [derived] (harmony
+ * companion from the usable OKLCH circle) >
+ * [fallback] escape (only spent for an unknown card
+ * when its curated position colour would itself
+ * break the Delta E law against a neighbour).
+ */
 data class ColourCandidate(
     val color: Color,
     val weight: Float,
     val hue: Float? = FeaturedColorTool.renderedHueOf(color),
-    /** Derived companion harmony (Mohammed approved
-     * 2026-12-29): deterministic from primary hue,
-     * labelled, low weight, spent only when extracted
-     * candidates cannot satisfy constraints. */
     val derived: Boolean = false,
+    val variant: Boolean = false,
+    val fallback: Boolean = false,
+    val panelColor: Color? = null,
 ) {
+    /** Representative rendered panel colour. */
+    val panel: Color
+        get() = panelColor
+            ?: FeaturedColorTool
+                .titleCardPanelRepresentative(color)
+
+    /** Cached OKLab of [panel] for the solver's
+     *  pairwise tables. */
+    val panelLab: OkLab by lazy { OkLab.of(panel) }
+
     val family: MegaFamily get() = megaFamily(hue)
-    /** Lexicographic score weight: one derived spend
-     *  costs more than any extracted-weight gain, so
-     *  derived count is minimised before extracted
-     *  weight is maximised. */
+
+    /** Scalar search weight: one derived spend costs
+     *  more than any extracted-weight or shaping
+     *  gain, a variant less than a derived, and
+     *  abandoning the curated fallback most of all.
+     *  The lexicographic objective, not this scalar,
+     *  decides between finished assignments. */
     val scoreWeight: Float
-        get() = weight - if (derived) 20f else 0f
+        get() = weight - when {
+            fallback -> 60f
+            derived -> 20f
+            variant -> 6f
+            else -> 0f
+        }
 
     companion object {
         fun of(candidate: FeaturedColorCandidate) =
             ColourCandidate(candidate.color, candidate.weight)
 
-        val CHARCOAL = ColourCandidate(
-            Color.hsl(0f, 0f, 0.13f), weight = 0.01f, hue = null,
-        )
+        /** Explicit-panel candidate (derived /
+         *  variant / fallback): [panel] is both the
+         *  judged colour and the painted panel. */
+        fun panelCandidate(
+            panel: Color,
+            weight: Float,
+            derived: Boolean = false,
+            variant: Boolean = false,
+            fallback: Boolean = false,
+        ): ColourCandidate {
+            val lab = OkLab.of(panel)
+            return ColourCandidate(
+                color = panel,
+                weight = weight,
+                hue = lab.hue,
+                derived = derived,
+                variant = variant,
+                fallback = fallback,
+                panelColor = panel,
+            )
+        }
     }
 }
 
 /** One card in a solve window: grid [index], display
- *  [title] for explanations, and its real candidate
- *  pool (secondary/tertiary poster colours kept). */
+ *  [title] for explanations, and its candidate pool.
+ *  [unknown] = grey/missing/unsampled art: the pool
+ *  is the curated position fallback plus derived
+ *  escapes, never charcoal. */
 data class ColourCard(
     val index: Int,
     val title: String,
     val candidates: List<ColourCandidate>,
-    val genuineCharcoal: Boolean = false,
+    val unknown: Boolean = false,
 )
 
-/** A card already shown on screen: its colour is
- *  pinned and never recolours; unshown cards solve
- *  around it. */
+/** A card already committed on screen: its colour
+ *  is pinned and never recolours; unshown cards
+ *  solve around it. */
 data class ColourPin(
     val index: Int,
     val candidate: ColourCandidate,
 )
 
-/** Hard + soft distance rules for one preset. */
+/** Hard Delta E law + soft aims for one preset. */
 data class ColourRules(
-    /** Any two coloured cards visible together. */
-    val visibleMinDist: Float = 30f,
     /** Touching cards, diagonals included. */
-    val touchingMinDist: Float = 60f,
-    /** Soft penalty below this touching distance. */
-    val touchingPreferred: Float = 75f,
-    /** Soft penalty for same mega-family visible. */
-    val sameFamilyVisiblePenalty: Float = 0.35f,
+    val touchingMinDeltaE: Float = 0.13f,
+    /** Any two cards visible together. */
+    val visibleMinDeltaE: Float = 0.10f,
+    /** Soft aim for the minimum visible Delta E. */
+    val visibleAimDeltaE: Float = 0.12f,
+    /** Soft aim for touching Delta E. */
+    val touchingAimDeltaE: Float = 0.16f,
 )
 
 /** One named engine configuration. */
 data class ColourSpec(
     val name: String,
     val rules: ColourRules,
-    val poolSize: Int = 12,
     /** Deterministic search budget: node count, never
      *  wall-clock, so the same window always solves
      *  to the same assignment. */
-    val nodeBudget: Int = 3_000,
-    val prefetchRows: Int = 2,
-    /** Bounded sampling concurrency (no stutter). */
-    val workers: Int = 2,
+    val nodeBudget: Int = 6_000,
     val derivedCompanions: Boolean = true,
-    /** Harmony-best derived hues the solver may
-     *  spend from the every-15-degree pool. */
-    val derivedLimit: Int = 12,
-    /** Full-pool wide retry only on the last relax
-     *  stage, never per stage (frame budget). */
-    val allowWideRetry: Boolean = false,
+    val lightnessVariants: Boolean = true,
+    /** Derived options spent per card from the full
+     *  every-15-degree circle (harmony-ranked,
+     *  hue-spread). The full pool is always built;
+     *  this bounds search branching. */
+    val derivedLimit: Int = 14,
     /** Best-effort failure search seeds; 0 = default
-     *  by phase. Extracted phase uses fewer: its
-     *  best-effort objective is only a comparison
-     *  baseline for the derived phase. */
+     *  by phase. */
     val failureSeeds: Int = 0,
 )
 
-/** Versioned once-for-all rules (v1.2.366): bump
- *  when objective/rules change so assignment cache
- *  entries from older rules are never read. */
-const val COLOUR_RULES_VERSION = 2
-/** Versioned real candidate pools: |c10. Older
- *  |c6-|c9 entries are ignored and re-extracted. */
+/** Bump when objective/rules change so assignment
+ *  cache entries from older rules are never read.
+ *  v3 = OKLCH Delta E law (v1.2.368). */
+const val COLOUR_RULES_VERSION = 3
+
+/** Versioned real candidate pools: |c10. Pools are
+ *  still valid under the Delta E law; only
+ *  assignments changed. */
 const val COLOUR_POOL_VERSION = 10
 const val COLOUR_CHUNK_SIZE = 12
 
 /**
  * Lexicographic objective (Mohammed approved
  * 2026-12-29), minimised in this exact order:
- * touching violations, visible repeats,
- * same-family visible excess (cap 2 per family,
- * same-family pairs closer than 45 degrees),
- * derived count, then maximised extracted weight
- * and minimum visible hue distance.
+ * touching Delta E violations, visible Delta E
+ * violations, then maximised minimum visible Delta E
+ * (capped at the 0.12 aim and bucketed to 0.01, so
+ * once the aim is met extra spread never outranks
+ * keeping real poster colours), minimised derived
+ * count, minimised variant count, maximised
+ * extracted weight.
  */
 data class ColourObjective(
     val touching: Int = 0,
     val visibleRepeats: Int = 0,
-    val sameFamilyExcess: Int = 0,
-    val sameFamilyClose: Int = 0,
+    val minDeltaE: Float = 1f,
+    val minTouchingDeltaE: Float = 1f,
     val derived: Int = 0,
+    val variants: Int = 0,
+    val fallbacks: Int = 0,
     val extractedWeight: Float = 0f,
-    val minDistance: Float = 180f,
 ) : Comparable<ColourObjective> {
+    /** Capped + bucketed min Delta E for comparison. */
+    val effectiveMinDeltaE: Float
+        get() = (minOf(minDeltaE, 0.12f) * 100f)
+            .toInt() / 100f
+
     override fun compareTo(other: ColourObjective): Int {
         var c = touching.compareTo(other.touching)
         if (c != 0) return c
         c = visibleRepeats.compareTo(other.visibleRepeats)
         if (c != 0) return c
-        c = (sameFamilyExcess + sameFamilyClose)
-            .compareTo(
-                other.sameFamilyExcess +
-                    other.sameFamilyClose,
-            )
+        c = other.effectiveMinDeltaE
+            .compareTo(effectiveMinDeltaE)
         if (c != 0) return c
         c = derived.compareTo(other.derived)
         if (c != 0) return c
-        c = other.extractedWeight
-            .compareTo(extractedWeight)
+        c = variants.compareTo(other.variants)
         if (c != 0) return c
-        return other.minDistance.compareTo(minDistance)
+        c = fallbacks.compareTo(other.fallbacks)
+        if (c != 0) return c
+        return other.extractedWeight
+            .compareTo(extractedWeight)
     }
 }
 
@@ -199,16 +258,8 @@ fun colourObjective(
     val sorted = cards.sortedBy { it.index }
     var touching = 0
     var visible = 0
-    var close = 0
-    var minDist = 180f
-    val familyCounts = mutableMapOf<MegaFamily, Int>()
-    for (card in sorted) {
-        val cand = assignment[card.index] ?: continue
-        if (cand.hue != null) {
-            familyCounts[cand.family] =
-                (familyCounts[cand.family] ?: 0) + 1
-        }
-    }
+    var minDeltaE = 1f
+    var minTouching = 1f
     fun pair(
         aIndex: Int, a: ColourCandidate,
         bIndex: Int, b: ColourCandidate,
@@ -217,29 +268,16 @@ fun colourObjective(
             aIndex, bIndex, columns, rects,
         )
         if (rel == ColourRelation.FAR) return
-        val ha = a.hue
-        val hb = b.hue
-        if (ha == null || hb == null) {
-            if (ha == null && hb == null) {
-                if (rel == ColourRelation.TOUCHING) {
-                    touching++
-                } else {
-                    visible++
-                }
+        val d = a.panelLab.deltaE(b.panelLab)
+        if (d < minDeltaE) minDeltaE = d
+        if (rel == ColourRelation.TOUCHING) {
+            if (d < minTouching) minTouching = d
+            if (d < spec.rules.touchingMinDeltaE) {
+                touching++
             }
-            return
-        }
-        val d = hueDistance(ha, hb)
-        if (d < minDist) minDist = d
-        if (rel == ColourRelation.TOUCHING &&
-            (a.family == b.family ||
-                d < spec.rules.touchingMinDist)
-        ) {
-            touching++
-        } else if (d < spec.rules.visibleMinDist) {
+        } else if (d < spec.rules.visibleMinDeltaE) {
             visible++
         }
-        if (a.family == b.family && d < 45f) close++
     }
     for (i in sorted.indices) {
         val a = assignment[sorted[i].index] ?: continue
@@ -255,21 +293,20 @@ fun colourObjective(
     return ColourObjective(
         touching = touching,
         visibleRepeats = visible,
-        sameFamilyExcess = familyCounts.values
-            .sumOf { maxOf(0, it - 2) },
-        sameFamilyClose = close,
+        minDeltaE = minDeltaE,
+        minTouchingDeltaE = minTouching,
         derived = assignment.values.count { it.derived },
+        variants = assignment.values.count { it.variant },
+        fallbacks = assignment.values.count { it.fallback },
         extractedWeight = assignment.values
-            .filter { !it.derived }
+            .filter { !it.derived && !it.variant && !it.fallback }
             .sumOf { it.weight.toDouble() }.toFloat(),
-        minDistance = minDist,
     )
 }
 
-/** Stable FNV-1a 64 hash, hex. Fingerprints and
- *  pool hashes must not depend on JVM identity
- *  hash seeds: same list, same fingerprint,
- *  across process restarts. */
+/** Stable FNV-1a 64 hash, hex. Fingerprints must
+ *  not depend on JVM identity hash seeds: same
+ *  list, same fingerprint, across restarts. */
 fun colourHash(text: String): String {
     var hash = -3750763034362895579L
     for (ch in text) {
@@ -280,23 +317,57 @@ fun colourHash(text: String): String {
         .padStart(16, '0')
 }
 
+/** Incremental FNV-1a over list parts: no O(catalog)
+ *  string join, ever. Callers run it off Main. */
+fun colourFingerprint(
+    session: String,
+    columns: Int,
+    catalogGeneration: Int,
+    identities: List<String>,
+): String {
+    var hash = -3750763034362895579L
+    fun mix(text: String) {
+        for (ch in text) {
+            hash = hash xor ch.code.toLong()
+            hash *= 1099511628211L
+        }
+        hash = hash xor 0x2cL
+        hash *= 1099511628211L
+    }
+    mix(session)
+    mix(columns.toString())
+    mix(catalogGeneration.toString())
+    mix("r$COLOUR_RULES_VERSION")
+    mix("c$COLOUR_POOL_VERSION")
+    mix(identities.size.toString())
+    for (identity in identities) mix(identity)
+    return java.lang.Long.toUnsignedString(hash, 16)
+        .padStart(16, '0')
+}
+
 object ColourPresets {
-    /** Default title cards: no repeat family visible,
-     *  touching cards always distinct. */
+    /** Default title cards: the Delta E law. */
     fun visibleUnique() = ColourSpec(
-        "Visible Unique", ColourRules(30f, 60f, 75f, 1.2f),
+        "Visible Unique", ColourRules(),
     )
 
-    /** Calmer surfaces (Home rows): touching distinct,
-     *  visible repeats allowed far apart in the row. */
+    /** Home rows: same hard law (a repeat in a row
+     *  is still a repeat), slightly calmer aim. */
     fun neighbourDistinct() = ColourSpec(
-        "Neighbour Distinct", ColourRules(18f, 60f, 75f, 0.15f),
+        "Neighbour Distinct",
+        ColourRules(visibleAimDeltaE = 0.11f),
     )
 
-    /** Featured hero: art colour leads, neighbours
-     *  only softly separated. Featured glow unchanged. */
+    /** Featured hero: extraction untouched, no
+     *  derived companions. Featured glow unchanged. */
     fun featuredHarmony() = ColourSpec(
-        "Featured Harmony", ColourRules(12f, 45f, 60f, 0.05f),
+        "Featured Harmony",
+        ColourRules(
+            touchingMinDeltaE = 0.08f,
+            visibleMinDeltaE = 0.05f,
+            visibleAimDeltaE = 0.08f,
+            touchingAimDeltaE = 0.10f,
+        ),
         derivedCompanions = false,
     )
 
@@ -373,8 +444,149 @@ fun geometryRelation(
     else ColourRelation.VISIBLE
 }
 
-fun relationKey(a: Int, b: Int): Long {
-    val lo = minOf(a, b).toLong()
-    val hi = maxOf(a, b).toLong()
-    return (lo shl 32) or (hi and 0xffffffffL)
+/**
+ * Curated palette v2 (Mohammed approved preview
+ * 2026-12-29): 9 OKLCH families with per-family
+ * lightness, measured min visible Delta E about
+ * 0.13 and touching about 0.15 in the pattern grid.
+ * Chroma is gamut-safe vivid (92% of max).
+ */
+data class CuratedFamily(
+    val name: String,
+    val hue: Float,
+    val lightness: Float,
+) {
+    val panel: Color by lazy {
+        Oklch.vividPanel(hue, lightness)
+    }
+
+    /** Lightness-flipped repeat (next 3-row block /
+     *  columns 4-6): same family, mirrored L. */
+    val flippedPanel: Color by lazy {
+        Oklch.vividPanel(hue, 0.88f - lightness)
+    }
+}
+
+object CuratedPalette {
+    val CRIMSON = CuratedFamily("Crimson", 15f, 0.38f)
+    val ORANGE = CuratedFamily("Orange", 40f, 0.50f)
+    val EMERALD = CuratedFamily("Emerald", 150f, 0.54f)
+    val TEAL = CuratedFamily("Teal", 185f, 0.34f)
+    val AZURE = CuratedFamily("Azure", 215f, 0.54f)
+    val BLUE = CuratedFamily("Blue", 250f, 0.42f)
+    val VIOLET = CuratedFamily("Violet", 280f, 0.46f)
+    val MAGENTA = CuratedFamily("Magenta", 315f, 0.46f)
+    val ROSE = CuratedFamily("Rose", 345f, 0.54f)
+
+    val families = listOf(
+        CRIMSON, ORANGE, EMERALD, TEAL, AZURE,
+        BLUE, VIOLET, MAGENTA, ROSE,
+    )
+
+    /** Approved pattern grid:
+     *  Teal Azure Orange / Crimson Violet Magenta /
+     *  Rose Blue Emerald, repeating every 3 rows
+     *  with lightness flipped. */
+    private val pattern = listOf(
+        TEAL, AZURE, ORANGE,
+        CRIMSON, VIOLET, MAGENTA,
+        ROSE, BLUE, EMERALD,
+    )
+
+    /**
+     * Instant fallback panel for a grid position:
+     * unknown/grey/missing/unsampled cards paint this
+     * on the first frame, never charcoal. Series
+     * lists rotate the pattern by one row (+3).
+     * Columns 1-6 extend by column modulo 3 with a
+     * lightness flip past column 3; Home rows
+     * (columns >= 32) walk the pattern in sequence.
+     * The pattern alone cannot hold the visible law
+     * across a 3-row repeat (9 families, 12 visible
+     * cards), so the chunk solver keeps this colour
+     * unless it would break Delta E against a
+     * neighbour, and known cards solve around it.
+     */
+    fun fallbackPanel(
+        index: Int,
+        columns: Int,
+        series: Boolean = false,
+    ): Color {
+        if (index < 0) return TEAL.panel
+        val row: Int
+        val col: Int
+        if (columns >= 32) {
+            row = index / 3
+            col = index % 3
+        } else {
+            val cols = columns.coerceIn(1, 6)
+            row = index / cols
+            col = index % cols
+        }
+        val patternRow = (row + if (series) 1 else 0) % 3
+        val family = pattern[patternRow * 3 + col % 3]
+        val flipped = ((row / 3) + (col / 3)) % 2 == 1
+        return if (flipped) {
+            family.flippedPanel
+        } else {
+            family.panel
+        }
+    }
+
+    /** Fallback candidate for the solver: spent
+     *  unless it breaks the Delta E law. */
+    fun fallbackCandidate(
+        index: Int,
+        columns: Int,
+        series: Boolean = false,
+    ): ColourCandidate = ColourCandidate.panelCandidate(
+        panel = fallbackPanel(index, columns, series),
+        weight = 0.9f,
+    )
+
+    private val paletteCache =
+        java.util.concurrent.ConcurrentHashMap<Color, FeaturedPalette>()
+
+    /** Instant first-frame palette for a position.
+     *  Cached instances: peek allocates nothing. */
+    fun fallbackPalette(
+        index: Int,
+        columns: Int,
+        series: Boolean = false,
+    ): FeaturedPalette {
+        val panel = fallbackPanel(index, columns, series)
+        return paletteCache.getOrPut(panel) {
+            FeaturedPalette(
+                primary = panel,
+                secondary = null,
+                candidates = listOf(
+                    FeaturedColorCandidate(panel, 0.9f),
+                ),
+                panel = panel,
+            )
+        }
+    }
+
+    /** Position unknown (index -1 surfaces): stable
+     *  family from the identity hash, still coloured,
+     *  still never charcoal. */
+    fun fallbackPaletteForIdentity(
+        identity: String,
+    ): FeaturedPalette {
+        val family = families[
+            (colourHash(identity).hashCode()
+                .let { if (it < 0) -it else it }) %
+                families.size
+        ]
+        return paletteCache.getOrPut(family.panel) {
+            FeaturedPalette(
+                primary = family.panel,
+                secondary = null,
+                candidates = listOf(
+                    FeaturedColorCandidate(family.panel, 0.9f),
+                ),
+                panel = family.panel,
+            )
+        }
+    }
 }
