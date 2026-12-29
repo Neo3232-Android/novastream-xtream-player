@@ -15,17 +15,42 @@ object TitleCardColors {
 
     const val MAX_ENTRIES = 5_000
 
+    // Identity -> key index for synchronous first-paint
+    // peek (v6): cards must paint exact colour on the
+    // first frame, never neutral then colour. Only
+    // current-version (|c6) entries are indexed; v5
+    // charcoal entries are ignored.
+    private val byIdentity =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun index(key: String) {
+        if (!key.endsWith("|c6")) return
+        val identity = key.split('|').take(2)
+            .joinToString("|")
+        byIdentity[identity] = key
+    }
+
+    fun forIdentity(
+        identity: String,
+    ): Pair<String, String>? {
+        val key = byIdentity[identity] ?: return null
+        val value = resolved[key] ?: return null
+        return key to value
+    }
+
     fun loadCached(cached: Map<String, String>) {
         val incoming = cached.filterKeys { it !in resolved }
         if (incoming.isEmpty()) return
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
+        incoming.keys.forEach { index(it) }
         trimToCap()
     }
 
     fun save(key: String, value: String) {
         if (resolved[key] == value) return
         resolved[key] = value
+        index(key)
         trimToCap()
         persist?.invoke()
     }
@@ -39,5 +64,10 @@ object TitleCardColors {
             .withMutableSnapshot {
                 evict.forEach { resolved.remove(it) }
             }
+        evict.forEach { key ->
+            val identity = key.split('|').take(2)
+                .joinToString("|")
+            byIdentity.remove(identity, key)
+        }
     }
 }

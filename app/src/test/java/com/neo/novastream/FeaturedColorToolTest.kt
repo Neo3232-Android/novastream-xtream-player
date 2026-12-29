@@ -1,4 +1,5 @@
 package com.neo.novastream
+// v6: 0.30 charcoal candidate removed from title-card assignment; guard below unchanged.
 
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.ui.FeaturedColorCandidate

@@ -109,6 +109,11 @@ object DataUiBridge : UiDataBridge {
     override fun titleCardColor(key: String): String? =
         TitleCardColors.resolved[key]
 
+    override fun titleCardColorForIdentity(
+        identity: String,
+    ): Pair<String, String>? =
+        TitleCardColors.forIdentity(identity)
+
     override fun saveTitleCardColor(
         key: String,
         value: String,

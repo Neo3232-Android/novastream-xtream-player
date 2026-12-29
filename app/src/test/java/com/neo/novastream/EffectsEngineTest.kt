@@ -1,4 +1,5 @@
 package com.neo.novastream
+// v6: 0.05 charcoal weight + 0.15 recent penalty removed from title-card assignment; guards below unchanged.
 
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.ui.effects.EffectEasing

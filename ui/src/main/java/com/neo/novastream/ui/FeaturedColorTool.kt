@@ -592,7 +592,7 @@ object FeaturedColorTool {
             (secondary?.let { hex(it) } ?: "")
     }
 
-    /** v5: persist the whole candidate pool (top 8,
+    /** v6: persist the whole candidate pool (top 8,
      *  weights) so a restored colour is a candidate
      *  that can yield to a neighbour, never a pin. */
     fun encodePaletteWithCandidates(
@@ -602,7 +602,10 @@ object FeaturedColorTool {
     ): String {
         fun hex(c: Color): String =
             "%08x".format(c.value.toLong() ushr 32)
-        val pool = candidates.take(8).joinToString(";") {
+        // v6: never persist charcoal in the pool.
+        val pool = candidates
+            .filter { hslOf(it.color).saturation >= 0.07f }
+            .take(8).joinToString(";") {
             hex(it.color) + ":" +
                 "%.3f".format(it.weight)
         }
@@ -628,12 +631,16 @@ object FeaturedColorTool {
                     ?.takeIf { it > 0f && it <= 2f }
                     ?: 0.5f,
             )
+        }.filter {
+            hslOf(it.color).saturation >= 0.07f
         }.take(8)
     }
 
     fun decodePalette(raw: String?): Pair<Color, Color?>? {
         if (raw.isNullOrBlank()) return null
-        val parts = raw.split(",")
+        // v6 fix: strip |pool first, else secondary
+        // field is "secondary|pool" and never parses.
+        val parts = raw.substringBefore('|').split(",")
         fun parse(s: String): Color? =
             s.toLongOrNull(16)?.let {
                 Color((it shl 32).toULong())

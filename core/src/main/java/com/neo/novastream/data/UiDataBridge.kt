@@ -68,6 +68,12 @@ interface UiDataBridge {
     // identity, instant/stable on reopen/scroll/tab.
     // Value is an opaque encoded palette from :ui.
     fun titleCardColor(key: String): String? = null
+    /** Synchronous first-paint peek by title identity
+     *  (v6 instant colour): returns key to encoded
+     *  pool for the current cache version, or null. */
+    fun titleCardColorForIdentity(
+        identity: String,
+    ): Pair<String, String>? = null
     fun saveTitleCardColor(key: String, value: String) = Unit
 
     // Background-work gate (scroll/poster idle)

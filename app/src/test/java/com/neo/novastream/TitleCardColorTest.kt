@@ -5,10 +5,13 @@ import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.SettingsRegistry
 import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.UiData
+import com.neo.novastream.data.UiDataBridge
 import com.neo.novastream.data.TitleCardStyle
 import com.neo.novastream.ui.FeaturedColorCandidate
 import com.neo.novastream.ui.FeaturedColorTool
 import com.neo.novastream.ui.FeaturedPalette
+import com.neo.novastream.ui.ArtColorSamplingQueue
 import com.neo.novastream.ui.TitleCardColorAssignment
 import com.neo.novastream.ui.featuredSequencePalettes
 import com.neo.novastream.ui.titleCardColorKey
@@ -244,11 +247,11 @@ class TitleCardColorTest {
         val teal = Color.hsl(175f, 0.7f, 0.4f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         TitleCardColorAssignment.assign(
-            "VOD|avengers|1|c5",
+            "VOD|avengers|1|c6",
             palette(listOf(green, red)), 4, 3,
         )
         val under = TitleCardColorAssignment.assign(
-            "VOD|turkish|2|c5",
+            "VOD|turkish|2|c6",
             palette(listOf(teal, red)), 7, 3,
         )
         assertEquals(red, under.primary)
@@ -264,11 +267,11 @@ class TitleCardColorTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         val esref = TitleCardColorAssignment.assign(
-            "SERIES|esref|1|c5",
+            "SERIES|esref|1|c6",
             palette(listOf(teal, blue)), 3, 3, "series",
         )
         val only = TitleCardColorAssignment.assign(
-            "SERIES|only|2|c5",
+            "SERIES|only|2|c6",
             palette(listOf(green, red)), 0, 3, "series",
         )
         assertNotEquals(
@@ -312,7 +315,7 @@ class TitleCardColorTest {
         // window solve runs in index order.
         for (i in order) {
             TitleCardColorAssignment.submit(
-                "SERIES|s$i|$i|c5", palette(cards[i]),
+                "SERIES|s$i|$i|c6", palette(cards[i]),
                 i, 3, "series-shot",
             ) { solved[i] = it.primary }
         }
@@ -347,7 +350,7 @@ class TitleCardColorTest {
         val blue = Color.hsl(220f, 0.8f, 0.45f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         TitleCardColorAssignment.assign(
-            "VOD|n|1|c5", palette(listOf(green, red)),
+            "VOD|n|1|c6", palette(listOf(green, red)),
             0, 3, "restore",
         )
         val restoredPool = FeaturedColorTool
@@ -367,7 +370,7 @@ class TitleCardColorTest {
             )
         assertEquals(2, restoredPool.size)
         val assigned = TitleCardColorAssignment.assign(
-            "VOD|r|2|c5",
+            "VOD|r|2|c6",
             FeaturedPalette(green, blue, restoredPool),
             1, 3, "restore",
         )
@@ -380,11 +383,11 @@ class TitleCardColorTest {
         val green = Color.hsl(140f, 0.7f, 0.4f)
         val red = Color.hsl(355f, 0.8f, 0.45f)
         val a = TitleCardColorAssignment.assign(
-            "SERIES|a|1|c5", palette(listOf(green, red)),
+            "SERIES|a|1|c6", palette(listOf(green, red)),
             0, 3, "series|all|recent|3",
         )
         val b = TitleCardColorAssignment.assign(
-            "VOD|b|2|c5", palette(listOf(green, red)),
+            "VOD|b|2|c6", palette(listOf(green, red)),
             0, 3, "movies|all|recent|3",
         )
         assertEquals(green, a.primary)
@@ -403,14 +406,274 @@ class TitleCardColorTest {
         )
     }
 
-    @Test fun cacheKeyIsV5() {
+    @Test fun cacheKeyIsV6() {
         val item = StreamItem(
             id = "1", name = "King 2026",
             type = ContentType.VOD,
         )
         assertTrue(
             titleCardColorKey(item, "artA")
-                .endsWith("|c5"),
+                .endsWith("|c6"),
         )
+    }
+
+    @Test fun charcoalNeverWinsColourfulSurrounded() {
+        // v6 regression: charcoal candidate won and
+        // pinned, greying the Series grid. Surround a
+        // colourful card with every family; it must
+        // still spend a real colour, never charcoal.
+        val hues = listOf(140f, 220f, 275f, 355f, 25f)
+        hues.forEachIndexed { i, hue ->
+            TitleCardColorAssignment.assign(
+                "SERIES|n$i|$i|c6",
+                palette(listOf(Color.hsl(hue, 0.75f, 0.45f))),
+                listOf(0, 1, 2, 3, 5)[i], 3, "surround",
+            )
+        }
+        val centre = TitleCardColorAssignment.assign(
+            "SERIES|centre|9|c6",
+            palette(
+                hues.map { Color.hsl(it, 0.75f, 0.45f) },
+            ),
+            4, 3, "surround",
+        )
+        assertTrue(
+            FeaturedColorTool.hslOf(centre.primary)
+                .saturation >= 0.07f,
+        )
+        assertTrue(
+            centre.candidates.all {
+                FeaturedColorTool.hslOf(it.color)
+                    .saturation >= 0.07f
+            },
+        )
+    }
+
+    @Test fun twelveConcurrentSamplesAllSolve() {
+        // v6 FIFO queue: no tryAcquire drop under herd.
+        val pool = java.util.concurrent.Executors
+            .newFixedThreadPool(12)
+        try {
+            val futures = (0 until 12).map { i ->
+                pool.submit<Int> {
+                    ArtColorSamplingQueue.submit(true) {
+                        Thread.sleep(30)
+                        i
+                    }
+                }
+            }
+            assertEquals(
+                (0 until 12).toList(),
+                futures.map { it.get() }.sorted(),
+            )
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun solvedObservableAfterDisposalAndSession() {
+        // Callback lost (disposal): observable version
+        // bumps and re-peek in the session paints.
+        val before = TitleCardColorAssignment
+            .solvedVersion.value
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        TitleCardColorAssignment.assign(
+            "SERIES|obs|1|c6", palette(listOf(red)),
+            0, 3, "obs-session",
+        )
+        assertTrue(
+            TitleCardColorAssignment.solvedVersion.value >
+                before,
+        )
+        assertEquals(
+            red,
+            TitleCardColorAssignment.peek(
+                "SERIES|obs", "obs-session",
+            )?.primary,
+        )
+        // Other session does not leak the colour.
+        assertEquals(
+            null,
+            TitleCardColorAssignment.peek(
+                "SERIES|obs", "other-session",
+            ),
+        )
+    }
+
+    @Test fun poolRoundTripSecondaryNoCharcoal() {
+        val primary = Color.hsl(220f, 0.8f, 0.45f)
+        val secondary = Color.hsl(320f, 0.7f, 0.5f)
+        val charcoal = Color.hsl(0f, 0f, 0.3f)
+        val raw = FeaturedColorTool
+            .encodePaletteWithCandidates(
+                primary, secondary,
+                listOf(
+                    FeaturedColorCandidate(primary, 1f),
+                    FeaturedColorCandidate(charcoal, 0.05f),
+                    FeaturedColorCandidate(secondary, 0.6f),
+                ),
+            )
+        val decoded = FeaturedColorTool.decodePalette(raw)
+        assertEquals(primary, decoded?.first)
+        // v6: secondary parses despite |pool suffix.
+        assertEquals(secondary, decoded?.second)
+        val pool = FeaturedColorTool.decodeCandidates(raw)
+        assertEquals(2, pool.size)
+        assertTrue(
+            pool.all {
+                FeaturedColorTool.hslOf(it.color)
+                    .saturation >= 0.07f
+            },
+        )
+    }
+
+    @Test fun seriesTrickleSubmissionsAllColoured() {
+        // Submissions trickle with flushes between;
+        // every card ends colourful, none charcoal.
+        val hues = listOf(
+            140f, 355f, 275f, 220f, 335f,
+            115f, 300f, 25f, 345f,
+        )
+        val solved = arrayOfNulls<Color>(9)
+        hues.forEachIndexed { i, hue ->
+            TitleCardColorAssignment.submit(
+                "SERIES|t$i|$i|c6",
+                palette(
+                    listOf(
+                        Color.hsl(hue, 0.75f, 0.45f),
+                        Color.hsl(
+                            (hue + 140f) % 360f, 0.75f, 0.45f,
+                        ),
+                    ),
+                ),
+                i, 3, "trickle",
+            ) { solved[i] = it.primary }
+            if (i % 3 == 2) {
+                TitleCardColorAssignment.flush("trickle")
+            }
+        }
+        TitleCardColorAssignment.flush("trickle")
+        solved.forEach { color ->
+            assertTrue(color != null)
+            assertTrue(
+                FeaturedColorTool.hslOf(color!!)
+                    .saturation >= 0.07f,
+            )
+        }
+    }
+
+    @Test fun c6KeyIgnoresV5CharcoalEntry() {
+        val item = StreamItem(
+            id = "1", name = "King 2026",
+            type = ContentType.VOD,
+        )
+        val key = titleCardColorKey(item, "artA")
+        assertTrue(key.endsWith("|c6"))
+        assertTrue(!key.endsWith("|c5"))
+    }
+
+    @Test fun firstPaintPersistedInstantNoFade() {
+        // Known/prefetched card: synchronous peek
+        // before composition returns exact solved
+        // colour frame one; reopen (new session) too.
+        val red = Color.hsl(355f, 0.8f, 0.45f)
+        val blue = Color.hsl(220f, 0.8f, 0.45f)
+        val raw = FeaturedColorTool
+            .encodePaletteWithCandidates(
+                red, blue,
+                listOf(
+                    FeaturedColorCandidate(red, 1f),
+                    FeaturedColorCandidate(blue, 0.6f),
+                ),
+            )
+        val previous = UiData.bridge
+        UiData.bridge = object : UiDataBridge
+            by UiDataBridge.NONE {
+            override fun titleCardColorForIdentity(
+                identity: String,
+            ): Pair<String, String>? =
+                if (identity == "SERIES|instant") {
+                    "SERIES|instant|42|c6" to raw
+                } else {
+                    null
+                }
+        }
+        try {
+            val first = TitleCardColorAssignment
+                .peekPersisted(
+                    "SERIES|instant", "series", 0, 3,
+                )
+            assertEquals(red, first?.primary)
+            // Scroll arrival / reopen: same exact
+            // colour synchronously, no neutral step.
+            val reopened = TitleCardColorAssignment
+                .peekPersisted(
+                    "SERIES|instant", "series-reopen",
+                    0, 3,
+                )
+            assertEquals(red, reopened?.primary)
+            assertEquals(
+                red,
+                TitleCardColorAssignment
+                    .solvedFlow("SERIES|instant", "series")
+                    .value?.primary,
+            )
+        } finally {
+            UiData.bridge = previous
+        }
+    }
+
+    @Test fun samplingConcurrencyBoundedTwo() {
+        // No-stutter gate: never more than 2 samples
+        // at once, however many cards arrive.
+        val running =
+            java.util.concurrent.atomic.AtomicInteger(0)
+        val peak =
+            java.util.concurrent.atomic.AtomicInteger(0)
+        val pool = java.util.concurrent.Executors
+            .newFixedThreadPool(12)
+        try {
+            val futures = (0 until 12).map {
+                pool.submit {
+                    ArtColorSamplingQueue.submit(true) {
+                        val now = running.incrementAndGet()
+                        peak.updateAndGet { maxOf(it, now) }
+                        Thread.sleep(40)
+                        running.decrementAndGet()
+                    }
+                }
+            }
+            futures.forEach { it.get() }
+            assertTrue(peak.get() in 1..2)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun windowSolveFrameBudget() {
+        // Solving a full visible window (12 cards)
+        // is tiny pure math, well inside one frame.
+        val hues = listOf(
+            140f, 355f, 275f, 220f, 335f, 115f,
+            300f, 25f, 345f, 200f, 160f, 290f,
+        )
+        val started = System.nanoTime()
+        hues.forEachIndexed { i, hue ->
+            TitleCardColorAssignment.assign(
+                "SERIES|perf$i|$i|c6",
+                palette(
+                    listOf(
+                        Color.hsl(hue, 0.75f, 0.45f),
+                        Color.hsl(
+                            (hue + 140f) % 360f,
+                            0.75f, 0.45f,
+                        ),
+                    ),
+                ),
+                i, 3, "perf",
+            )
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertTrue("window solve ${ms}ms", ms < 50)
     }
 }

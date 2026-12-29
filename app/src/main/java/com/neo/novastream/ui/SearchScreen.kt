@@ -7,7 +7,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -123,6 +122,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.PagingData
@@ -1451,29 +1451,44 @@ internal fun SearchResultCard(
     val artColour = DesignPrefs.titleCardArtColour &&
         item.type != ContentType.LIVE
     val identity = "${item.type}|${item.id}"
-    var artPalette by remember(identity, artColour) {
+    var artPalette by remember(
+        identity, artColour, colorSession,
+    ) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peek(
-                    identity, colorSession,
+                TitleCardColorAssignment.peekPersisted(
+                    identity, colorSession, index, 3,
                 )
             } else {
                 null
             },
         )
     }
-    val animatedPrimary by animateColorAsState(
-        targetValue = artPalette?.primary
-            ?: Color.hsl(0f, 0f, 0.13f),
-        animationSpec = tween(350),
-        label = "searchTitleCardArtColour",
-    )
+    val solvedPalette by TitleCardColorAssignment
+        .solvedFlow(identity, colorSession)
+        .collectAsState()
+    LaunchedEffect(solvedPalette) {
+        if (artColour && solvedPalette != null &&
+            artPalette != solvedPalette
+        ) {
+            artPalette = solvedPalette
+        }
+    }
+    // Instant colour: no animation, exact first paint
+    // for known cards.
+    val primary = artPalette?.primary
+        ?: Color.hsl(0f, 0f, 0.13f)
     val artColors = if (artColour) {
-        remember(animatedPrimary) {
-            FeaturedColorTool.titleCardColors(animatedPrimary)
+        remember(primary) {
+            FeaturedColorTool.titleCardColors(primary)
         }
     } else {
         null
+    }
+    val artBrush = remember(artColors) {
+        artColors?.let {
+            Brush.verticalGradient(it.panel)
+        }
     }
     Column(
         modifier = Modifier
@@ -1483,11 +1498,7 @@ internal fun SearchResultCard(
                 if (artColors != null) {
                     Modifier
                         .clip(shape)
-                        .background(
-                            Brush.verticalGradient(
-                                artColors.panel,
-                            ),
-                        )
+                        .background(artBrush!!)
                         .border(2.dp, artColors.outline, shape)
                 } else {
                     Modifier

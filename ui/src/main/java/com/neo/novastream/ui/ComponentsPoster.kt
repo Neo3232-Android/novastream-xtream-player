@@ -5,6 +5,9 @@ import android.os.Looper
 
 
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -504,16 +507,25 @@ fun PosterImage(
                         val bitmap = (result.result.image as?
                             coil3.BitmapImage)?.bitmap
                         if (bitmap != null) {
-                            sampledColorKey[0] = effectiveUrl
                             val item = fallbackItem
                             val urlKey = effectiveUrl
                             colorScope.launch {
-                                val color = withContext(
+                                val outcome = withContext(
                                     Dispatchers.Default,
                                 ) {
-                                    featuredArtColor(urlKey, bitmap)
+                                    featuredArtColorResult(
+                                        urlKey, bitmap,
+                                    )
                                 }
-                                if (color != null) {
+                                // v6: failure leaves no sampled
+                                // mark, so recomposition/scroll
+                                // retries; genuine grey is final.
+                                if (outcome.palette != null ||
+                                    outcome.genuineNoColour
+                                ) {
+                                    sampledColorKey[0] = urlKey
+                                }
+                                outcome.palette?.let { color ->
                                     onArtColor(
                                         color,
                                         titleCardColorKey(
@@ -885,22 +897,35 @@ private fun ArtDecisionImage(
                             colorScope.launch {
                                 try {
                                     var color: FeaturedPalette? = null
+                                    var genuineNoColour = false
                                     // Sequential retry: Coil re-fires
                                     // cannot burn the budget, and a
                                     // settled page still retries.
                                     for (attempt in 0 until 3) {
-                                        color = withContext(
+                                        val outcome = withContext(
                                             Dispatchers.Default,
                                         ) {
-                                            featuredArtColor(key, bitmap)
+                                            featuredArtColorResult(
+                                                key, bitmap,
+                                            )
                                         }
-                                        if (color != null) break
+                                        color = outcome.palette
+                                        genuineNoColour =
+                                            outcome.genuineNoColour
+                                        if (color != null ||
+                                            genuineNoColour
+                                        ) break
                                         if (attempt < 2) delay(250)
                                     }
-                                    // Grey/banned-only art: neutral
-                                    // is final for this entry; do
-                                    // not re-sample on recompose.
-                                    sampledColorKey[0] = key
+                                    // v6: grey/banned-only art is
+                                    // final; sampling FAILURE sets
+                                    // no mark and retries on next
+                                    // composition/scroll.
+                                    if (color != null ||
+                                        genuineNoColour
+                                    ) {
+                                        sampledColorKey[0] = key
+                                    }
                                     if (color != null) {
                                         onArtColor(
                                             color,
@@ -968,10 +993,10 @@ data class FeaturedPalette(
  *  poster identity. Art identity change = new key =
  *  re-sample; same poster never recolours. */
 fun titleCardColorKey(item: StreamItem, artKey: String): String =
-    "${item.type}|${item.id}|${artKey.hashCode()}|c5"
+    "${item.type}|${item.id}|${artKey.hashCode()}|c6"
 
 /**
- * Title-card colour assignment v5 (Mohammed
+ * Title-card colour assignment v6 (Mohammed
  * 2026-12-29, Series screenshot: Only Murders green
  * above Esref green, Whispers teal beside American
  * Dad teal). v4 failed because assignment ran in
@@ -983,7 +1008,7 @@ fun titleCardColorKey(item: StreamItem, artKey: String): String =
  *
  * v5: list-scoped sessions (screen+category+sort+
  * columns); candidate pool (top 8, weights) is
- * persisted under |c5 and a restored colour enters
+ * persisted under |c6 and a restored colour enters
  * as a candidate, never a pin; neighbour check
  * covers ALL 8 directions against cards already
  * solved in this session, so a below/right card
@@ -1010,6 +1035,7 @@ object TitleCardColorAssignment {
             LinkedHashMap<String, FeaturedPalette>()
         val pending = mutableListOf<Pending>()
         var flushScheduled = false
+        var flushGeneration = 0
     }
 
     private class Pending(
@@ -1019,6 +1045,29 @@ object TitleCardColorAssignment {
         val columns: Int,
         val callbacks: MutableList<(FeaturedPalette) -> Unit>,
     )
+
+    // Observable solved state (v6), PER CARD: a solve
+    // recomposes only its own card, never the grid
+    // (no-stutter gate). Disposal/session change
+    // cannot lose a colour delivered only by callback.
+    private val solvedFlows =
+        java.util.concurrent.ConcurrentHashMap<
+            String, MutableStateFlow<FeaturedPalette?>,
+            >()
+
+    fun solvedFlow(
+        identity: String,
+        session: String,
+    ): StateFlow<FeaturedPalette?> =
+        solvedFlows.getOrPut("$session|$identity") {
+            MutableStateFlow(peek(identity, session))
+        }
+
+    // Test/diagnostic counter only; cards never
+    // collect this (that would recompose the grid).
+    private val _solvedVersion = MutableStateFlow(0)
+    val solvedVersion: StateFlow<Int> =
+        _solvedVersion.asStateFlow()
 
     private val handler: Handler? by lazy {
         runCatching {
@@ -1045,6 +1094,44 @@ object TitleCardColorAssignment {
     ): FeaturedPalette? =
         sessions[session]?.solvedByIdentity?.get(identity)
 
+    /**
+     * Instant first paint (Mohammed hard requirement
+     * 2026-12-29): synchronous peek of the persisted
+     * candidate pool BEFORE composition, solved
+     * against this session's neighbours immediately.
+     * Known/cached/prefetched cards paint exact colour
+     * on frame one — no neutral panel, no fade, no
+     * colour pop in front of the user.
+     */
+    fun peekPersisted(
+        identity: String,
+        session: String = "default",
+        index: Int = -1,
+        columns: Int = 3,
+    ): FeaturedPalette? {
+        peek(identity, session)?.let { return it }
+        val (key, raw) = UiData.bridge
+            .titleCardColorForIdentity(identity)
+            ?: return null
+        val decoded = FeaturedColorTool.decodePalette(raw)
+            ?: return null
+        val pool = FeaturedColorTool.decodeCandidates(raw)
+        return assign(
+            key,
+            FeaturedPalette(
+                decoded.first, decoded.second,
+                pool.ifEmpty {
+                    listOf(
+                        FeaturedColorCandidate(
+                            decoded.first, 1f,
+                        ),
+                    )
+                },
+            ),
+            index, columns, session,
+        )
+    }
+
     @Synchronized
     fun assign(
         key: String,
@@ -1058,8 +1145,18 @@ object TitleCardColorAssignment {
             place(s, index, solved)
             return solved
         }
-        val identity = key.split('|').take(2)
-            .joinToString("|")
+        val options = optionsFor(sampled)
+        val neighbours = neighbourPalettes(s, index, columns)
+        val chosen = choose(s, options, neighbours)
+        return commit(
+            s, session, key, sampled, options, chosen,
+            index,
+        )
+    }
+
+    private fun optionsFor(
+        sampled: FeaturedPalette,
+    ): List<FeaturedColorCandidate> {
         val sanitized = FeaturedColorTool.sanitize(
             sampled.candidates,
         )
@@ -1068,19 +1165,36 @@ object TitleCardColorAssignment {
             hsl.hue !in 40f..58f || hsl.saturation < 0.07f
         }
         val clean = nonYellow.ifEmpty { sanitized }
-        val options = clean.ifEmpty {
+        // v6: NO charcoal candidate. Charcoal could win
+        // (never neighbour-penalised) and pin forever,
+        // turning the Series grid grey (Mohammed
+        // 2026-12-29). A colourful poster always spends
+        // a real max-distance colour, even if it must
+        // clash; charcoal only for genuine grey art
+        // (sampler returns no palette).
+        return clean.ifEmpty {
             listOf(
                 FeaturedColorCandidate(sampled.primary, 1f),
             )
-        }.take(8) + FeaturedColorCandidate(
-            // Charcoal last resort: a card surrounded
-            // by every family (preview: Whispers snow
-            // poster) goes neutral instead of touching
-            // a same-family neighbour.
-            Color.hsl(0f, 0f, 0.30f), 0.05f,
-        )
-        val neighbours = neighbourPalettes(s, index, columns)
-        val chosen = choose(s, options, neighbours)
+        }.take(8)
+    }
+
+    @Synchronized
+    private fun commit(
+        s: Session,
+        session: String,
+        key: String,
+        sampled: FeaturedPalette,
+        options: List<FeaturedColorCandidate>,
+        chosen: FeaturedColorCandidate,
+        index: Int,
+    ): FeaturedPalette {
+        s.solvedByKey[key]?.let { solved ->
+            place(s, index, solved)
+            return solved
+        }
+        val identity = key.split('|').take(2)
+            .joinToString("|")
         val secondary = sampled.secondary?.takeIf {
             FeaturedColorTool.isAllowedCandidate(it)
         } ?: options.firstOrNull {
@@ -1093,6 +1207,8 @@ object TitleCardColorAssignment {
         )
         s.solvedByKey[key] = assigned
         s.solvedByIdentity[identity] = assigned
+        _solvedVersion.value += 1
+        solvedFlows["$session|$identity"]?.value = assigned
         trim(s.solvedByKey); trim(s.solvedByIdentity)
         place(s, index, assigned)
         UiData.bridge.saveTitleCardColor(
@@ -1159,10 +1275,19 @@ object TitleCardColorAssignment {
         options: List<FeaturedColorCandidate>,
         neighbours: List<FeaturedPalette>,
     ): FeaturedColorCandidate {
-        if (neighbours.isEmpty() && s.recent.isEmpty()) {
+        if (neighbours.isEmpty()) {
             return options.first()
         }
-        fun score(c: FeaturedColorCandidate): Float {
+        return options.maxByOrNull {
+            scoreOf(it, neighbours)
+        } ?: options.first()
+    }
+
+    private fun scoreOf(
+        c: FeaturedColorCandidate,
+        neighbours: List<FeaturedPalette>,
+    ): Float {
+        run {
             val hue = FeaturedColorTool
                 .renderedHueOf(c.color)
             val family = FeaturedColorTool
@@ -1193,33 +1318,19 @@ object TitleCardColorAssignment {
                     }
                 }
             }
-            for (n in s.recent) {
-                if (n in neighbours) continue
-                val nFamily = FeaturedColorTool
-                    .perceptualFamilyOf(n.primary)
-                if (family >= 0 && family == nFamily) {
-                    value -= 0.15f
-                }
-                val nHue = FeaturedColorTool
-                    .renderedHueOf(n.primary)
-                if (hue != null && nHue != null) {
-                    val d = FeaturedColorTool
-                        .hueDistance(hue, nHue)
-                    if (d < 45f) value -= (45f - d) / 180f
-                }
-            }
+            // v6: no recent/offscreen penalty; only
+            // same-window touching neighbours score.
             return value
         }
-        return options.maxByOrNull { score(it) }
-            ?: options.first()
     }
 
     /**
      * Buffered visible-window solve: candidates are
      * collected briefly (poster sampling is async and
      * out of order), then solved in deterministic
-     * index order against all-8 neighbours. Cards
-     * stay neutral until solved, then one 350ms fade.
+     * index order against all-8 neighbours, with
+     * backtracking so no touching family remains
+     * when a valid assignment exists.
      * Already-solved cards callback immediately
      * (scroll/back/tab instant, never recoloured).
      */
@@ -1253,8 +1364,13 @@ object TitleCardColorAssignment {
                     (columns.coerceIn(1, 6) * 4)
                 if (!flushNow && !s.flushScheduled) {
                     s.flushScheduled = true
+                    val generation = ++s.flushGeneration
                     handler?.postDelayed(
-                        { flush(session) }, 450,
+                        {
+                            flushScheduled(
+                                session, generation,
+                            )
+                        }, 150,
                     )
                 }
             }
@@ -1263,11 +1379,95 @@ object TitleCardColorAssignment {
         if (flushNow) flush(session)
     }
 
+    private fun backtrackPlan(
+        session: String,
+        ready: List<Pending>,
+    ): Map<String, FeaturedColorCandidate>? {
+        if (ready.size < 2 || ready.size > 16) return null
+        if (ready.any { it.index < 0 }) return null
+        val s = synchronized(this) { session(session) }
+        val placedSnapshot = synchronized(this) {
+            HashMap(s.placed)
+        }
+        val options = ready.associate {
+            it.key to optionsFor(it.sampled)
+        }
+        val chosen = LinkedHashMap<
+            String, FeaturedColorCandidate,
+            >()
+        val chosenByIndex = HashMap<Int, Color>()
+        var nodes = 0
+        fun neighboursOf(p: Pending): List<Color> {
+            val cols = p.columns.coerceIn(1, 64)
+            val col = p.index % cols
+            val out = mutableListOf<Color>()
+            for (dr in -1..1) {
+                for (dc in -1..1) {
+                    if (dr == 0 && dc == 0) continue
+                    val c = col + dc
+                    if (c !in 0 until cols) continue
+                    val pos = p.index + dr * cols + dc
+                    if (pos < 0) continue
+                    chosenByIndex[pos]?.let { out += it }
+                        ?: placedSnapshot[pos]?.let {
+                            out += it.primary
+                        }
+                }
+            }
+            return out
+        }
+        fun search(i: Int): Boolean {
+            if (i >= ready.size) return true
+            if (++nodes > 5000) return false
+            val p = ready[i]
+            val neighbours = neighboursOf(p)
+            val ordered = options[p.key].orEmpty()
+                .sortedByDescending { candidate ->
+                    scoreOf(
+                        candidate,
+                        neighbours.map {
+                            FeaturedPalette(it, null)
+                        },
+                    )
+                }
+            for (candidate in ordered) {
+                val family = FeaturedColorTool
+                    .perceptualFamilyOf(candidate.color)
+                val clash = family >= 0 && neighbours.any {
+                    FeaturedColorTool
+                        .perceptualFamilyOf(it) == family
+                }
+                if (clash) continue
+                chosen[p.key] = candidate
+                chosenByIndex[p.index] = candidate.color
+                if (search(i + 1)) return true
+                chosen.remove(p.key)
+                chosenByIndex.remove(p.index)
+            }
+            return false
+        }
+        return if (search(0)) HashMap(chosen) else null
+    }
+
+    private fun flushScheduled(
+        session: String,
+        generation: Int,
+    ) {
+        synchronized(this) {
+            val s = sessions[session] ?: return
+            // Stale timer (manual/immediate flush won):
+            // never clear newer pending work.
+            if (generation != s.flushGeneration) return
+        }
+        flush(session)
+    }
+
     fun flush(session: String) {
         val ready: List<Pending>
         synchronized(this) {
             val s = sessions[session] ?: return
             s.flushScheduled = false
+            s.flushGeneration += 1
             ready = s.pending.sortedWith(
                 compareBy(
                     { if (it.index < 0) Int.MAX_VALUE
@@ -1277,11 +1477,28 @@ object TitleCardColorAssignment {
             )
             s.pending.clear()
         }
+        // Backtracking window solve: greedy can paint
+        // a centre card touching a family when every
+        // candidate clashes an earlier choice, even
+        // though a no-touch assignment exists. Search
+        // (bounded) for one; fall back to greedy.
+        val plan = backtrackPlan(session, ready)
         for (p in ready) {
-            val solved = assign(
-                p.key, p.sampled, p.index,
-                p.columns, session,
-            )
+            val chosen = plan?.get(p.key)
+            val solved = if (chosen != null) {
+                synchronized(this) {
+                    commit(
+                        session(session), session, p.key,
+                        p.sampled, optionsFor(p.sampled),
+                        chosen, p.index,
+                    )
+                }
+            } else {
+                assign(
+                    p.key, p.sampled, p.index,
+                    p.columns, session,
+                )
+            }
             p.callbacks.forEach { it(solved) }
         }
     }
@@ -1289,6 +1506,8 @@ object TitleCardColorAssignment {
     @Synchronized
     fun clearForTest() {
         sessions.clear()
+        solvedFlows.clear()
+        _solvedVersion.value = 0
     }
 }
 
@@ -1322,30 +1541,124 @@ private val featuredArtColors =
  * deterministic title-hue fallback. Cached by art cache
  * key (per title), so swiping back never re-samples.
  */
-private val artColorSamplingGate =
-    java.util.concurrent.Semaphore(2)
+/**
+ * v6 sampling queue: bounded FIFO, 2 workers, visible
+ * cards first. v5 tryAcquire(1500ms) dropped samples
+ * under herd load and the caller marked them sampled,
+ * leaving colourful cards charcoal. Nothing is
+ * dropped here: every queued sample eventually runs.
+ */
+object ArtColorSamplingQueue {
+    private class Job<T>(
+        val priority: Int,
+        val sequence: Long,
+        val task: () -> T,
+    ) : Comparable<Job<T>> {
+        val future =
+            java.util.concurrent.CompletableFuture<T>()
+        override fun compareTo(other: Job<T>): Int =
+            compareValuesBy(
+                this, other,
+                { it.priority }, { it.sequence },
+            )
+    }
+
+    private val queue =
+        java.util.concurrent.PriorityBlockingQueue<Job<*>>()
+    private val sequence =
+        java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var started = false
+
+    private fun ensureWorkers() {
+        if (started) return
+        synchronized(this) {
+            if (started) return
+            started = true
+            repeat(2) { worker ->
+                Thread({
+                    while (true) {
+                        val job = queue.take()
+                        @Suppress("UNCHECKED_CAST")
+                        val typed = job as Job<Any?>
+                        runCatching { typed.task() }
+                            .onSuccess {
+                                typed.future.complete(it)
+                            }
+                            .onFailure {
+                                typed.future
+                                    .completeExceptionally(it)
+                            }
+                    }
+                }, "art-color-sample-$worker").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        }
+    }
+
+    fun <T> submit(
+        visible: Boolean = true,
+        task: () -> T,
+    ): T {
+        ensureWorkers()
+        val job = Job(
+            if (visible) 0 else 1,
+            sequence.getAndIncrement(), task,
+        )
+        queue.put(job)
+        return job.future.get()
+    }
+
+    /** Fire-and-forget on the same bounded 2 workers:
+     *  prefetch never spawns a thread per poster. */
+    fun submitAsync(
+        visible: Boolean = false,
+        task: () -> Unit,
+    ) {
+        ensureWorkers()
+        queue.put(
+            Job(
+                if (visible) 0 else 1,
+                sequence.getAndIncrement(), task,
+            ),
+        )
+    }
+}
+
+/** palette null + genuineNoColour = grey/banned-only
+ *  art (charcoal is correct). palette null + not
+ *  genuine = sampling failure (retry, never mark). */
+data class ArtColorOutcome(
+    val palette: FeaturedPalette?,
+    val genuineNoColour: Boolean,
+)
+
+internal fun featuredArtColorResult(
+    key: String,
+    bitmap: android.graphics.Bitmap,
+    visible: Boolean = true,
+): ArtColorOutcome {
+    featuredArtColors[key + "|dom4"]?.let {
+        return ArtColorOutcome(it, false)
+    }
+    return runCatching {
+        ArtColorSamplingQueue.submit(visible) {
+            featuredArtColorLocked(key, bitmap)
+        }
+    }.fold(
+        onSuccess = { palette ->
+            ArtColorOutcome(palette, palette == null)
+        },
+        onFailure = { ArtColorOutcome(null, false) },
+    )
+}
 
 internal fun featuredArtColor(
     key: String,
     bitmap: android.graphics.Bitmap,
-): FeaturedPalette? {
-    featuredArtColors[key + "|dom4"]?.let { return it }
-    // Bounded concurrency (Mohammed smart+fast): at
-    // most two poster samples at once, off Main; a
-    // timed-out caller retries, posters always win.
-    if (!artColorSamplingGate.tryAcquire(
-            1500,
-            java.util.concurrent.TimeUnit.MILLISECONDS,
-        )
-    ) {
-        return null
-    }
-    try {
-        return featuredArtColorLocked(key, bitmap)
-    } finally {
-        artColorSamplingGate.release()
-    }
-}
+): FeaturedPalette? =
+    featuredArtColorResult(key, bitmap).palette
 
 private fun featuredArtColorLocked(
     key: String,
@@ -1511,7 +1824,7 @@ private fun featuredArtColorLocked(
             secondary?.color,
             candidates,
         )
-    }.getOrNull()
+    }.getOrThrow()
     if (sampled != null) featuredArtColors[key + "|dom4"] = sampled
     return sampled
 }
@@ -1681,6 +1994,41 @@ private val artPrefetchSeen =
  * No gating here — press-down/dwell/Featured callers want
  * it now; tier callers use [prefetchArtTier].
  */
+/**
+ * Precompute title-card colour during art prefetch
+ * (visible + next rows, catalog tiers) so by scroll
+ * arrival the pool is persisted and first paint is
+ * exact. Background priority: visible sampling wins.
+ * Only the candidate pool is persisted here; the
+ * session solve happens synchronously at first paint.
+ */
+private fun precomputeTitleCardColor(
+    item: StreamItem,
+    decision: UiArtDecision,
+    bitmap: android.graphics.Bitmap,
+) {
+    val key = titleCardColorKey(item, decision.cacheKey)
+    if (UiData.bridge.titleCardColor(key) != null) return
+    // Same bounded 2-worker queue, background
+    // priority: prefetch never competes with scroll
+    // or visible sampling, no thread per poster.
+    ArtColorSamplingQueue.submitAsync(visible = false) {
+        val palette = runCatching {
+            featuredArtColorLocked(decision.cacheKey, bitmap)
+        }.getOrNull() ?: return@submitAsync
+        if (UiData.bridge.titleCardColor(key) == null) {
+            UiData.bridge.saveTitleCardColor(
+                key,
+                FeaturedColorTool
+                    .encodePaletteWithCandidates(
+                        palette.primary, palette.secondary,
+                        palette.candidates,
+                    ),
+            )
+        }
+    }
+}
+
 fun prefetchArt(
     context: android.content.Context,
     items: List<StreamItem>,
@@ -1706,13 +2054,21 @@ fun prefetchArt(
         val decode0 = artDecodeSize(
             slot, decision.wideArt, density, dataSaver,
         )
-        if (loader.memoryCache?.get(
-                coil3.memory.MemoryCache.Key(
-                    decision.cacheKey +
-                        "|${decode0.first}x${decode0.second}"
-                ),
-            ) != null
-        ) {
+        val memoryHit = loader.memoryCache?.get(
+            coil3.memory.MemoryCache.Key(
+                decision.cacheKey +
+                    "|${decode0.first}x${decode0.second}"
+            ),
+        )
+        if (memoryHit != null) {
+            if (slot == ArtSlot.POSTER_GRID) {
+                (memoryHit.image as? coil3.BitmapImage)
+                    ?.bitmap?.let { bitmap ->
+                        precomputeTitleCardColor(
+                            item, decision, bitmap,
+                        )
+                    }
+            }
             stats += ArtPrefetchStats(memoryHits = 1)
             continue
         }
@@ -1738,8 +2094,29 @@ fun prefetchArt(
             continue
         }
         try {
+            val request = artImageRequest(
+                context, decision, density, dataSaver,
+                prefetch = true,
+            )
             loader.enqueue(
-                artImageRequest(context, decision, density, dataSaver, prefetch = true),
+                if (slot == ArtSlot.POSTER_GRID) {
+                    ImageRequest.Builder(request)
+                        .listener(
+                            onSuccess = { _, result ->
+                                (result.image as?
+                                    coil3.BitmapImage)
+                                    ?.bitmap?.let { bitmap ->
+                                        precomputeTitleCardColor(
+                                            item, decision,
+                                            bitmap,
+                                        )
+                                    }
+                            },
+                        )
+                        .build()
+                } else {
+                    request
+                },
             )
         } catch (e: Exception) {
             UiData.bridge.releasePrefetch()

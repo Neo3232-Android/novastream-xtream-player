@@ -1,7 +1,6 @@
 package com.neo.novastream.ui
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.RepeatMode
@@ -44,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -206,29 +206,49 @@ fun ItemGridCard(
     // crossfades once when sampling lands. No glow.
     val artColour = DesignPrefs.titleCardArtColour && !isLive
     val identity = "${item.type}|${item.id}"
-    var artPalette by remember(identity, artColour) {
+    // Instant colour (Mohammed hard requirement):
+    // synchronous persisted peek before first paint;
+    // known/cached/prefetched cards paint exact
+    // colour frame one. No colour animation ever.
+    var artPalette by remember(
+        identity, artColour, colorSession,
+    ) {
         mutableStateOf(
             if (artColour) {
-                TitleCardColorAssignment.peek(
+                TitleCardColorAssignment.peekPersisted(
                     identity, colorSession,
+                    index, gridColumns,
                 )
             } else {
                 null
             },
         )
     }
-    val animatedPrimary by animateColorAsState(
-        targetValue = artPalette?.primary
-            ?: Color.hsl(0f, 0f, 0.13f),
-        animationSpec = tween(350),
-        label = "titleCardArtColour",
-    )
+    // Per-card observable: only this card recomposes
+    // when its colour solves (no grid-wide work).
+    val solvedPalette by TitleCardColorAssignment
+        .solvedFlow(identity, colorSession)
+        .collectAsState()
+    LaunchedEffect(solvedPalette) {
+        if (artColour && solvedPalette != null &&
+            artPalette != solvedPalette
+        ) {
+            artPalette = solvedPalette
+        }
+    }
+    val primary = artPalette?.primary
+        ?: Color.hsl(0f, 0f, 0.13f)
     val artColors = if (artColour) {
-        remember(animatedPrimary) {
-            FeaturedColorTool.titleCardColors(animatedPrimary)
+        remember(primary) {
+            FeaturedColorTool.titleCardColors(primary)
         }
     } else {
         null
+    }
+    val artBrush = remember(artColors) {
+        artColors?.let {
+            Brush.verticalGradient(it.panel)
+        }
     }
     val onArtColor: ((FeaturedPalette, String) -> Unit)? =
         if (artColour) {
@@ -277,8 +297,8 @@ fun ItemGridCard(
             .clip(shape)
             .then(
                 when {
-                    artColors != null -> Modifier.background(
-                        Brush.verticalGradient(artColors.panel),
+                    artBrush != null -> Modifier.background(
+                        artBrush,
                     )
                     dark && DesignPrefs.aurora ->
                         Modifier.background(NovaColors.auroraCardBrush(item.name))
