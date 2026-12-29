@@ -1683,9 +1683,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         ImdbRatings.persist = debouncedPersistLazy {
-            metadataRepository.saveImdbRatings(
-                ImdbRatings.resolved.snapshotMap(),
-            )
+            kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO,
+            ) {
+                metadataRepository.saveImdbRatings(
+                    ImdbRatings.resolved.snapshotMap(),
+                )
+            }
         }
         viewModelScope.launch {
             delay(StartupStage.CHANNEL_LOGOS_MS)
@@ -1694,17 +1698,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         // Rating caches load IMMEDIATELY (v1.2.122): the old 900ms
         // delay meant even cached chips popped in after launch.
-        viewModelScope.launch {
-            // One-shot: collecting re-decoded the 20k-entry map
-            // and re-iterated it on Main after every persist.
+        viewModelScope.launch(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
             ImdbRatings.loadCached(metadataRepository.imdbRatings.first())
         }
         TmdbRatings.persist = debouncedPersistLazy {
-            metadataRepository.saveTmdbRatings(
-                TmdbRatings.resolved.snapshotMap(),
-            )
+            kotlinx.coroutines.withContext(
+                kotlinx.coroutines.Dispatchers.IO,
+            ) {
+                metadataRepository.saveTmdbRatings(
+                    TmdbRatings.resolved.snapshotMap(),
+                )
+            }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(
+            kotlinx.coroutines.Dispatchers.IO,
+        ) {
             TmdbRatings.loadCached(metadataRepository.tmdbRatings.first())
         }
         viewModelScope.launch {

@@ -229,9 +229,15 @@ fun ImdbRatingBadge(
             // anyway. Prefetch-ahead covers most chips; a still-
             // unknown chip resolves the moment the screen settles
             // (effect cancels if the card scrolls away first).
-            UiData.bridge.awaitBackgroundIdle()
+            // Smoothness: do not herd on poster-idle.
+            // Wait only for scroll stop, stagger by key,
+            // one unified resolve fills both caches.
+            UiData.bridge.awaitNotScrolling()
+            kotlinx.coroutines.delay(
+                (imdbKey.hashCode() and 0x3FF).toLong(),
+            )
+            UiData.bridge.awaitNotScrolling()
             UiData.bridge.resolveImdb(item)
-            if (UiData.bridge.imdbRatingFor(item) == null) UiData.bridge.resolveTmdb(item)
         }
     }
     if (imdb != null) {

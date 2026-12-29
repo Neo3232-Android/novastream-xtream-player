@@ -52,16 +52,19 @@ object ImdbRatings {
                 // miss/ambiguous AND matched-but-zero-rating
                 // ("!day|tt|genres") all retry immediately.
                 // Keep id/genres segments for identity reuse.
-                v.startsWith("!") || v.startsWith("?") ->
-                    "?0" + v.substringAfter('|', "")
-                        .let { if (it.isBlank()) "" else "|$it" }
+                // Keep miss/ambiguous stamps: expiring
+                // every launch retried thousands of titles
+                // and stuttered. Visible ? cards force one
+                // throttled retry via the badge instead.
                 else -> v
             }
         }
         // Overwrite in-memory poison too: loadCached can run
         // after a same-session ambiguous stamp landed.
         val incoming = migrated.filter { (k, v) ->
-            k !in resolved || v.startsWith("?0")
+            k !in resolved || v.startsWith("?0") ||
+                (resolved[k]?.startsWith("?") == true &&
+                    v.contains("|tt"))
         }
         androidx.compose.runtime.snapshots.Snapshot
             .withMutableSnapshot { resolved.putAll(incoming) }
@@ -245,9 +248,11 @@ object ImdbRatings {
      *  same-title/same-year results never land here. */
     fun recordMiss(item: StreamItem) {
         if (!needsResolve(item) &&
-            resolved[cacheKey(item)]?.startsWith("?") != true
+            resolved[cacheKey(item)]?.startsWith("?") != true &&
+            resolved[cacheKey(item)]?.startsWith("!") != true
         ) return
         val today = System.currentTimeMillis() / 86_400_000L
+        if (resolved[cacheKey(item)] == "!$today") return
         resolved[cacheKey(item)] = "!$today"
         trimToCap()
         persist?.invoke()
@@ -256,9 +261,11 @@ object ImdbRatings {
     /** Ambiguous identity: short 1-day retry, not a miss. */
     fun recordAmbiguous(item: StreamItem) {
         if (!needsResolve(item) &&
-            resolved[cacheKey(item)]?.startsWith("?") != true
+            resolved[cacheKey(item)]?.startsWith("?") != true &&
+            resolved[cacheKey(item)]?.startsWith("!") != true
         ) return
         val today = System.currentTimeMillis() / 86_400_000L
+        if (resolved[cacheKey(item)] == "?$today") return
         resolved[cacheKey(item)] = "?$today"
         trimToCap()
         persist?.invoke()

@@ -255,6 +255,33 @@ object BackdropArt {
     ): T? = (matchExactResult(candidates, year)
         as? MatchResult.Matched)?.value
 
+    /** 64-bit difference hash from 9x8 grayscale pixels. */
+    fun dHash(gray: IntArray): Long {
+        if (gray.size < 72) return 0L
+        var hash = 0L
+        for (y in 0 until 8) for (x in 0 until 8) {
+            hash = (hash shl 1) or
+                if (gray[y * 9 + x] > gray[y * 9 + x + 1]) 1L else 0L
+        }
+        return hash
+    }
+
+    fun hamming(a: Long, b: Long): Int =
+        java.lang.Long.bitCount(a xor b)
+
+    /** Poster identity winner: near-identical art with a
+     *  clear margin over every other exact candidate. */
+    fun posterWinnerIndex(distances: List<Int>): Int? {
+        if (distances.isEmpty()) return null
+        val ranked = distances.withIndex()
+            .sortedBy { it.value }
+        val best = ranked[0]
+        val second = ranked.getOrNull(1)?.value ?: 64
+        return if (best.value <= 10 && second - best.value >= 8) {
+            best.index
+        } else null
+    }
+
     /** Three-state exact match: ambiguity is not absence. */
     fun <T> matchExactResult(
         candidates: List<ExactCandidate<T>>,

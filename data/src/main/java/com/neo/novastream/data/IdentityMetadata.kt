@@ -120,7 +120,14 @@ object IdentityMetadata {
         java.util.concurrent.atomic.AtomicInteger(0)
     val ratingResolved =
         java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingPosterHash =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingProviderDetailFail =
+        java.util.concurrent.atomic.AtomicInteger(0)
     private val forcedAttemptMs = ConcurrentHashMap<String, Long>()
+    // Visible rating herd bound: at most 2 concurrent
+    // visible resolves; the rest queue off-Main, deduped.
+    private val visibleBudget = Semaphore(2)
 
     // Global metadata budget (perf audit 2026-12-26): visible
     // badges were unbounded while art (4) + rating (3) queues
@@ -373,10 +380,14 @@ object IdentityMetadata {
                 // Visible badge already waited for idle;
                 // priority avoids re-entering background
                 // gate/budget where it could starve.
-                val bundle = fetch(
-                    item, detail = false,
-                    priority = true, force = force,
-                )
+                val bundle = visibleBudget.withPermit {
+                    // Never start network while scrolling.
+                    BackgroundWorkGate.awaitNotScrolling()
+                    fetch(
+                        item, detail = false,
+                        priority = true, force = force,
+                    )
+                }
                 // Batch 6/6: visible fetch lands the art
                 // record too, not just the rating caches.
                 ArtRecordResolver.adoptFetched(
@@ -577,8 +588,13 @@ object IdentityMetadata {
         if (ratingAmbiguousNow) {
             ratingAmbiguous.incrementAndGet()
             val enriched = runCatching {
-                providerDetail?.invoke(item)
+                withTimeoutOrNull(6_000L) {
+                    providerDetail?.invoke(item)
+                }
             }.getOrNull()
+            if (enriched == null || enriched == item) {
+                ratingProviderDetailFail.incrementAndGet()
+            }
             if (enriched != null && enriched != item) {
                 ratingProviderDetail.incrementAndGet()
                 signals = BackdropArt.itemSignals(enriched)
@@ -648,6 +664,58 @@ object IdentityMetadata {
                     imdbId = metaImdbId(tmdbRoot)
                 }
                 if (cinemetaRoot == null && imdbId != null) {
+                    cinemetaRoot =
+                        fetchCinemetaMeta(type, imdbId).first
+                }
+            }
+        }
+
+        // Poster-identity rescue: provider art is the exact
+        // candidate poster even when filename/host differ and
+        // provider detail returns no cast/director. Bounded:
+        // visible ambiguous only, max 4 exact candidates,
+        // small downloads decoded off-Main. Clear winner only.
+        if ((tmdbAmbiguous && searchTmdbRating == null) ||
+            (cinemetaAmbiguous && imdbId == null)
+        ) {
+            val winner = posterHashWinner(
+                item, tmdbSearchRoot, year,
+            )
+            if (winner != null) {
+                ratingPosterHash.incrementAndGet()
+                if (metaId == null) metaId = winner.first
+                if (imdbId == null) imdbId = winner.second
+                if (searchTmdbRating == null) {
+                    searchTmdbRating = winner.third
+                }
+                tmdbAmbiguous = false
+                cinemetaAmbiguous = false
+                if (tmdbRoot == null && metaId != null) {
+                    tmdbRoot = fetchTmdbMeta(type, metaId).first
+                }
+                if (imdbId == null) {
+                    imdbId = metaImdbId(tmdbRoot)
+                }
+                if (cinemetaRoot == null && imdbId != null) {
+                    cinemetaRoot =
+                        fetchCinemetaMeta(type, imdbId).first
+                }
+            }
+        }
+        // Cinemeta search metas carry no director/cast, so
+        // score fetched candidate metas against provider
+        // signals when TMDB could not resolve identity.
+        if (cinemetaAmbiguous && imdbId == null &&
+            cinemetaSearchRoot != null
+        ) {
+            val scored = cinemetaCandidateWinner(
+                cinemetaSearchRoot, item.name, year, type,
+                signals,
+            )
+            if (scored != null) {
+                imdbId = scored
+                cinemetaAmbiguous = false
+                if (cinemetaRoot == null) {
                     cinemetaRoot =
                         fetchCinemetaMeta(type, imdbId).first
                 }
@@ -767,6 +835,143 @@ object IdentityMetadata {
             cinemetaCast = cinemetaCast,
             detailComplete = item.type != ContentType.SERIES,
         )
+    }
+
+    private fun exactMetas(
+        root: JsonObject?,
+        title: String,
+        year: Int?,
+    ): List<JsonObject> {
+        val metas = root?.get("metas") as? JsonArray
+            ?: return emptyList()
+        return metas.mapNotNull { it as? JsonObject }
+            .filter { meta ->
+                val name = (meta["name"] as? JsonPrimitive)
+                    ?.content.orEmpty()
+                val y = ((meta["releaseInfo"] as? JsonPrimitive)
+                    ?.content ?: (meta["year"] as? JsonPrimitive)
+                    ?.content)?.let {
+                    Regex("(19|20)\\d{2}").find(it)?.value
+                        ?.toIntOrNull()
+                }
+                BackdropArt.metadataTitleMatches(name, title) &&
+                    (year == null || y == year)
+            }.take(4)
+    }
+
+    private fun cinemetaCandidateWinner(
+        root: JsonObject?,
+        title: String,
+        year: Int?,
+        type: String,
+        signals: BackdropArt.ItemSignals,
+    ): String? {
+        val candidates = exactMetas(root, title, year)
+            .mapNotNull { meta ->
+                CanonicalId.validImdbId(
+                    (meta["id"] as? JsonPrimitive)?.content,
+                )
+            }.distinct().take(4)
+        if (candidates.size < 2) return candidates.firstOrNull()
+        val scored = candidates.map { id ->
+            val meta = fetchCinemetaMeta(type, id).first
+                ?.get("meta") as? JsonObject
+            id to if (meta == null) 0 else
+                BackdropArt.signalScore(meta, signals)
+        }.sortedByDescending { it.second }
+        val top = scored[0]
+        val second = scored.getOrNull(1)?.second ?: 0
+        return if (top.second >= 40 &&
+            top.second - second >= 25
+        ) top.first else null
+    }
+
+    private fun posterHashWinner(
+        item: StreamItem,
+        tmdbRootSearch: JsonObject?,
+        year: Int?,
+    ): Triple<String?, String?, Pair<Double, List<String>>?>? {
+        val providerHash = posterHash(item.icon) ?: return null
+        val candidates = exactMetas(
+            tmdbRootSearch, item.name, year,
+        ).filter { meta ->
+            val rating = (meta["imdbRating"] as? JsonPrimitive)
+                ?.content?.toDoubleOrNull() ?: 0.0
+            rating > 0.0
+        }
+        if (candidates.size < 2) return null
+        val distances = candidates.map { meta ->
+            val poster = (meta["poster"] as? JsonPrimitive)
+                ?.content.orEmpty()
+            val hash = posterHash(poster)
+            if (hash == null) 64 else
+                BackdropArt.hamming(providerHash, hash)
+        }
+        val index = BackdropArt.posterWinnerIndex(distances)
+            ?: return null
+        val meta = candidates[index]
+        val metaId = (meta["id"] as? JsonPrimitive)?.content
+            ?.trim()?.lowercase()?.takeIf {
+                Regex("tmdb:[1-9]\\d*").matches(it)
+            }
+        val imdb = CanonicalId.validImdbId(
+            (meta["imdb_id"] as? JsonPrimitive)?.content,
+        )
+        val rating = (meta["imdbRating"] as? JsonPrimitive)
+            ?.content?.toDoubleOrNull()
+            ?.takeIf { TmdbRatings.plausible(it) }
+        val genres = TmdbRatings.parseMetaGenres(meta)
+        return Triple(
+            metaId, imdb,
+            rating?.let { it to genres },
+        )
+    }
+
+    private fun posterHash(url: String): Long? {
+        if (!url.startsWith("http")) return null
+        val small = url.replace(
+            "image.tmdb.org/t/p/w500/",
+            "image.tmdb.org/t/p/w185/",
+        ).replace(
+            "image.tmdb.org/t/p/original/",
+            "image.tmdb.org/t/p/w185/",
+        )
+        val request = Request.Builder().url(small)
+            .header("User-Agent", UA).build()
+        return runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val bytes = BoundedBody.readBytes(
+                    response.body, 512 * 1024L,
+                )
+                val opts = android.graphics.BitmapFactory
+                    .Options().apply { inSampleSize = 4 }
+                val bitmap = android.graphics.BitmapFactory
+                    .decodeByteArray(bytes, 0, bytes.size, opts)
+                    ?: return null
+                try {
+                    val scaled = android.graphics.Bitmap
+                        .createScaledBitmap(bitmap, 9, 8, true)
+                    try {
+                        val gray = IntArray(72)
+                        for (y in 0 until 8) {
+                            for (x in 0 until 9) {
+                                val c = scaled.getPixel(x, y)
+                                gray[y * 9 + x] =
+                                    (android.graphics.Color.red(c) * 299 +
+                                        android.graphics.Color.green(c) * 587 +
+                                        android.graphics.Color.blue(c) * 114) / 1000
+                            }
+                        }
+                        BackdropArt.dHash(gray)
+                    } finally {
+                        if (scaled !== bitmap) scaled.recycle()
+                    }
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }.getOrNull()
     }
 
     /**

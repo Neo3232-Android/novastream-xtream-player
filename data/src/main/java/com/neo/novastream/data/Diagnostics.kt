@@ -175,7 +175,11 @@ object Diagnostics {
                 " providerDetail=" +
                 IdentityMetadata.ratingProviderDetail.get() +
                 " resolved=" +
-                IdentityMetadata.ratingResolved.get(),
+                IdentityMetadata.ratingResolved.get() +
+                " posterHash=" +
+                IdentityMetadata.ratingPosterHash.get() +
+                " providerDetailFail=" +
+                IdentityMetadata.ratingProviderDetailFail.get(),
         )
         if (enabled) {
             val frames = frameStats()

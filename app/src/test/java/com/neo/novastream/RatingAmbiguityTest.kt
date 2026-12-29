@@ -6,6 +6,7 @@ import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.JsonUtil
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TmdbRatings
+import com.neo.novastream.data.XtreamApi
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,8 +132,10 @@ class RatingAmbiguityTest {
         val oldDay = System.currentTimeMillis() / 86_400_000L - 2
         ImdbRatings.loadCached(mapOf(key to "!$oldDay"))
         TmdbRatings.loadCached(mapOf(key to "!$oldDay"))
-        assertTrue(ImdbRatings.needsResolve(item))
-        assertTrue(TmdbRatings.needsResolve(item))
+        // Anti-herd: load no longer expires every stamp;
+        // absent misses keep their 7-day TTL.
+        assertFalse(ImdbRatings.needsResolve(item))
+        assertFalse(TmdbRatings.needsResolve(item))
         // Same-day ambiguous stamp blocks background retry,
         // but reloading (app update) expires it immediately.
         ImdbRatings.recordAmbiguous(item)
@@ -145,8 +148,9 @@ class RatingAmbiguityTest {
         TmdbRatings.resolved.remove(key)
         ImdbRatings.loadCached(mapOf(key to stampedImdb))
         TmdbRatings.loadCached(mapOf(key to stampedTmdb))
-        assertTrue(ImdbRatings.needsResolve(item))
-        assertTrue(TmdbRatings.needsResolve(item))
+        // Visible ? badge forces retry; background does not.
+        assertFalse(ImdbRatings.needsResolve(item))
+        assertFalse(TmdbRatings.needsResolve(item))
         assertTrue(
             ImdbRatings.resolved[key]!!.startsWith("?"),
         )
@@ -306,7 +310,7 @@ class RatingProviderDetailTest {
         TmdbRatings.loadCached(
             mapOf(key to "0.0|Drama|$today"),
         )
-        assertTrue(ImdbRatings.needsResolve(item))
+        assertFalse(ImdbRatings.needsResolve(item))
         assertTrue(TmdbRatings.needsResolve(item))
         assertEquals("tt0350258", ImdbRatings.imdbIdFor(item))
         // Forced fetch result overwrites ambiguous stamp.
@@ -322,5 +326,22 @@ class RatingProviderDetailTest {
         assertEquals(7.7, TmdbRatings.ratingFor(item)!!, 0.001)
         ImdbRatings.resolved.remove(key)
         TmdbRatings.resolved.remove(key)
+    }
+
+    @Test
+    fun `poster hash winner needs near identity and margin`() {
+        val gray = IntArray(72) { (it * 37) % 251 }
+        val hash = BackdropArt.dHash(gray)
+        assertEquals(0, BackdropArt.hamming(hash, hash))
+        assertEquals(1, BackdropArt.posterWinnerIndex(listOf(28, 4, 31)))
+        assertEquals(null, BackdropArt.posterWinnerIndex(listOf(9, 12)))
+        assertEquals(null, BackdropArt.posterWinnerIndex(listOf(18, 40)))
+    }
+
+    @Test
+    fun `provider duration aliases parse`() {
+        assertEquals(7680L, XtreamApi.parseDurationSecs("02:08:00"))
+        assertEquals(5760L, XtreamApi.parseDurationSecs("96 min"))
+        assertEquals(9120L, XtreamApi.parseDurationSecs("2h 32m"))
     }
 }

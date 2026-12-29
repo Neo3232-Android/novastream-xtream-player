@@ -2309,20 +2309,7 @@ private fun UpdateProgressSection(state: UpdateState) {
                 } else {
                     "Downloading update… "
                 }) + state.updateProgress
-                    .coerceIn(0, 100) + "%" +
-                    if (!installing &&
-                        state.updateSpeedBytesPerSec > 0
-                    ) {
-                        " · " + "%.1f".format(
-                            java.util.Locale.US,
-                            state.updateSpeedBytesPerSec /
-                                1048576.0,
-                        ) + " MB/s" +
-                            if (state.updateEtaSeconds >= 0) {
-                                " · " +
-                                    state.updateEtaSeconds + "s left"
-                            } else ""
-                    } else "",
+                    .coerceIn(0, 100) + "%",
             ),
             style = MaterialTheme.typography.bodySmall,
             color = Color.White,

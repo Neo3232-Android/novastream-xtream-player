@@ -83,6 +83,27 @@ class XtreamApi(private val userAgent: String) {
         .build()
 
     companion object {
+    fun parseDurationSecs(raw: String): Long {
+        val text = raw.trim()
+        if (text.isBlank()) return 0L
+        val parts = text.split(":").mapNotNull {
+            it.trim().toLongOrNull()
+        }
+        if (parts.size == 3) {
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        }
+        if (parts.size == 2) return parts[0] * 60 + parts[1]
+        val mins = Regex("(\\d+)").find(text)?.value
+            ?.toLongOrNull() ?: return 0L
+        return if (text.contains("h", true)) {
+            val h = Regex("(\\d+)\\s*h").find(text)?.value
+                ?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
+            val m = Regex("(\\d+)\\s*m").find(text)?.value
+                ?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
+            h * 3600 + m * 60
+        } else mins * 60
+    }
+
         // Small endpoints (auth/EPG/detail) stay tightly capped; catalog
         // sections stream and get a much larger ceiling.
         private const val MAX_BODY_BYTES = 16L * 1024 * 1024
@@ -1161,7 +1182,13 @@ class XtreamApi(private val userAgent: String) {
             genre = info.str("genre").ifBlank { item.genre },
             releaseDate = info.firstStr("releasedate", "release_date").ifBlank { item.releaseDate },
             rating = CatalogQuery.normalizeRating(info.double("rating")).takeIf { it > 0 } ?: CatalogQuery.normalizeRating(item.rating),
-            durationSecs = info.long("duration_secs").takeIf { it > 0 } ?: item.durationSecs,
+            durationSecs = info.long("duration_secs").takeIf { it > 0 }
+                ?: parseDurationSecs(
+                    info.firstStr(
+                        "duration", "runtime",
+                        "episode_run_time", "duration_mins",
+                    ),
+                ).takeIf { it > 0 } ?: item.durationSecs,
             trailer = info.str("youtube_trailer").ifBlank { item.trailer },
             icon = CatalogQuery.normalizeArtUrl(
                 info.firstStr("movie_image", "cover_big"),
