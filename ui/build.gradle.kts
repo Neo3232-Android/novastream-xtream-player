@@ -82,3 +82,9 @@ dependencies {
 roborazzi {
     outputDir.set(file("src/test/snapshots"))
 }
+
+// Audit combined batch: report-only stability/metrics (see :app).
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}

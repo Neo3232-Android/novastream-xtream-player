@@ -22,7 +22,10 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.neo.novastream.ui.DangerButton
 import com.neo.novastream.ui.GlassButton
 import com.neo.novastream.ui.GradientButton
+import com.neo.novastream.data.AppSettings
+import com.neo.novastream.data.ThemeMode
 import com.neo.novastream.ui.L10n
+import com.neo.novastream.ui.NovaStreamTheme
 import com.neo.novastream.ui.NovaChip
 import com.neo.novastream.ui.SeeAllButton
 import org.junit.After
@@ -54,7 +57,7 @@ class ComponentsScreenshotTest {
 
     @Test fun buttonsEnglish() {
         composeRule.setContent {
-            MaterialTheme {
+            NovaStreamTheme(AppSettings(themeMode = ThemeMode.DARK)) {
                 Column(
                     modifier = Modifier
                         .width(360.dp)
@@ -82,7 +85,7 @@ class ComponentsScreenshotTest {
             CompositionLocalProvider(
                 LocalLayoutDirection provides LayoutDirection.Rtl,
             ) {
-                MaterialTheme {
+                NovaStreamTheme(AppSettings(themeMode = ThemeMode.DARK, appLanguage = "ar")) {
                     Column(
                         modifier = Modifier
                             .width(360.dp)
@@ -109,7 +112,7 @@ class ComponentsScreenshotTest {
                     density = density.density, fontScale = 1.6f,
                 ),
             ) {
-                MaterialTheme {
+                NovaStreamTheme(AppSettings(themeMode = ThemeMode.DARK)) {
                     Column(
                         modifier = Modifier
                             .width(360.dp)

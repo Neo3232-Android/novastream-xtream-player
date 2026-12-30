@@ -370,7 +370,7 @@ fun PosterImage(
             displayed, candidates, failedUrls,
         )
         if (next?.first != displayed?.first) {
-            if (displayed != null) previousUrl = displayed!!.first
+            displayed?.let { previousUrl = it.first }
             displayed = next
         }
     }

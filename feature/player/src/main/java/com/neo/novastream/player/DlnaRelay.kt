@@ -1785,8 +1785,10 @@ object DlnaRelay {
             )
             output.write(warmed.prefix)
             output.flush()
+            val body = resp.body
+                ?: error("live upstream response has no body")
             val served = warmed.prefix.size + copyStream(
-                resp.body!!.byteStream(), output, 0L,
+                body.byteStream(), output, 0L,
                 length - warmed.prefix.size,
                 flushEach = true,
             )

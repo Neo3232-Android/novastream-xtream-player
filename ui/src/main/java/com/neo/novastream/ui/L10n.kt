@@ -1247,7 +1247,7 @@ object L10n {
                     "It may be incomplete — delete it and download again." ->
                     "تعذّر تشغيل هذا الملف المنزّل. قد يكون غير مكتمل — احذفه ونزّله مجددًا."
                 Regex("""^The server refused this stream \(HTTP (\d+)\)\. Your account may have reached its connection limit, or the login expired — close other streams/devices, then Retry\.$""").matches(head) ->
-                    "رفض الخادم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])}). قد يكون حسابك بلغ حد الاتصال أو انتهى تسجيل الدخول — أغلق البثوث/الأجهزة الأخرى ثم أعد المحاولة."
+                    "رفض الخادم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)?.groupValues?.getOrNull(1).orEmpty())}). قد يكون حسابك بلغ حد الاتصال أو انتهى تسجيل الدخول — أغلق البثوث/الأجهزة الأخرى ثم أعد المحاولة."
                 head == "The server says this stream doesn't exist " +
                     "(HTTP 404). It may have been removed or moved." ->
                     "يقول الخادم إن هذا البث غير موجود (HTTP ٤٠٤). قد يكون حُذف أو نُقل."
@@ -1255,9 +1255,9 @@ object L10n {
                     "(HTTP 429). Wait a moment, then Retry." ->
                     "الخادم يحدّ من طلبات هذا الحساب (HTTP ٤٢٩). انتظر قليلًا ثم أعد المحاولة."
                 Regex("""^The server failed while serving this stream \(HTTP (\d+)\)\. Try again shortly\.$""").matches(head) ->
-                    "فشل الخادم أثناء تقديم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])}). حاول مجددًا بعد قليل."
+                    "فشل الخادم أثناء تقديم هذا البث (HTTP ${digits(Regex("""HTTP (\d+)""").find(head)?.groupValues?.getOrNull(1).orEmpty())}). حاول مجددًا بعد قليل."
                 Regex("""^The server answered HTTP (\d+) for this stream\.$""").matches(head) ->
-                    "رد الخادم بـ HTTP ${digits(Regex("""HTTP (\d+)""").find(head)!!.groupValues[1])} لهذا البث."
+                    "رد الخادم بـ HTTP ${digits(Regex("""HTTP (\d+)""").find(head)?.groupValues?.getOrNull(1).orEmpty())} لهذا البث."
                 head == "Couldn't reach the server — its address didn't " +
                     "resolve. Check your connection/DNS, then Retry." ->
                     "تعذّر الوصول إلى الخادم — لم يُحلّ عنوانه. تحقق من اتصالك/DNS ثم أعد المحاولة."

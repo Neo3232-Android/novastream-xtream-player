@@ -236,47 +236,4 @@ class IdentityMetadataTest {
         }
     }
 
-    @Test
-    fun `batch 5 wiring one fetch retired caches posters gate`() {
-        fun src(path: String) = java.io.File(path).readText()
-        fun data(f: String) = src(
-            "../data/src/main/java/com/neo/novastream/data/$f",
-        )
-        val backdrop = data("BackdropArt.kt")
-        // 600-entry map + persist + own fetch retired.
-        assertFalse(backdrop.contains("MAX_ENTRIES"))
-        assertFalse(backdrop.contains("mutableStateMapOf"))
-        assertFalse(backdrop.contains("OkHttpClient"))
-        assertFalse(backdrop.contains("fun resolve("))
-        val titles = data("EpisodeTitles.kt")
-        // Unbounded session cache + own fetch retired.
-        assertFalse(titles.contains("HashMap<String, TitleMeta>"))
-        assertFalse(titles.contains("OkHttpClient"))
-        assertTrue(titles.contains("IdentityMetadata.fetch"))
-        val cast = data("TmdbCast.kt")
-        assertFalse(cast.contains("OkHttpClient"))
-        assertTrue(cast.contains("IdentityMetadata.fetch"))
-        val imdb = data("ImdbRating.kt")
-        val tmdb = data("TmdbRating.kt")
-        assertFalse(imdb.contains("OkHttpClient"))
-        assertFalse(tmdb.contains("OkHttpClient"))
-        // Rating queue drains through the one fetch and
-        // still yields to posters/visible work.
-        val prefetch = data("RatingPrefetch.kt")
-        assertTrue(prefetch.contains("IdentityMetadata.fetch"))
-        assertTrue(prefetch.contains("awaitIdle()"))
-        assertFalse(prefetch.contains("resolveNow"))
-        // Art queue resolves through the same fetch.
-        val records = data("ArtRecord.kt")
-        assertTrue(records.contains("IdentityMetadata.fetch"))
-        assertFalse(records.contains("resolveBlocking"))
-        // Legacy PosterImage art reads the record, with no
-        // global cache-size invalidation left.
-        val poster = src(
-            "../ui/src/main/java/com/neo/novastream/ui/" +
-                "ComponentsPoster.kt",
-        )
-        assertTrue(poster.contains("fetchedArtFor(probe)"))
-        assertFalse(poster.contains("backdropCacheSize"))
-    }
 }

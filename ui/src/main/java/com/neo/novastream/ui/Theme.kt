@@ -851,7 +851,7 @@ object NovaColors {
                 cachedCardSource = auroraCardFill
                 cachedCardBrushes = auroraTints.map { auroraCardFill }
             }
-            return cachedCardBrushes!!
+            return cachedCardBrushes.orEmpty()
         }
     private var cachedRimBrushes: List<Brush>? = null
     private var cachedRimSource: Brush? = null
@@ -861,7 +861,7 @@ object NovaColors {
                 cachedRimSource = auroraRim
                 cachedRimBrushes = auroraTints.map { auroraRim }
             }
-            return cachedRimBrushes!!
+            return cachedRimBrushes.orEmpty()
         }
     private fun auroraIndex(seed: String): Int =
         (seed.hashCode() and Int.MAX_VALUE) % auroraTints.size

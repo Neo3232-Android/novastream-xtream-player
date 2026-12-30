@@ -34,8 +34,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 393
-        versionName = "1.2.377"
+        versionCode = 394
+        versionName = "1.2.378"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Audit2 #48: the app ships English + Arabic only
         // (locales_config.xml); without this, ~80 library locales
@@ -374,3 +374,12 @@ dependencyGuard {
 // with -Pkgene, so normal builds/releases are never mutated. Run
 // occasionally via the manual mutation workflow, never per build:
 //   ./gradlew :app:kgeneRun -Pkgene
+
+// Audit combined batch: Compose compiler stability/metrics
+// reports are report-only build outputs (never shipped, never
+// a gate) so unstable card parameters can be found from data
+// instead of guessing at recomposition.
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}

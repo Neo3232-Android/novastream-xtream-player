@@ -451,13 +451,15 @@ object IdentityMetadata {
         // Both metas in parallel when both ids are already
         // known (the common canonical-id case): one round
         // trip each, never the old five sequential chains.
-        if (metaId != null && imdbId != null) {
+        val knownMetaId = metaId
+        val knownImdbId = imdbId
+        if (knownMetaId != null && knownImdbId != null) {
             coroutineScope {
                 val tmdb = async(Dispatchers.IO) {
-                    fetchTmdbMeta(type, metaId!!)
+                    fetchTmdbMeta(type, knownMetaId)
                 }
                 val cinemeta = async(Dispatchers.IO) {
-                    fetchCinemetaMeta(type, imdbId!!)
+                    fetchCinemetaMeta(type, knownImdbId)
                 }
                 val (tmdbFetched, tmdbRejected) = tmdb.await()
                 val (cinemetaFetched, cinemetaRejected) =
@@ -1047,8 +1049,9 @@ object IdentityMetadata {
         var cast = TmdbCast.combineCast(base.cast, tvmazeCast)
         if (cast.size < 8 && episodesRoot != null) {
             val guest = ArrayList<CastMember>()
+            val knownEpisodesRoot = episodesRoot
             for (episodeId in TmdbCast
-                .firstEpisodeIdsPerSeason(episodesRoot!!)) {
+                .firstEpisodeIdsPerSeason(knownEpisodesRoot)) {
                 val root = getJsonElement(
                     "https://api.tvmaze.com/episodes/" +
                         "$episodeId/guestcast",
