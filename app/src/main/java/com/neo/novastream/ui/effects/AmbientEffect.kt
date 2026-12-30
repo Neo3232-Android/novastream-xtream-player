@@ -6,11 +6,8 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -23,7 +20,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -37,9 +33,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 // Ambient light renderer for the effects engine.
 //
@@ -194,64 +188,6 @@ private class AmbientFallbackCache {
     var phaseA: ImageBitmap? = null
     var phaseB: ImageBitmap? = null
     var blob: ImageBitmap? = null
-}
-
-/** Cached soft-glow bitmap + touch blob for one spec/size. */
-internal class CachedAmbientGlow(
-    val bitmap: ImageBitmap,
-    val blob: ImageBitmap,
-)
-
-/**
- * Process glow cache (v1.2.387 GPU jank): diagnostics showed
- * issue=149 gpu=85 dominant steady frames. The AGSL glow
- * re-ran exp/pow/sin per ring pixel for three composed
- * Featured pages at ~30Hz idle plus every pager frame.
- * The approved Strong Art Bleed is static soft light, so it
- * is now baked ONCE per colour/size at low resolution (soft
- * glow upscales invisibly, same falloff maths, edge-zero
- * mask) and drawn as one texture; breath/dim/entrance ride
- * draw alpha, lean rides a small transform, touch bloom
- * rides the blob overlay. Shader remains only until the
- * bitmap lands / if generation fails. Bounded LRU; evicted
- * bitmaps are unreferenced, never recycled.
- */
-internal object AmbientBitmapCache {
-    private val entries =
-        object : LinkedHashMap<String, CachedAmbientGlow>(16, 0.75f, true) {
-            override fun removeEldestEntry(
-                eldest: MutableMap.MutableEntry<String, CachedAmbientGlow>?,
-            ): Boolean = size > 16
-        }
-
-    @Synchronized
-    fun get(key: String): CachedAmbientGlow? = entries[key]
-
-    @Synchronized
-    fun put(key: String, glow: CachedAmbientGlow) {
-        entries[key] = glow
-    }
-
-    @Synchronized
-    fun clearForTest() = entries.clear()
-}
-
-internal fun ambientGlowCacheKey(
-    spec: EffectSpec,
-    cardWidthDp: Float,
-    cardHeightDp: Float,
-    rtl: Boolean,
-): String = buildString {
-    append(cardWidthDp.roundToInt()).append('x')
-    append(cardHeightDp.roundToInt()).append('|')
-    append(if (rtl) "rtl" else "ltr").append('|')
-    append(spec.cornerRadiusDp).append('|')
-    append(spec.spreadDp).append('|')
-    append(spec.neighbourFadeDp).append('|')
-    append(spec.layerPadDp).append('|')
-    append(spec.falloffSharpness).append('|')
-    append(spec.innerPassAlphaFactor).append('|')
-    spec.safeColors.forEach { append(it.toArgb()).append(',') }
 }
 
 /**
@@ -415,6 +351,26 @@ internal fun ambientRingRects(
 }
 
 /**
+ * Per-page shader caches (v1.2.388): the exact approved
+ * AGSL light, without per-draw allocation or redundant
+ * uniform writes. Static uniforms (size, pad, radius,
+ * colours, RTL, falloff) are set only when they change;
+ * the ShaderBrush and ring rects are built once per
+ * size/spec. Dynamic uniforms (time, alpha, reach, lean,
+ * bloom, touch, sheen) still update every draw, so the
+ * rendered light is pixel-identical to the uncached path.
+ */
+private class AmbientShaderCache {
+    var spec: EffectSpec? = null
+    var rtl: Boolean = false
+    var density: Float = 0f
+    var width: Float = 0f
+    var height: Float = 0f
+    var padPx: Float = 0f
+    var rects: List<AmbientRect> = emptyList()
+}
+
+/**
  * Shader draw, API 33+ only. Extracted with @RequiresApi so
  * lint can prove the guard; callers check SDK_INT first and
  * fall back to the masked bitmap below API 33.
@@ -422,6 +378,8 @@ internal fun ambientRingRects(
 @RequiresApi(33)
 private fun DrawScope.drawAmbientShader(
     shader: RuntimeShader,
+    brush: ShaderBrush,
+    cache: AmbientShaderCache,
     spec: EffectSpec,
     anim: EffectAnimationState,
     motion: Boolean,
@@ -436,9 +394,46 @@ private fun DrawScope.drawAmbientShader(
 ) {
     val w = size.width
     val h = size.height
-    shader.setFloatUniform("uSize", w, h)
-    shader.setFloatUniform("uPad", padPx)
-    shader.setFloatUniform("uRadius", spec.cornerRadiusDp * density)
+    val staticChanged = cache.spec != spec ||
+        cache.rtl != rtl || cache.density != density ||
+        cache.width != w || cache.height != h ||
+        cache.padPx != padPx
+    if (staticChanged) {
+        val colors = spec.safeColors
+        shader.setFloatUniform("uSize", w, h)
+        shader.setFloatUniform("uPad", padPx)
+        shader.setFloatUniform(
+            "uRadius", spec.cornerRadiusDp * density,
+        )
+        shader.setFloatUniform(
+            "uInnerFactor", spec.innerPassAlphaFactor,
+        )
+        shader.setFloatUniform("uSharpness", spec.falloffSharpness)
+        shader.setFloatUniform("uRtl", if (rtl) 1f else 0f)
+        // Explicit calls (not a lambda): lint's API-33
+        // guard analysis loses the check inside lambdas.
+        shader.setFloatUniform(
+            "uColor0",
+            colors[0].red, colors[0].green, colors[0].blue,
+        )
+        shader.setFloatUniform(
+            "uColor1",
+            colors[1].red, colors[1].green, colors[1].blue,
+        )
+        shader.setFloatUniform(
+            "uColor2",
+            colors[2].red, colors[2].green, colors[2].blue,
+        )
+        cache.spec = spec
+        cache.rtl = rtl
+        cache.density = density
+        cache.width = w
+        cache.height = h
+        cache.padPx = padPx
+        cache.rects = ambientRingRects(
+            w, h, padPx, spec.cornerRadiusDp * density,
+        )
+    }
     shader.setFloatUniform(
         "uTime", if (motion) anim.timeSeconds else 1.7f,
     )
@@ -449,8 +444,6 @@ private fun DrawScope.drawAmbientShader(
             effectSwipeReachFactor(pageDistance) * density,
     )
     shader.setFloatUniform("uLean", lean)
-    shader.setFloatUniform("uInnerFactor", spec.innerPassAlphaFactor)
-    shader.setFloatUniform("uSharpness", spec.falloffSharpness)
     shader.setFloatUniform(
         "uReachY", effectVerticalReachDp(spec, bloom) * density,
     )
@@ -458,29 +451,16 @@ private fun DrawScope.drawAmbientShader(
     shader.setFloatUniform(
         "uTouch", anim.touchX.value * w, anim.touchY.value * h,
     )
-    shader.setFloatUniform("uSheen", anim.sheenPhase)
-    shader.setFloatUniform("uRtl", if (rtl) 1f else 0f)
-    // Explicit calls (not a lambda): lint's API-33
-    // guard analysis loses the check inside lambdas.
+    // Far ghost pages pass motion=false and must not read
+    // the shared clock (that read is what redraws them on
+    // every idle tick); sheen parks off-card for them.
     shader.setFloatUniform(
-        "uColor0",
-        spec.safeColors[0].red, spec.safeColors[0].green, spec.safeColors[0].blue,
-    )
-    shader.setFloatUniform(
-        "uColor1",
-        spec.safeColors[1].red, spec.safeColors[1].green, spec.safeColors[1].blue,
-    )
-    shader.setFloatUniform(
-        "uColor2",
-        spec.safeColors[2].red, spec.safeColors[2].green, spec.safeColors[2].blue,
+        "uSheen", if (motion) anim.sheenPhase else 2f,
     )
     // Ring-only draw (home-perf batch 1): same shader, same
     // fragCoord space, only the pixels that can actually be
     // seen -- never the card interior the opaque card covers.
-    val brush = ShaderBrush(shader)
-    for (rect in ambientRingRects(
-        w, h, padPx, spec.cornerRadiusDp * density,
-    )) {
+    for (rect in cache.rects) {
         drawRect(
             brush = brush,
             topLeft = Offset(rect.left, rect.top),
@@ -545,8 +525,6 @@ fun Modifier.ambientEffect(
     val anim = rememberEffectAnimation(spec, motion)
     val cache = remember { AmbientFallbackCache() }
     val leanTracker = remember { AmbientLeanTracker() }
-    var glowReadyTick by remember { mutableIntStateOf(0) }
-    val glowGenerating = remember { mutableSetOf<String>() }
     val shader = remember {
         if (Build.VERSION.SDK_INT >= 33) {
             runCatching { RuntimeShader(AMBIENT_AGSL) }.getOrNull()
@@ -554,6 +532,12 @@ fun Modifier.ambientEffect(
             null
         }
     }
+    // Cached brush + static-uniform/ring cache: built once
+    // per page, never per draw (v1.2.388).
+    val shaderBrush = remember(shader) {
+        shader?.let { ShaderBrush(it) }
+    }
+    val shaderCache = remember { AmbientShaderCache() }
     // Performance Engine kill switch (v1.2.381): flag off
     // removes the ambient layer entirely. Default on =
     // exact current design; scrolling never dims either
@@ -627,7 +611,14 @@ fun Modifier.ambientEffect(
             // Swipe lean from real pager velocity (manual
             // swipe and auto-advance alike); settles even
             // when the page lands. Static when motion off.
-            val lean = if (motion) {
+            // Far ghost pages (distance ~1, dimmed peek only)
+            // freeze their light: they do not read the shared
+            // clock, so idle ticks redraw only the centred
+            // page instead of all three composed pages. The
+            // exact shader resumes the moment a swipe brings
+            // the page near centre; settled look unchanged.
+            val animateGlow = motion && pageDistance < 0.85f
+            val lean = if (motion && pageDistance < 0.98f) {
                 // Lean uses its own monotonic clock: glow
                 // time writes are quantized to ~60Hz, which
                 // halved lean velocity + pulsed decay at
@@ -640,93 +631,24 @@ fun Modifier.ambientEffect(
             } else {
                 0f
             }
-            val alpha = (effectIdleAlpha(spec, anim.breath) +
+            val breath = if (animateGlow) anim.breath else 0.5f
+            val alpha = (effectIdleAlpha(spec, breath) +
                 0.14f * bloom) * dim * anim.entrance.value
             val padPx = spec.layerPadDp * density
-            // Cached-bitmap glow (v1.2.387): read tick so the
-            // draw invalidates when async generation lands.
-            @Suppress("UNUSED_EXPRESSION") glowReadyTick
-            val glowKey = ambientGlowCacheKey(
-                spec, w / density, h / density, rtl,
-            )
-            val cachedGlow = AmbientBitmapCache.get(glowKey)
-            if (cachedGlow == null &&
-                glowGenerating.add(glowKey)
+            // Exact approved AGSL shader glow (restored
+            // v1.2.388: the v1.2.387 baked 224px bitmap did
+            // not look as good as the shader on Mohammed's
+            // GT 6, so it is gone; frame cost is cut by
+            // ring-only draw, cached brush/uniforms/rects,
+            // a ~20Hz idle clock, and far ghost pages not
+            // redrawing on clock ticks -- never by changing
+            // the light itself).
+            if (shader != null && shaderBrush != null &&
+                Build.VERSION.SDK_INT >= 33
             ) {
-                scope.launch {
-                    val generated = runCatching {
-                        withContext(Dispatchers.Default) {
-                            CachedAmbientGlow(
-                                bitmap = ambientFallbackBitmap(
-                                    spec, w / density, h / density,
-                                    phase = 0.12f, rtl = rtl,
-                                    bitmapWidth = 224,
-                                ),
-                                blob = ambientBlobBitmap(
-                                    spec.safeColors[1],
-                                ),
-                            )
-                        }
-                    }.getOrNull()
-                    if (generated != null) {
-                        AmbientBitmapCache.put(glowKey, generated)
-                        glowReadyTick++
-                    }
-                    glowGenerating.remove(glowKey)
-                }
-            }
-            if (cachedGlow != null) {
-                val dstOffset = IntOffset(
-                    -padPx.roundToInt(), -padPx.roundToInt(),
-                )
-                val dstSize = IntSize(
-                    (w + padPx * 2f).roundToInt(),
-                    (h + padPx * 2f).roundToInt(),
-                )
-                withTransform({
-                    // Swipe lean: leading edge stretches /
-                    // brightens via alpha above; the baked
-                    // ring shifts + widens toward travel.
-                    translate(left = lean * padPx * 0.35f)
-                    scale(
-                        scaleX = 1f + 0.08f * kotlin.math.abs(lean),
-                        scaleY = 1f,
-                        pivot = Offset(w / 2f, h / 2f),
-                    )
-                }) {
-                    drawImage(
-                        image = cachedGlow.bitmap,
-                        dstOffset = dstOffset,
-                        dstSize = dstSize,
-                        alpha = alpha.coerceIn(0f, 1f),
-                        filterQuality = FilterQuality.Low,
-                    )
-                }
-                if (bloom > 0.01f) {
-                    val shift = effectTouchShift(anim.touchX.value, rtl)
-                    val touchColor = if (shift < 0.5f) {
-                        lerp(spec.safeColors[0], spec.safeColors[1], shift * 2f)
-                    } else {
-                        lerp(spec.safeColors[1], spec.safeColors[2], (shift - 0.5f) * 2f)
-                    }
-                    val blobSize = (w * (0.85f + 0.45f * bloom)).roundToInt()
-                    drawImage(
-                        image = cachedGlow.blob,
-                        dstOffset = IntOffset(
-                            (anim.touchX.value * w - blobSize / 2f).roundToInt(),
-                            (anim.touchY.value * h - blobSize / 2f).roundToInt(),
-                        ),
-                        dstSize = IntSize(blobSize, blobSize),
-                        alpha = (spec.bloomAlpha * bloom * dim *
-                            anim.entrance.value).coerceIn(0f, 1f),
-                        colorFilter = androidx.compose.ui.graphics.ColorFilter
-                            .tint(touchColor),
-                        filterQuality = FilterQuality.Low,
-                    )
-                }
-            } else if (shader != null && Build.VERSION.SDK_INT >= 33) {
                 drawAmbientShader(
-                    shader, spec, anim, motion, rtl, density,
+                    shader, shaderBrush, shaderCache, spec, anim,
+                    animateGlow, rtl, density,
                     alpha, bloom, dim, padPx, lean, pageDistance,
                 )
             } else {
@@ -772,7 +694,7 @@ fun Modifier.ambientEffect(
                     (w + padPx * 2f).roundToInt(),
                     (h + padPx * 2f).roundToInt(),
                 )
-                val drift = anim.driftPhase
+                val drift = if (animateGlow) anim.driftPhase else 0f
                 cache.phaseA?.let {
                     drawImage(
                         image = it,

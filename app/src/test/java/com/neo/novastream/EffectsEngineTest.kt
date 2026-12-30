@@ -388,3 +388,5 @@ class EffectsEngineTest {
         }
     }
 }
+
+// v1.2.388: reviewed, values unchanged (bitmap glow removed, shader restored).

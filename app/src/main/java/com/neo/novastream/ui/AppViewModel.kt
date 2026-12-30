@@ -4084,6 +4084,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 java.util.concurrent.ConcurrentHashMap<String, Long>()
             val pendingCounts =
                 java.util.concurrent.ConcurrentHashMap<String, Int>()
+            // Progress callback throttle (v1.2.388): byte /
+            // item / decompressed signals are cumulative, so
+            // skipping intermediate ones loses nothing; the
+            // next signal carries the full count. Publishing
+            // at ~25Hz instead of per-chunk keeps BytePlan
+            // recompute + loading-screen recomposition off
+            // the download's critical path. Completion
+            // (onProgress) is never throttled.
+            val lastProgressPublishMs =
+                java.util.concurrent.ConcurrentHashMap<String, Long>()
+            fun progressThrottled(step: String): Boolean {
+                val now = System.currentTimeMillis()
+                val last = lastProgressPublishMs[step] ?: 0L
+                if (now - last < 40L) return true
+                lastProgressPublishMs[step] = now
+                return false
+            }
             fun sectionOf(step: String): String? = when (step) {
                 "live", "liveCats" -> "live"
                 "vod", "vodCats", "enrichVod" -> "vod"
@@ -4223,6 +4240,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (step == "enrichVod" || step == "enrichSeries") {
                         return@bytes
                     }
+                    if (progressThrottled(step)) return@bytes
                     val overall = bytePlan.update(step, received, total)
                     val section = sectionOf(step)
                     var changed = false
@@ -4322,12 +4340,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val onItems: (String, Int) -> Unit = items@{ step, count ->
                 if (!isCurrent()) return@items
+                if (progressThrottled(step + "|items")) return@items
                 val overall = bytePlan.updateItems(step, count.toLong())
                 sectionOf(step)?.let { publishSectionPercent(it, overall) }
             }
             val onDecompressed: (String, Long) -> Unit =
                 decomp@{ step, bytes ->
                     if (!isCurrent()) return@decomp
+                    if (progressThrottled(step + "|decomp")) {
+                        return@decomp
+                    }
                     val overall = bytePlan.updateDecompressed(step, bytes)
                     sectionOf(step)?.let {
                         publishSectionPercent(it, overall)
@@ -4520,9 +4542,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                         com.neo.novastream.data.TasteSignal.HIDDEN
                                 }
                                 .map { it.key }.toSet()
-                            for (type in listOf(
+                            // Movies + Series prepared computes
+                            // overlap (v1.2.388): running them
+                            // one after another on the refresh
+                            // screen added both full computes
+                            // to the perceived refresh time.
+                            // Both still verify before honest
+                            // 100% and instant return.
+                            coroutineScope {
+                            listOf(
                                 ContentType.VOD, ContentType.SERIES,
-                            )) {
+                            ).map { type ->
+                                async(Dispatchers.Default) {
                                 val prepared = prepareDefaultBrowse(
                                     vm = this@AppViewModel,
                                     catalog = verifiedCatalog,
@@ -4559,6 +4590,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                         loadOverallPercent = bytePlan.percent(),
                                     )
                                 }
+                                }
+                            }.forEach { it.await() }
                             }
                             true
                         }

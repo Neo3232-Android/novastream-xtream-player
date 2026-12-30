@@ -69,7 +69,7 @@ object EffectSprings {
  * Batch 4 (audit #13): ONE shared clock for every effect
  * instance (the three composed Featured pages used to run
  * three frame loops + three shader-time writes). A single
- * driver instance advances it at ~30Hz while RESUMED; if
+ * driver instance advances it at ~20Hz while RESUMED; if
  * that page is disposed another instance takes over within
  * 250ms. Entrance/bloom stay per-instance. Phases are now
  * in sync across pages; the light itself is unchanged.
@@ -164,7 +164,7 @@ internal fun rememberEffectAnimation(
                         var lastWriteNanos = 0L
                         while (true) {
                             // Freeze breath/beam writes during
-                            // any scroll (v1.2.317): 30Hz AGSL
+                            // any scroll (v1.2.317): idle AGSL
                             // re-raster x3 pages competed with
                             // fling frames. Swipe lean is
                             // draw-phase and still updates;
@@ -177,10 +177,10 @@ internal fun rememberEffectAnimation(
                                 continue
                             }
                             // Sleep to just before the next
-                            // ~30Hz quantum, then resync on
+                            // ~20Hz quantum, then resync on
                             // one frame (v1.2.308): waking on
                             // every vsync (120x/s) to write
-                            // 30x/s competed with scroll
+                            // 20x/s competed with scroll
                             // frames. Phase is frame-time
                             // based, so the light is identical.
                             withFrameNanos { frame ->
@@ -190,7 +190,7 @@ internal fun rememberEffectAnimation(
                                         SharedEffectClock.timeSeconds
                                 }
                                 if (frame - lastWriteNanos >=
-                                    32_000_000L
+                                    48_000_000L
                                 ) {
                                     lastWriteNanos = frame
                                     SharedEffectClock.timeSeconds =
@@ -199,7 +199,7 @@ internal fun rememberEffectAnimation(
                                         1_000_000_000f
                                 }
                             }
-                            kotlinx.coroutines.delay(28)
+                            kotlinx.coroutines.delay(44)
                         }
                     }
                 } finally {

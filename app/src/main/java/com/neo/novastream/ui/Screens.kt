@@ -359,8 +359,18 @@ object BrowseResultCache {
     @Volatile
     private var generation: Any? = null
 
-    private val shared =
-        SharedCompute<String, Discovery.BrowseResult>()
+    // Two slots (v1.2.388): the refresh exit gate prepares
+    // Movies + Series together; a single slot serialised
+    // both full computes on the refresh screen. Priority
+    // abort/requeue still protects tapped browsing, and
+    // prewarm still defers while scrolling/posters busy.
+    private val shared = SharedCompute<String, Discovery.BrowseResult>(
+        scope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() +
+                Dispatchers.Default.limitedParallelism(2),
+        ),
+        maxConcurrent = 2,
+    )
 
     /** Latest default-scope snapshot hash per section (save guard). */
     private val latestDefaultKeyHash = HashMap<ContentType, String>()

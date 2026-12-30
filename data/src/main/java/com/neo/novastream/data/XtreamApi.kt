@@ -1179,14 +1179,20 @@ class XtreamApi(private val userAgent: String) {
         // Live finishes, then Movies, then Series — each row
         // has its own honest percent and only one section is
         // active at a time. Same exact refresh design.
-        // Speed (v1.2.387): only the tiny next-section
-        // CATEGORIES request prefetches in the background
-        // while the current section downloads/parses (and
-        // while Movies enriches); the next section's streams
-        // never start early, its row stays Waiting, and its
-        // percent is suppressed until its turn (ViewModel
-        // future-section guard). Categories latency was pure
-        // dead time between sections on a slow panel.
+        // Speed: only the tiny next-section CATEGORIES
+        // request prefetches in the background while the
+        // current section downloads/parses; the next
+        // section's streams never start early, its row stays
+        // Waiting, and its percent is suppressed until its
+        // turn (ViewModel future-section guard). Categories
+        // latency was pure dead time between sections.
+        // History audit (v1.2.388): the original pipeline
+        // (<=v1.2.378) was sequential downloads with enrich
+        // AFTER all downloads; v1.2.383 moved Movies enrich
+        // between Movies and Series, so Series waited for
+        // enrich too. Movies enrich now overlaps the Series
+        // download (CPU vs network), restoring the old
+        // total without parallel section downloads.
         return coroutineScope {
         val liveCats = categories(
             "liveCats", "get_live_categories", ContentType.LIVE,
@@ -1221,13 +1227,23 @@ class XtreamApi(private val userAgent: String) {
             ContentType.VOD, previous?.vod,
         )
         onProgress("enrichVod", -1)
-        val vod = withContext(Dispatchers.Default) {
+        // Enrich overlaps the Series download below instead
+        // of blocking it (see history audit above). The
+        // Movies row holds at 99 until enrich lands, exactly
+        // as before; Series percent is its own download.
+        val vodDeferred = async(Dispatchers.Default) {
             CanonicalId.enrich(vodRaw) { done, total ->
                 onBytes("enrichVod", done.toLong(), total.toLong())
             }.also {
                 onProgress("enrichVod", it.size)
             }
         }
+        val seriesCats = seriesCatsDeferred.await()
+        val seriesRaw = section(
+            "series", "Series", "get_series",
+            ContentType.SERIES, previous?.series,
+        )
+        val vod = vodDeferred.await()
         if (shouldPublishPartial(previous)) {
             val partial = withContext(Dispatchers.Default) {
                 partialCatalog(
@@ -1238,11 +1254,6 @@ class XtreamApi(private val userAgent: String) {
             }
             onPartial(partial)
         }
-        val seriesCats = seriesCatsDeferred.await()
-        val seriesRaw = section(
-            "series", "Series", "get_series",
-            ContentType.SERIES, previous?.series,
-        )
         onProgress("enrichSeries", -1)
         val series = withContext(Dispatchers.Default) {
             CanonicalId.enrich(seriesRaw) { done, total ->

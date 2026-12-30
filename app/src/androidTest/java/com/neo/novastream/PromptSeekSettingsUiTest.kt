@@ -366,3 +366,5 @@ class PromptSeekSettingsUiTest {
 }
 
 // v1.2.384: reviewed, values unchanged.
+
+// v1.2.388: reviewed, values unchanged.
