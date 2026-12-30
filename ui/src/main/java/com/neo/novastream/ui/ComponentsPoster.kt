@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -449,7 +450,11 @@ fun PosterImage(
                 ImageRequest.Builder(context)
                     .data(displayUrl)
                     .size(posterDecode.first, posterDecode.second)
-                    .scale(Scale.FIT)
+                    // Live logos keep their whole mark; title
+                    // art fills its box (landscape provider
+                    // art in a portrait card must not shrink
+                    // to a tiny centred strip with bars).
+                    .scale(if (isLive) Scale.FIT else Scale.FILL)
                     .precision(Precision.INEXACT)
                     .crossfade(
                         if (previousCacheKey != posterCacheKey) 280
@@ -463,7 +468,19 @@ fun PosterImage(
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                contentScale = ContentScale.Fit,
+                contentScale = if (isLive) {
+                    ContentScale.Fit
+                } else {
+                    ContentScale.Crop
+                },
+                // Portrait art in a wide box crops toward
+                // the upper third (faces/titles), never
+                // leaves accent bars around a tiny image.
+                alignment = if (isLive) {
+                    Alignment.Center
+                } else {
+                    BiasAlignment(0f, -0.3f)
+                },
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
                 onError = {
@@ -605,9 +622,8 @@ fun canonicalTypeMismatch(
  * box (Search 2:3 card, Browse 84x56 row, Downloads row,
  * episode 104x64 thumb) pass reserveAspect=false so the
  * caller's box is kept pixel-identical and only the art
- * source changes. [cropWideArt] fills that exact box when
- * the decided art is landscape (episode still); a portrait
- * poster fallback stays Fit, never centre-cropped.
+ * source changes. Art always fills that exact box
+ * (smart Crop, no bars) whatever its intrinsic aspect.
  * [onWideArtChanged] reports the frozen decision's shape
  * to the detail header (banner vs small poster).
  */
@@ -678,7 +694,7 @@ fun ArtImage(
  * Batch 4/6 episode still: one URL decided in :data
  * (own still w300, else series-record backdrop/poster).
  * Exact 104x64 thumb box kept; landscape art fills it,
- * portrait poster fallback stays Fit over the monogram.
+ * portrait poster fallback smart-crops to fill it too.
  */
 @Composable
 fun EpisodeStillImage(
@@ -806,9 +822,9 @@ private fun ArtDecisionImage(
     // text layout + gradient from frame one (pixels
     // identical, opaque art covered them) and avoids the
     // onSuccess state-flip recomposition per entering card.
-    val predictedCover = cropAllArt || cropWideArt ||
-        slot == ArtSlot.POSTER_DETAIL ||
-        slot.wide == decision.wideArt
+    // Art always fills its slot now (Crop below), so a
+    // loaded picture always covers the monogram.
+    val predictedCover = true
     val memoryWarmCover = remember(request) {
         predictedCover && request?.memoryCacheKey?.let { key ->
             coil3.SingletonImageLoader.get(context)
@@ -843,15 +859,19 @@ private fun ArtDecisionImage(
             AsyncImage(
                 model = request,
                 contentDescription = null,
-                // Full art, never cropped, except landscape
-                // still art filling its exact thumb box.
-                contentScale = if (
-                    cropAllArt ||
-                    (cropWideArt && decision.wideArt)
-                ) {
-                    ContentScale.Crop
+                // Art fills its exact slot, no bars:
+                // landscape provider art (Arabic Shark
+                // Tank Egypt) in a portrait Home card used
+                // to Fit as a tiny centred strip between
+                // huge accent bars. Matching-aspect art is
+                // unchanged; mismatched art smart-crops —
+                // portrait art in a wide slot toward the
+                // upper third, landscape art centred.
+                contentScale = ContentScale.Crop,
+                alignment = if (slot.wide && !decision.wideArt) {
+                    BiasAlignment(0f, -0.3f)
                 } else {
-                    ContentScale.Fit
+                    Alignment.Center
                 },
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
@@ -938,14 +958,11 @@ private fun ArtDecisionImage(
                     // Polish v1.2.320: memory-warm cover already
                     // shows; writing loadedCover only recomposed
                     // every entering warm card once.
+                    // Crop fills the slot at any intrinsic
+                    // aspect, so loaded art always covers.
                     if (!memoryWarmCover) loadedCover =
-                        cropAllArt || cropWideArt ||
-                        (intrinsic.width > 0f &&
-                            intrinsic.height > 0f &&
-                            kotlin.math.abs(
-                                intrinsic.width / intrinsic.height -
-                                    decision.aspect,
-                            ) < 0.05f)
+                        intrinsic.width > 0f &&
+                            intrinsic.height > 0f
                 },
                 onError = {
                     failed = true
@@ -1166,12 +1183,14 @@ fun artImageRequest(
     // bitmap the visible FILL request rejected ->
     // re-decode every entry; EXACT also added a scale
     // alloc per grid poster.
-    val fill = decision.slot == ArtSlot.BACKDROP_FEATURED ||
-        (decision.slot == ArtSlot.EPISODE_STILL && decision.wideArt)
+    // FILL decode: the bitmap is cropped to the slot
+    // aspect at decode, so a landscape picture in a
+    // portrait card stays sharp when Compose Crop fills
+    // the box instead of upscaling a Fit strip.
     return ImageRequest.Builder(context)
         .data(decision.url)
         .size(decode.first, decode.second)
-        .scale(if (fill) Scale.FILL else Scale.FIT)
+        .scale(Scale.FILL)
         .precision(Precision.INEXACT)
         // Grid/thumb paint instantly; fade only hero slots.
         .crossfade(

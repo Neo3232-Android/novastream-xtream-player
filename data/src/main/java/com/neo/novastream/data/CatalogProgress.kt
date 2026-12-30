@@ -111,12 +111,48 @@ object CatalogProgress {
             /** Expected size weight; never zero for a unit
              *  with any previous signal, so unknown-total
              *  units still hold their share of the bar. */
-            fun weight(): Double = when {
-                headerTotal > 0 -> headerTotal.toDouble()
-                prevWire > 0 -> prevWire.toDouble()
-                prevDecomp > 0 -> prevDecomp.toDouble()
-                prevItems > 0 -> prevItems * BYTES_PER_ITEM_ESTIMATE
-                else -> 0.0
+            fun weight(): Double {
+                val expected = when {
+                    headerTotal > 0 -> headerTotal.toDouble()
+                    prevWire > 0 -> prevWire.toDouble()
+                    prevDecomp > 0 -> prevDecomp.toDouble()
+                    prevItems > 0 ->
+                        prevItems * BYTES_PER_ITEM_ESTIMATE
+                    else -> 0.0
+                }
+                // Completed actuals only ever grow the
+                // denominator (catalog grew), never shrink
+                // another unit's share mid-download.
+                // Only when an expected weight exists: a
+                // first-load completed unit with no previous
+                // signal must stay weightless, or its actual
+                // bytes become the denominator and freeze
+                // the asymptotic item climb.
+                return if (completed && actualWire > 0 &&
+                    expected > 0
+                ) {
+                    maxOf(expected, actualWire.toDouble())
+                } else {
+                    expected
+                }
+            }
+
+            /**
+             * Items of this unit already downloaded, for the
+             * overall bar. Byte fraction converts to an item
+             * equivalent when the parser has not reported a
+             * count yet (legacy fallback), so the bar still
+             * climbs live within the active section.
+             */
+            fun itemsDone(): Double {
+                if (prevItems <= 0) return 0.0
+                if (completed) {
+                    return maxOf(prevItems, items).toDouble()
+                }
+                return maxOf(
+                    items.toDouble(),
+                    fraction() * prevItems,
+                )
             }
 
             fun fraction(): Double {
@@ -242,6 +278,7 @@ object CatalogProgress {
         private fun weightedFraction(
             list: List<Pair<String, Unit>>,
             firstLoad: Double,
+            overall: Boolean = false,
         ): Double {
             var weightSum = 0.0
             var doneSum = 0.0
@@ -256,8 +293,17 @@ object CatalogProgress {
                 var w = u.weight()
                 if (w <= 0 && knownMax > 0) {
                     w = when {
-                        u.completed -> knownMax
                         name.endsWith("Cats") -> knownMax / 20
+                        u.completed -> knownMax
+                        // Section list: streams dwarf their
+                        // categories, so an unknown streams
+                        // unit holds 19/20 of the section.
+                        // Overall list: that multiplier made
+                        // one unknown section (Series) half
+                        // the whole bar; an unknown section
+                        // is estimated as the largest known
+                        // unit instead, never 19x it.
+                        overall -> knownMax
                         else -> knownMax * 19
                     }
                 }
@@ -286,16 +332,45 @@ object CatalogProgress {
 
         private fun recompute(): Int {
             if (verified) return 100
-            val fraction = weightedFraction(
-                units.entries.map { it.key to it.value },
-                firstLoad = listOf("live", "vod", "series")
-                    .map {
-                        firstLoadFraction(
-                            units.getValue(it + "Cats"),
-                            units.getValue(it),
-                        )
-                    }.average(),
-            )
+            // Overall = catalog items downloaded / catalog
+            // items total, proportional to the real section
+            // sizes (Mohammed v1.2.389: Live+Movies done
+            // showed 50% and Series was the other 50%).
+            // Byte weights gave Series half the bar because
+            // series entries carry heavier JSON per title
+            // and mixed wire/decompressed/item-estimate
+            // scales inflated it further; categories,
+            // enrich, publish, prepare and verification
+            // reserve no share at all — the last point is
+            // the verified swap + prepared lists (100).
+            val streamUnits = listOf("live", "vod", "series")
+            val fraction = if (
+                streamUnits.all {
+                    units.getValue(it).prevItems > 0
+                }
+            ) {
+                var done = 0.0
+                var total = 0.0
+                for (u in units.values) {
+                    if (u.prevItems <= 0) continue
+                    val unitDone = u.itemsDone()
+                    done += unitDone
+                    total += maxOf(u.prevItems.toDouble(), unitDone)
+                }
+                if (total > 0) done / total * 0.99 else 0.0
+            } else {
+                weightedFraction(
+                    units.entries.map { it.key to it.value },
+                    firstLoad = streamUnits
+                        .map {
+                            firstLoadFraction(
+                                units.getValue(it + "Cats"),
+                                units.getValue(it),
+                            )
+                        }.average(),
+                    overall = true,
+                )
+            }
             val next = (fraction * 100).toInt().coerceIn(0, 99)
             if (next > shownOverall) shownOverall = next
             return shownOverall

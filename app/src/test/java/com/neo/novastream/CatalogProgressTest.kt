@@ -185,6 +185,45 @@ class CatalogProgressTest {
         assertTrue(plan.percent() < 50)
     }
 
+    // Mohammed v1.2.389: Live+Movies done showed overall
+    // 50% and Series was the remaining 50%, although the
+    // catalog is 11,026 live / 32,878 movies / 16,074
+    // series. Overall must follow item share (~73% after
+    // Live+Movies), even when Series bytes are heavy.
+    @Test
+    fun `overall follows catalog item share not series byte weight`() {
+        val plan = CatalogProgress.BytePlan(
+            CatalogProgress.Previous(
+                // Series wire weight equals Live+Movies
+                // combined: byte weighting would show 50%.
+                wireTotals = mapOf(
+                    "liveCats" to 10_000L, "live" to 1_000_000L,
+                    "vodCats" to 10_000L, "vod" to 2_000_000L,
+                    "seriesCats" to 10_000L,
+                    "series" to 3_020_000L,
+                ),
+                itemCounts = mapOf(
+                    "liveCats" to 100L, "live" to 11_026L,
+                    "vodCats" to 100L, "vod" to 32_878L,
+                    "seriesCats" to 100L, "series" to 16_074L,
+                ),
+            )
+        )
+        plan.complete("liveCats", 10_000)
+        plan.complete("live", 1_000_000)
+        plan.complete("vodCats", 10_000)
+        plan.complete("vod", 2_000_000)
+        plan.complete("seriesCats", 10_000)
+        assertTrue(plan.percent() in 70..74)
+        // Half of Series items: overall climbs by half of
+        // Series' ~27% share, not half the bar.
+        plan.updateItems("series", 8_037)
+        assertTrue(plan.percent() in 83..88)
+        plan.complete("series", 3_020_000)
+        assertEquals(99, plan.percent())
+        assertEquals(100, plan.verified())
+    }
+
     @Test
     fun `actual total replaces previous total`() {
         val plan = CatalogProgress.BytePlan(

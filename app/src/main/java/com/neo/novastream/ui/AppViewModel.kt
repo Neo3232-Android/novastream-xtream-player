@@ -4527,14 +4527,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // catalog, so returning to Movies is instant
                     // with no "Loading titles…" state. Background
                     // refresh never blocks browsing (stale paint
-                    // covers it). Best-effort: any failure still
-                    // leaves refresh, stale paint is the net.
+                    // covers it). Foreground refresh does not
+                    // exit until both lists verify.
                     var prepareVerified = background
-                    val verifiedCatalog = liveCatalog
-                    if (!background && swapVerified &&
-                        verifiedCatalog != null
-                    ) {
-                        val prepareResult = runCatching {
+                    if (!background && swapVerified) {
+                        // The gate retries until both lists are
+                        // verified for the live catalog object:
+                        // a prewarm snapshot paint adopted by
+                        // the gate, a generation race with the
+                        // adult-marked copy, or a cancelled
+                        // shared compute used to fail the gate
+                        // once and refresh exited anyway with a
+                        // warning banner on Home. No warning
+                        // sentence exists anymore; refresh
+                        // simply stays until the lists are
+                        // ready (or this load is superseded).
+                        while (isCurrent() && !prepareVerified) {
+                            val latest = _state.value.catalog
+                                ?.takeIf {
+                                    it.fetchedAt == fresh.fetchedAt &&
+                                        it.live.size == fresh.live.size &&
+                                        it.vod.size == fresh.vod.size &&
+                                        it.series.size ==
+                                        fresh.series.size
+                                }
+                            if (latest == null) {
+                                delay(100)
+                                continue
+                            }
+                            BrowseResultCache.evictStale(latest)
                             val st = _state.value
                             val tasteHidden = st.tasteByKey.entries
                                 .filter {
@@ -4542,66 +4563,104 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                         com.neo.novastream.data.TasteSignal.HIDDEN
                                 }
                                 .map { it.key }.toSet()
-                            // Movies + Series prepared computes
-                            // overlap (v1.2.388): running them
-                            // one after another on the refresh
-                            // screen added both full computes
-                            // to the perceived refresh time.
-                            // Both still verify before honest
-                            // 100% and instant return.
-                            coroutineScope {
-                            listOf(
-                                ContentType.VOD, ContentType.SERIES,
-                            ).map { type ->
-                                async(Dispatchers.Default) {
-                                val prepared = prepareDefaultBrowse(
-                                    vm = this@AppViewModel,
-                                    catalog = verifiedCatalog,
-                                    type = type,
-                                    profileId = profile.id,
-                                    viewerId = st.activeViewerId,
-                                    sort = sortFor(type),
-                                    hideAdult = adultHiddenNow(),
-                                    hiddenKeys = hiddenKeysNow(),
-                                    hiddenCategoryIds = st.hiddenCategories
-                                        .filter {
-                                            it.profileId == profile.id &&
-                                                it.type == type
+                            val hideAdult = adultHiddenNow()
+                            val hiddenKeys = hiddenKeysNow()
+                            try {
+                                coroutineScope {
+                                    listOf(
+                                        ContentType.VOD,
+                                        ContentType.SERIES,
+                                    ).map { type ->
+                                        async(Dispatchers.Default) {
+                                            val sort = sortFor(type)
+                                            val prepared =
+                                                prepareDefaultBrowse(
+                                                    vm = this@AppViewModel,
+                                                    catalog = latest,
+                                                    type = type,
+                                                    profileId = profile.id,
+                                                    viewerId =
+                                                        st.activeViewerId,
+                                                    sort = sort,
+                                                    hideAdult = hideAdult,
+                                                    hiddenKeys = hiddenKeys,
+                                                    hiddenCategoryIds =
+                                                        st.hiddenCategories
+                                                            .filter {
+                                                                it.profileId ==
+                                                                    profile.id &&
+                                                                    it.type ==
+                                                                    type
+                                                            }
+                                                            .map {
+                                                                it.categoryId
+                                                            }.toSet(),
+                                                    tasteHiddenKeys =
+                                                        tasteHidden,
+                                                    priority = 10,
+                                                    forceCompute = true,
+                                                )
+                                            val source = if (
+                                                type == ContentType.VOD
+                                            ) {
+                                                latest.vod
+                                            } else {
+                                                latest.series
+                                            }
+                                            val sourceIds = source.mapTo(
+                                                HashSet()
+                                            ) { it.id }
+                                            val idsOk = prepared.items
+                                                .all { it.id in sourceIds }
+                                            val verifiedOk =
+                                                isDefaultBrowseVerified(
+                                                    catalog = latest,
+                                                    type = type,
+                                                    profileId = profile.id,
+                                                    viewerId =
+                                                        st.activeViewerId,
+                                                    sort = sort,
+                                                    hideAdult = hideAdult,
+                                                    hiddenKeys = hiddenKeys,
+                                                    tasteHiddenKeys =
+                                                        tasteHidden,
+                                                )
+                                            if (!idsOk || !verifiedOk) {
+                                                invalidateDefaultBrowse(
+                                                    type = type,
+                                                    profileId = profile.id,
+                                                    viewerId =
+                                                        st.activeViewerId,
+                                                    sort = sort,
+                                                    hideAdult = hideAdult,
+                                                    hiddenKeys = hiddenKeys,
+                                                    tasteHiddenKeys =
+                                                        tasteHidden,
+                                                )
+                                                error(
+                                                    "prepared list not " +
+                                                        "verified yet"
+                                                )
+                                            }
+                                            _catalogLoadState.update {
+                                                it.copy(
+                                                    loadStep = "prepare",
+                                                    loadOverallPercent =
+                                                        bytePlan.percent(),
+                                                )
+                                            }
                                         }
-                                        .map { it.categoryId }.toSet(),
-                                    tasteHiddenKeys = tasteHidden,
-                                    priority = 10,
-                                    forceCompute = true,
-                                )
-                                val source = if (
-                                    type == ContentType.VOD
-                                ) verifiedCatalog.vod else verifiedCatalog.series
-                                val sourceIds = source.mapTo(
-                                    HashSet()
-                                ) { it.id }
-                                check(
-                                    prepared.items.all {
-                                        it.id in sourceIds
-                                    }
-                                ) { "prepared index mismatch" }
-                                _catalogLoadState.update {
-                                    it.copy(
-                                        loadStep = "prepare",
-                                        loadOverallPercent = bytePlan.percent(),
-                                    )
+                                    }.forEach { it.await() }
                                 }
-                                }
-                            }.forEach { it.await() }
+                                prepareVerified = true
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Throwable) {
+                                // Not ready yet: stay on the
+                                // refresh screen and retry the
+                                // verified prepare. No banner.
+                                delay(300)
                             }
-                            true
-                        }
-                        prepareVerified =
-                            prepareResult.getOrDefault(false)
-                        if (!prepareVerified) {
-                            onWarning(
-                                "Catalog refreshed; title lists are " +
-                                    "still preparing."
-                            )
                         }
                     }
                     if (swapVerified && prepareVerified) {

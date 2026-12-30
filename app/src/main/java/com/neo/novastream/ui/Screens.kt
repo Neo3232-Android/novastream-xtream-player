@@ -472,6 +472,13 @@ object BrowseResultCache {
     fun get(key: String, catalog: Any): Discovery.BrowseResult? =
         entries[key]?.takeIf { it.catalog === catalog }?.result
 
+    /** Drop one scope entry (refresh gate found it stale). */
+    @Synchronized
+    fun invalidate(key: String) {
+        entries.remove(key)
+        insertionOrder.remove(key)
+    }
+
     @Synchronized
     fun put(
         key: String,
@@ -488,6 +495,15 @@ object BrowseResultCache {
             return
         }
         if (current == null) generation = catalog
+        // A snapshot paint (unverified) must never downgrade
+        // the verified exact-generation list the refresh
+        // gate just prepared for the same scope.
+        val existing = entries[key]
+        if (existing != null && existing.verified &&
+            existing.catalog === catalog && !verified
+        ) {
+            return
+        }
         // Stale entries for other keys remain as instant paint
         // until their own swap lands (LRU caps below bound them).
         entries[key] = Entry(catalog, result, categoryCounts, verified)
@@ -581,6 +597,63 @@ object BrowseResultCache {
     }
 }
 
+/** Default-scope cache key, shared by prepare + gate checks. */
+private fun defaultBrowseKey(
+    type: ContentType,
+    profileId: String,
+    viewerId: String,
+    sort: SortMode,
+    hideAdult: Boolean,
+    hiddenKeys: Set<String>,
+    tasteHiddenKeys: Set<String>,
+): String = BrowseResultCache.key(
+    type, profileId, viewerId, null, "", sort,
+    hideAdult, hiddenKeys, Discovery.BrowseFilters(),
+    tasteHiddenKeys, emptySet(), emptySet(),
+)
+
+/**
+ * Refresh exit gate proof: the default list for [type] is
+ * cached, fingerprint/compute-verified, and belongs to
+ * exactly this catalog generation.
+ */
+fun isDefaultBrowseVerified(
+    catalog: Catalog,
+    type: ContentType,
+    profileId: String,
+    viewerId: String,
+    sort: SortMode,
+    hideAdult: Boolean,
+    hiddenKeys: Set<String>,
+    tasteHiddenKeys: Set<String>,
+): Boolean {
+    val key = defaultBrowseKey(
+        type, profileId, viewerId, sort, hideAdult,
+        hiddenKeys, tasteHiddenKeys,
+    )
+    val entry = BrowseResultCache.entry(key, catalog)
+    return entry != null && entry.verified &&
+        entry.catalog === catalog
+}
+
+/** Drop a default list the refresh gate proved stale. */
+fun invalidateDefaultBrowse(
+    type: ContentType,
+    profileId: String,
+    viewerId: String,
+    sort: SortMode,
+    hideAdult: Boolean,
+    hiddenKeys: Set<String>,
+    tasteHiddenKeys: Set<String>,
+) {
+    BrowseResultCache.invalidate(
+        defaultBrowseKey(
+            type, profileId, viewerId, sort, hideAdult,
+            hiddenKeys, tasteHiddenKeys,
+        ),
+    )
+}
+
 /**
  * Prepare the default Movies/Series browse list (v1.2.173,
  * scroll-first scheduling v1.2.174): seed from the durable
@@ -614,10 +687,9 @@ suspend fun prepareDefaultBrowse(
     forceCompute: Boolean = false,
 ): Discovery.BrowseResult {
     val filters = Discovery.BrowseFilters()
-    val key = BrowseResultCache.key(
-        type, profileId, viewerId, null, "", sort,
-        hideAdult, hiddenKeys, filters, tasteHiddenKeys,
-        emptySet(), emptySet(),
+    val key = defaultBrowseKey(
+        type, profileId, viewerId, sort, hideAdult,
+        hiddenKeys, tasteHiddenKeys,
     )
     val snapshotEligible =
         sort == CatalogQuery.defaultSortFor(type)

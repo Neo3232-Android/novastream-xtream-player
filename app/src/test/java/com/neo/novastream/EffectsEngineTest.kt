@@ -1,5 +1,6 @@
 // Colour extraction family quota ratio 0.01 (v1.2.365 derived engine).
 package com.neo.novastream
+// v1.2.390: art fills its slot (Crop); the old aspect-tolerance cover check is gone.
 // v6: 0.05 charcoal weight + 0.15 recent penalty removed from title-card assignment; guards below unchanged.
 
 import androidx.compose.ui.graphics.Color
