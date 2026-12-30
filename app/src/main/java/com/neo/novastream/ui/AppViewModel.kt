@@ -2748,8 +2748,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     catalog, hideAdult,
                     java.util.Calendar.getInstance()
                         .get(java.util.Calendar.DAY_OF_YEAR),
-                    imdbCache = ImdbRatings.resolved.snapshotMap(),
-                    tmdbCache = TmdbRatings.resolved.snapshotMap(),
+                    // Live sharded maps, not snapshotMap()
+                    // copies: copying up to 40k rating entries
+                    // inside Phase A fed the 4.9s derivation
+                    // (v1.2.383). Reads are shard-local and a
+                    // rating landing mid-scan is only fresher.
+                    imdbCache = ImdbRatings.resolved,
+                    tmdbCache = TmdbRatings.resolved,
                     hiddenKeys = hiddenKeys,
                 )
                 // Taste-hidden titles leave Home rows (Batch C).
@@ -4031,9 +4036,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 shownPercent[step] = 100
                 _catalogLoadState.update { st ->
-                    // Parallel sections finish out of order: the
-                    // step label only advances, percents/counts
-                    // are per-section and always exact.
+                    // Sequential sections finish in order:
+                    // Live, then Movies, then Series. Percents
+                    // and counts are per-section and exact.
                     val order = listOf("account", "live", "vod", "series", "done")
                     fun advance(next: String): String =
                         if (order.indexOf(next) > order.indexOf(st.loadStep)) {
@@ -4096,6 +4101,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     _catalogLoadState.update { st ->
                         st.copy(
+                            // Sequential refresh: only the section
+                            // receiving bytes is the active row.
+                            loadStep = if (step in listOf(
+                                    "live", "vod", "series",
+                                )
+                            ) step else st.loadStep,
                             loadLivePercent = shownPercent["live"] ?: st.loadLivePercent,
                             loadVodPercent = shownPercent["vod"] ?: st.loadVodPercent,
                             loadSeriesPercent = shownPercent["series"]

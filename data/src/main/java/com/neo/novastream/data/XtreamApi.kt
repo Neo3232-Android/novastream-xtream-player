@@ -13,7 +13,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1114,93 +1113,65 @@ class XtreamApi(private val userAgent: String) {
             }
         }
 
-        // Parallel provider fetch (v1.2.379): the six section/
-        // category requests are independent after auth; running
-        // them sequentially made refresh wait on six round trips
-        // + six parses end to end. All start together, parse on
-        // IO inside fetchWithLegacyFallback; partial publish
-        // still awaits Live, then Movies, in order. Fallback
-        // semantics per section are unchanged.
-        val liveCats: List<Category>
-        val live: List<StreamItem>
-        val vodCats: List<Category>
-        val vod: List<StreamItem>
-        val seriesCats: List<Category>
-        val series: List<StreamItem>
-        kotlinx.coroutines.coroutineScope {
-            val liveCatsD = async(Dispatchers.IO) {
-                categories(
-                    "liveCats", "get_live_categories", ContentType.LIVE,
-                    previous?.liveCategories,
+        // Sequential provider fetch (Mohammed 2026-12-30):
+        // Live finishes, then Movies, then Series — each row
+        // has its own honest percent and only one section is
+        // active at a time. Same exact refresh design; the
+        // overall bar stays payload-weighted in WorkPlan.
+        // Categories belong to their section, and Movies
+        // canonical enrich finishes before Series starts.
+        val liveCats = categories(
+            "liveCats", "get_live_categories", ContentType.LIVE,
+            previous?.liveCategories,
+        )
+        val live = section(
+            "live", "Live TV", "get_live_streams",
+            ContentType.LIVE, previous?.live,
+        )
+        if (shouldPublishPartial(previous)) {
+            onPartial(
+                partialCatalog(
+                    account, liveCategories = liveCats, live = live,
                 )
-            }
-            val liveD = async(Dispatchers.IO) {
-                section(
-                    "live", "Live TV", "get_live_streams",
-                    ContentType.LIVE, previous?.live,
-                )
-            }
-            val vodCatsD = async(Dispatchers.IO) {
-                categories(
-                    "vodCats", "get_vod_categories", ContentType.VOD,
-                    previous?.vodCategories,
-                )
-            }
-            val vodD = async(Dispatchers.IO) {
-                section(
-                    "vod", "Movies", "get_vod_streams",
-                    ContentType.VOD, previous?.vod,
-                )
-            }
-            val seriesCatsD = async(Dispatchers.IO) {
-                categories(
-                    "seriesCats", "get_series_categories", ContentType.SERIES,
-                    previous?.seriesCategories,
-                )
-            }
-            val seriesD = async(Dispatchers.IO) {
-                section(
-                    "series", "Series", "get_series",
-                    ContentType.SERIES, previous?.series,
-                )
-            }
-            liveCats = liveCatsD.await()
-            live = liveD.await()
-            if (shouldPublishPartial(previous)) {
-                onPartial(
-                    partialCatalog(
-                        account, liveCategories = liveCats, live = live,
-                    )
-                )
-            }
-            vodCats = vodCatsD.await()
-            vod = vodD.await()
-            if (shouldPublishPartial(previous)) {
-                val partial = withContext(Dispatchers.Default) {
-                    partialCatalog(
-                        account,
-                        liveCategories = liveCats, live = live,
-                        vodCategories = vodCats, vod = vod,
-                    )
-                }
-                onPartial(partial)
-            }
-            seriesCats = seriesCatsD.await()
-            series = seriesD.await()
+            )
         }
-        val enriched = kotlinx.coroutines.coroutineScope {
-            val vodD = async(Dispatchers.Default) {
-                CanonicalId.enrich(vod).also {
-                    onProgress("enrichVod", it.size)
-                }
+        val vodCats = categories(
+            "vodCats", "get_vod_categories", ContentType.VOD,
+            previous?.vodCategories,
+        )
+        val vodRaw = section(
+            "vod", "Movies", "get_vod_streams",
+            ContentType.VOD, previous?.vod,
+        )
+        val vod = withContext(Dispatchers.Default) {
+            CanonicalId.enrich(vodRaw).also {
+                onProgress("enrichVod", it.size)
             }
-            val seriesD = async(Dispatchers.Default) {
-                CanonicalId.enrich(series).also {
-                    onProgress("enrichSeries", it.size)
-                }
-            }
-            vodD.await() to seriesD.await()
         }
+        if (shouldPublishPartial(previous)) {
+            val partial = withContext(Dispatchers.Default) {
+                partialCatalog(
+                    account,
+                    liveCategories = liveCats, live = live,
+                    vodCategories = vodCats, vod = vod,
+                )
+            }
+            onPartial(partial)
+        }
+        val seriesCats = categories(
+            "seriesCats", "get_series_categories", ContentType.SERIES,
+            previous?.seriesCategories,
+        )
+        val seriesRaw = section(
+            "series", "Series", "get_series",
+            ContentType.SERIES, previous?.series,
+        )
+        val series = withContext(Dispatchers.Default) {
+            CanonicalId.enrich(seriesRaw).also {
+                onProgress("enrichSeries", it.size)
+            }
+        }
+        val enriched = vod to series
         return Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,

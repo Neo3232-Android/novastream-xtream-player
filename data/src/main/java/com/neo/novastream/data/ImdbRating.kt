@@ -179,7 +179,7 @@ object ImdbRatings {
         val imdb = cache[key]?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
         if (imdb != null && TmdbRatings.plausible(imdb)) return imdb
-        return TmdbRatings.ratingFromCache(item, tmdbCache) ?: 0.0
+        return TmdbRatings.ratingFromCacheKey(key, tmdbCache) ?: 0.0
     }
 
     /**

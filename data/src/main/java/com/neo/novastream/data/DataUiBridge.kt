@@ -156,4 +156,11 @@ object DataUiBridge : UiDataBridge {
 
     override fun logArtPrefetch(line: String) =
         AppLog.w("ArtPrefetch") { line }
+
+    override fun artTierShouldContinue(
+        elapsedMs: Long,
+        remaining: Int,
+    ): Boolean = ArtPrefetch.tierShouldContinue(
+        elapsedMs, remaining,
+    )
 }

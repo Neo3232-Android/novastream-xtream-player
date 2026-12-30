@@ -87,8 +87,9 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         label = "glow",
     )
 
-    // Sections/categories download in parallel. Row percent is
-    // that section's bytes; the bar is weighted completed work
+    // Sections download sequentially: Live finishes, then
+    // Movies, then Series. Row percent is that section's
+    // bytes; the bar is weighted completed work
     // (account/categories/sections/enrich/publish/prepare/verify),
     // capped at 99 until the swap is verified.
     val steps = listOf(
@@ -97,6 +98,11 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         Triple("series", "Series", load.loadedSeriesCount) to load.loadSeriesPercent,
     )
     val targetProgress = load.loadOverallPercent / 100f
+    val animatedOverall by animateIntAsState(
+        targetValue = load.loadOverallPercent,
+        animationSpec = tween(450, easing = FastOutSlowInEasing),
+        label = "loadOverallPercent",
+    )
     val progress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = if (lively) {
@@ -169,8 +175,14 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             steps.forEachIndexed { index, (step, percent) ->
                 val (key, label, count) = step
                 val done = count >= 0
-                val active = !done && load.loadStep != "" &&
-                    load.loadStep != "account"
+                val active = !done && (
+                    load.loadStep == key ||
+                        load.loadStep == key + "Cats" ||
+                        (key == "vod" &&
+                            load.loadStep == "enrichVod") ||
+                        (key == "series" &&
+                            load.loadStep == "enrichSeries")
+                    )
                 LoadingStepRow(
                     label = label,
                     count = count,
@@ -190,7 +202,7 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                     "done" -> L10n.t("Catalog verified")
                     else -> L10n.t(
                         "Downloading catalog… " +
-                            "${load.loadOverallPercent}%"
+                            "$animatedOverall%"
                     )
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -281,6 +293,11 @@ private fun LoadingStepRow(
         },
         label = "checkScale",
     )
+    val animatedPercent by animateIntAsState(
+        targetValue = percent.coerceIn(0, 100),
+        animationSpec = tween(450, easing = FastOutSlowInEasing),
+        label = "rowPercent",
+    )
     val animatedCount by animateIntAsState(
         targetValue = count.coerceAtLeast(0),
         animationSpec = tween(700, easing = FastOutSlowInEasing),
@@ -343,7 +360,7 @@ private fun LoadingStepRow(
                 } else {
                     L10n.number(animatedCount.toLong())
                 }
-                active -> L10n.t("Loading… $percent%")
+                active -> L10n.t("Loading… $animatedPercent%")
                 else -> L10n.t("Waiting")
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant,

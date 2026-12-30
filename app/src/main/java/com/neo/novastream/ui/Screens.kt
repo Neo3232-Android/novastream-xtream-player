@@ -1014,6 +1014,14 @@ fun NovaApp(vm: AppViewModel) {
         val tasteHidden = state.tasteByKey.entries
             .filter { it.value == TasteSignal.HIDDEN }
             .map { it.key }.toSet()
+        // Home first paint wins (v1.2.383 diagnostics:
+        // home_phase_a 4.9s beside browse prewarm + 24 cold
+        // browse-first posters). Prewarm is warmth only; a
+        // tap on Movies/Series still seeds/computes urgently
+        // through its own entry path.
+        com.neo.novastream.data.BackgroundWorkGate
+            .awaitIdleStrict(staggerMs = 300L)
+        if (state.catalog !== catalog) return@LaunchedEffect
         for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
             // Playback wins for the full compute: a 32k dedupe
             // must never land mid-playback when he plays quickly
@@ -1062,6 +1070,18 @@ fun NovaApp(vm: AppViewModel) {
                 // section's prewarm is never delayed.
                 launch {
                     while (playState.value != null) delay(500)
+                    // Browse-first art is background warmth:
+                    // wait for Home posters/scroll to settle
+                    // instead of enqueueing cold posters into
+                    // first paint (v1.2.383).
+                    com.neo.novastream.data.BackgroundWorkGate
+                        .awaitIdleStrict(
+                            staggerMs = if (type == ContentType.VOD) {
+                                600L
+                            } else {
+                                1_200L
+                            },
+                        )
                     if (!BrowseResultCache.isCurrent(catalog)) {
                         return@launch
                     }

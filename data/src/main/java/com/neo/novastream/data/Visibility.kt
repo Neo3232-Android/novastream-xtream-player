@@ -57,11 +57,29 @@ object Visibility {
         // Multi-category item: hidden only when EVERY category
         // it belongs to is hidden (Audit2 #14).
         if (hiddenKeys.isNotEmpty()) {
-            val cats = item.allCategoryIds()
-            if (cats.isNotEmpty() && cats.all {
-                    hiddenKey(item.type, it) in hiddenKeys
+            // Allocation-free form of allCategoryIds().all { }:
+            // this runs per catalog item in Home/browse scans,
+            // and building a distinct list per item fed GC
+            // during first paint (v1.2.383).
+            var hasCategory = false
+            var allHidden = true
+            if (item.categoryId.isNotBlank()) {
+                hasCategory = true
+                if (hiddenKey(item.type, item.categoryId) !in hiddenKeys) {
+                    allHidden = false
                 }
-            ) return false
+            }
+            if (allHidden) {
+                for (cat in item.categoryIds) {
+                    if (cat.isBlank() || cat == item.categoryId) continue
+                    hasCategory = true
+                    if (hiddenKey(item.type, cat) !in hiddenKeys) {
+                        allHidden = false
+                        break
+                    }
+                }
+            }
+            if (hasCategory && allHidden) return false
         }
         if (hideAdult && AdultFilter.isAdult(item)) return false
         if (!MaturityFilter.allows(item, activeMaturity)) return false

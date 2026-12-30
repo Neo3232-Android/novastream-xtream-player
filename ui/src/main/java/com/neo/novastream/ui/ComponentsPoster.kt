@@ -1392,7 +1392,21 @@ suspend fun prefetchArtTier(
     if (items.isEmpty()) return
     val started = System.currentTimeMillis()
     var stats = ArtPrefetchStats()
+    var processed = 0
     for (batch in items.chunked(chunk.coerceAtLeast(1))) {
+        // Tier budget (v1.2.383): warmth must never own the
+        // startup/scroll window for ~6s. Remaining posters
+        // load visibly on entry through the normal path.
+        if (!UiData.bridge.artTierShouldContinue(
+                System.currentTimeMillis() - started,
+                items.size - processed,
+            )
+        ) {
+            stats += ArtPrefetchStats(
+                deferred = items.size - processed,
+            )
+            break
+        }
         UiData.bridge.awaitNotScrolling()
         // Pace against BOTH visible loads and the prefetch
         // burst itself (v1.2.316): chunk N+1 waits for
@@ -1401,10 +1415,26 @@ suspend fun prefetchArtTier(
         while (UiData.bridge.posterLoadsYielding() ||
             UiData.bridge.prefetchSaturated()
         ) {
+            if (!UiData.bridge.artTierShouldContinue(
+                    System.currentTimeMillis() - started,
+                    items.size - processed,
+                )
+            ) break
             delay(120)
             UiData.bridge.awaitNotScrolling()
         }
+        if (!UiData.bridge.artTierShouldContinue(
+                System.currentTimeMillis() - started,
+                items.size - processed,
+            )
+        ) {
+            stats += ArtPrefetchStats(
+                deferred = items.size - processed,
+            )
+            break
+        }
         stats += prefetchArt(context, batch, slot)
+        processed += batch.size
         // Yield between chunks so decode/composition of
         // what just landed never shares a frame burst
         // with the next enqueue wave.

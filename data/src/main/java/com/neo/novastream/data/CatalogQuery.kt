@@ -1230,7 +1230,10 @@ object CatalogQuery {
     }
 
     fun itemIndex(catalog: Catalog): Map<String, StreamItem> {
-        val map = HashMap<String, StreamItem>(catalog.live.size + catalog.vod.size + catalog.series.size)
+        val total = catalog.live.size + catalog.vod.size + catalog.series.size
+        // Presize past the 0.75 load factor: a 60k index otherwise
+        // rehashes several times inside Home Phase A.
+        val map = HashMap<String, StreamItem>(total * 4 / 3 + 16)
         catalog.live.forEach { map["${ContentType.LIVE}_${it.id}"] = it }
         catalog.vod.forEach { map["${ContentType.VOD}_${it.id}"] = it }
         catalog.series.forEach { map["${ContentType.SERIES}_${it.id}"] = it }

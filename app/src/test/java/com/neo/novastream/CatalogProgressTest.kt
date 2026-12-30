@@ -64,4 +64,30 @@ class CatalogProgressTest {
         assertEquals(12_000L, CatalogProgress.estimate("series", 0, 10))
         assertEquals(20L * 1024 * 1024, CatalogProgress.estimate("series", 0, 0))
     }
+
+    @Test
+    fun `sequential sections each own percent overall weighted`() {
+        val plan = CatalogProgress.WorkPlan(
+            mapOf(
+                "live" to 6_000_000L,
+                "vod" to 32_000_000L,
+                "series" to 20_000_000L,
+            )
+        )
+        plan.complete("account")
+        plan.complete("liveCats")
+        val liveDone = plan.complete("live")
+        plan.complete("vodCats")
+        val moviesHalf = plan.update("vod", 0.50)
+        // Series has not started: overall reflects Live done +
+        // half of Movies only, never Series work.
+        assertTrue(moviesHalf > liveDone)
+        assertTrue(moviesHalf < 60)
+        plan.complete("vod")
+        plan.complete("enrichVod")
+        plan.complete("seriesCats")
+        val seriesHalf = plan.update("series", 0.50)
+        assertTrue(seriesHalf > moviesHalf)
+        assertTrue(seriesHalf < 99)
+    }
 }

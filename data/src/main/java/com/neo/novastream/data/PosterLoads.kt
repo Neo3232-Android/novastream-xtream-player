@@ -386,21 +386,31 @@ object BackgroundWorkGate {
  */
 object ArtPrefetch {
     /** Browse first screenfuls per section (cold entry). */
-    const val MAX_PER_SECTION = 24
+    const val MAX_PER_SECTION = 12
 
     /** Home: first screenful per row (visible + the cards
      *  one swipe away), rows in display order. */
     const val HOME_PER_ROW = 6
-    const val HOME_CAP = 16
+    const val HOME_CAP = 12
 
     /** Browse ahead of the composed window: 24-48 titles,
      *  ~4-8 screenfuls of grid, exact POSTER_GRID request. */
-    const val BROWSE_AHEAD = 32
+    const val BROWSE_AHEAD = 24
 
     /** Enqueue chunk: re-check the posters-first gate
      *  between chunks so a fling starting mid-tier stops
      *  further batches instead of landing in the scroll. */
     const val CHUNK = 2
+
+    /** Hard enqueue budget per tier (v1.2.383): diagnostics
+     *  showed browse-first spending 5.9s pacing 24 cold
+     *  posters beside Home first paint. A tier is warmth,
+     *  never a queue that owns the startup window: after
+     *  the budget the rest simply loads visibly on entry. */
+    const val TIER_BUDGET_MS = 2_500L
+
+    fun tierShouldContinue(elapsedMs: Long, remaining: Int): Boolean =
+        remaining > 0 && elapsedMs < TIER_BUDGET_MS
 
     private fun distinctNonLive(
         items: Sequence<StreamItem>,

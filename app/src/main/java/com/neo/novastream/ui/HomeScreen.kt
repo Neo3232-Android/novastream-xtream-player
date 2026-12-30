@@ -616,6 +616,8 @@ fun HomeScreen(
         // Home. Let first paint/Featured settle before the
         // background tier enqueues decode work.
         kotlinx.coroutines.delay(1_200)
+        com.neo.novastream.data.BackgroundWorkGate
+            .awaitIdleStrict(staggerMs = 600L)
         prefetchArtTier(
             context = homePrefetchContext,
             tier = "home",

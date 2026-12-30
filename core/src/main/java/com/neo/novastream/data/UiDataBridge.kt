@@ -104,6 +104,13 @@ interface UiDataBridge {
     // instead of claimed from code.
     fun logArtPrefetch(line: String) = Unit
 
+    /** Art tier enqueue budget policy (data-owned constants;
+     *  :ui must not depend on :data). */
+    fun artTierShouldContinue(
+        elapsedMs: Long,
+        remaining: Int,
+    ): Boolean = remaining > 0 && elapsedMs < 2_500L
+
     companion object {
         /** No-data bridge for previews/tests/pre-install. */
         val NONE: UiDataBridge = object : UiDataBridge {

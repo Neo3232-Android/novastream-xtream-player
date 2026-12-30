@@ -137,7 +137,7 @@ class V227AuditBTest {
         assertTrue(
             ArtPrefetch.firstScreenful(items, cap = 0).isEmpty(),
         )
-        assertEquals(24, ArtPrefetch.MAX_PER_SECTION)
+        assertEquals(12, ArtPrefetch.MAX_PER_SECTION)
     }
 
     @Test

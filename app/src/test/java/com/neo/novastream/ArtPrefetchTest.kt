@@ -39,12 +39,13 @@ class ArtPrefetchTest {
             (21..30).map { item("$it") },
         )
         val tier = ArtPrefetch.homeTier(rows)
-        // Per-row screenful 6 (diagnostics jank trim):
-        // row1 1-6, row2 13-16, row3 21-26.
+        // Per-row screenful 6, hard cap 12 (v1.2.383
+        // startup diagnostics): row1 1-6, row2 13-16,
+        // row3 starts 21-22 then the cap stops the tier.
         assertEquals(
             (1..6).map { "$it" } +
                 (13..16).map { "$it" } +
-                (21..26).map { "$it" },
+                listOf("21", "22"),
             tier.map { it.id },
         )
         assertTrue(tier.size <= ArtPrefetch.HOME_CAP)
@@ -58,12 +59,12 @@ class ArtPrefetchTest {
     }
 
     @Test
-    fun browseAheadIs32PastViewportBounded() {
+    fun browseAheadIs24PastViewportBounded() {
         val sorted = (0 until 300).map { item("$it") }
         val ahead = ArtPrefetch.browseAhead(sorted, fromIndex = 12)
-        assertEquals(32, ahead.size)
+        assertEquals(24, ahead.size)
         assertEquals("12", ahead.first().id)
-        assertEquals("43", ahead.last().id)
+        assertEquals("35", ahead.last().id)
         assertEquals(ArtPrefetch.BROWSE_AHEAD, ahead.size)
         // Tail + out-of-range are bounded, never crash.
         assertEquals(
@@ -179,5 +180,21 @@ class ArtPrefetchTest {
                 lastActivity = now - PosterLoads.QUIET_MS,
             ),
         )
+    }
+
+    @Test
+    fun tierBudgetStopsWarmthOwningStartupWindow() {
+        assertTrue(ArtPrefetch.tierShouldContinue(0L, 12))
+        assertTrue(
+            ArtPrefetch.tierShouldContinue(
+                ArtPrefetch.TIER_BUDGET_MS - 1, 1,
+            ),
+        )
+        assertFalse(
+            ArtPrefetch.tierShouldContinue(
+                ArtPrefetch.TIER_BUDGET_MS, 12,
+            ),
+        )
+        assertFalse(ArtPrefetch.tierShouldContinue(0L, 0))
     }
 }

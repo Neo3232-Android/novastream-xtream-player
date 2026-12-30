@@ -92,7 +92,14 @@ object TmdbRatings {
 
     /** Cached TMDB rating from a snapshot map (sort/filter paths). */
     fun ratingFromCache(item: StreamItem, cache: Map<String, String>): Double? =
-        cache[cacheKey(item)]?.takeUnless { it.startsWith("!") }
+        ratingFromCacheKey(cacheKey(item), cache)
+
+    /** Reuse an already-built rating key: Home derivation scans
+     *  ~49k titles, and recomputing titleKey/year for the TMDB
+     *  fallback doubled that work on every IMDb miss (v1.2.383
+     *  diagnostics: home_phase_a 4.9s). */
+    fun ratingFromCacheKey(key: String, cache: Map<String, String>): Double? =
+        cache[key]?.takeUnless { it.startsWith("!") }
             ?.substringBefore('|')?.toDoubleOrNull()
             ?.takeIf { plausible(it) }
 
