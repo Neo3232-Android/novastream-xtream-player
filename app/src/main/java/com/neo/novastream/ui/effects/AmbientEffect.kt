@@ -375,6 +375,11 @@ private class AmbientShaderCache {
  * lint can prove the guard; callers check SDK_INT first and
  * fall back to the masked bitmap below API 33.
  */
+/** Cached brush factory; API 33+ only (lint guard). */
+@RequiresApi(33)
+private fun ambientShaderBrush(shader: RuntimeShader): ShaderBrush =
+    ShaderBrush(shader)
+
 @RequiresApi(33)
 private fun DrawScope.drawAmbientShader(
     shader: RuntimeShader,
@@ -535,7 +540,11 @@ fun Modifier.ambientEffect(
     // Cached brush + static-uniform/ring cache: built once
     // per page, never per draw (v1.2.388).
     val shaderBrush = remember(shader) {
-        shader?.let { ShaderBrush(it) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            shader?.let { ambientShaderBrush(it) }
+        } else {
+            null
+        }
     }
     val shaderCache = remember { AmbientShaderCache() }
     // Performance Engine kill switch (v1.2.381): flag off
