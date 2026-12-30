@@ -1066,6 +1066,16 @@ object Discovery {
         )
         val seedExcludeKeys = excludeKeys + negativeKeys +
             budgeted.map { it.itemKey }.filter { it.isNotBlank() }
+        // Seed identity exclusion (Mohammed: Because you
+        // liked Rings must not contain Rings itself):
+        // exact itemKey only excluded the seed copy;
+        // provider copies with different ids scored
+        // highest (same genre/cast) and filled the row.
+        // Exclude every candidate whose normalized title
+        // matches any seed title, app-wide in discovery.
+        val seedTitleKeys = budgeted
+            .map { CatalogQuery.titleKey(it.name) }
+            .filter { it.isNotBlank() }.toSet()
 
         // ---- franchise row source (precomputed wins) ----
         val franchiseSource = when {
@@ -1091,6 +1101,8 @@ object Discovery {
                     .filter { item ->
                         item.type != ContentType.LIVE &&
                             Taste.itemKey(item) !in seedExcludeKeys &&
+                            CatalogQuery.titleKey(item.name) !in
+                                seedTitleKeys &&
                             !Taste.isExcluded(item, tasteByKey) &&
                             Visibility.isVisible(
                                 item, hideAdult, hiddenKeys,
@@ -1370,6 +1382,9 @@ object Discovery {
             }
             if (candidate.type == ContentType.LIVE) continue
             if (Taste.itemKey(candidate) in seedExcludeKeys) continue
+            if (CatalogQuery.titleKey(candidate.name) in
+                seedTitleKeys
+            ) continue
             if (Taste.isExcluded(candidate, tasteByKey)) continue
             if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) {
                 continue

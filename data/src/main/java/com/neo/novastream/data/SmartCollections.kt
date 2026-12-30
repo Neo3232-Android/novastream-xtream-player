@@ -38,6 +38,7 @@ object SmartCollections {
         items: List<StreamItem>,
         sortByRating: Boolean = true,
         shownCounts: MutableMap<String, Int>? = null,
+        maxRepeats: Int = MAX_HOME_REPEATS,
     ): Collection? {
         val sorted = dedupe(items)
             .sortedWith(
@@ -58,7 +59,7 @@ object SmartCollections {
         } else {
             val fresh = sorted.filter {
                 (shownCounts[CatalogQuery.homeTitleKey(it)] ?: 0) <
-                    MAX_HOME_REPEATS
+                    maxRepeats
             }
             val chosen = fresh.take(MAX_ITEMS).toMutableList()
             if (chosen.size < MIN_ITEMS) {
@@ -309,8 +310,16 @@ object SmartCollections {
         val shownCounts = HashMap(alreadyShown)
         row("Egyptian & Arabic", egyptianArabic, shownCounts = shownCounts)
             ?.let(rows::add)
-        row("Highly Rated 7.5+", highlyRated, shownCounts = shownCounts)
-            ?.let(rows::add)
+        // Differentiate from Top Rated (Mohammed: mostly
+        // same shows): Highly Rated is newest 7.5+ first
+        // and excludes anything already shown in a main
+        // Home row (maxRepeats 1), backfilling deeper in
+        // its own pool instead of repeating Top Rated.
+        row(
+            "Highly Rated 7.5+", highlyRated,
+            sortByRating = false,
+            shownCounts = shownCounts, maxRepeats = 1,
+        )?.let(rows::add)
         // Newest decades first, but cap decade rows so genres still show.
         var decadeRows = 0
         for (decade in listOf(2020, 2010, 2000, 1990, 1980, 1970)) {

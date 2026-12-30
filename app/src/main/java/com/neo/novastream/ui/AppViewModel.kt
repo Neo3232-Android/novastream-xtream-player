@@ -1804,7 +1804,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ),
             personalizedRows = snapshot.discoveryRows.mapNotNull {
                 row ->
-                clean(row.items).takeIf { it.size >= 3 }
+                // Rows persisted before seed exclusion may
+                // contain the seed title itself; never paint
+                // it (Mohammed: Because liked Rings showed
+                // Rings). Seed name is in the row title.
+                val seedName = row.title
+                    .removePrefix("Because you liked ")
+                    .removePrefix("Because you watched ")
+                val seedKey = if (seedName != row.title) {
+                    CatalogQuery.titleKey(seedName)
+                } else {
+                    ""
+                }
+                clean(row.items).filter {
+                    seedKey.isBlank() ||
+                        CatalogQuery.titleKey(it.item.name) !=
+                            seedKey
+                }.takeIf { it.size >= 3 }
                     ?.let { row.title to it }
             },
         )
