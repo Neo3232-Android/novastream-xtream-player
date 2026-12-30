@@ -10,6 +10,8 @@ import com.neo.novastream.data.JsonUtil.obj
 import com.neo.novastream.data.JsonUtil.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -73,6 +75,8 @@ class XtreamApi(private val userAgent: String) {
             maxRequestsPerHost = 8
         })
         .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+        .retryOnConnectionFailure(true)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
         // Audit2 #10: manual credential-aware redirects (no
@@ -455,7 +459,7 @@ class XtreamApi(private val userAgent: String) {
         if (b2 != -1) pushback.unread(b2)
         if (b1 != -1) pushback.unread(b1)
         return when {
-            b1 == 0x1F && b2 == 0x8B -> GZIPInputStream(pushback, 64 * 1024)
+            b1 == 0x1F && b2 == 0x8B -> GZIPInputStream(pushback, 128 * 1024)
             contentEncoding?.contains("deflate", true) == true ->
                 InflaterInputStream(pushback)
             else -> pushback
@@ -490,9 +494,12 @@ class XtreamApi(private val userAgent: String) {
             if (job?.isCancelled == true) throw CancellationException("Catalog load cancelled")
             total += read
             if (total > maxBytes) throw ApiException("Server response is too large")
-            // Throttle progress callbacks: every ~64 KB keeps
-            // the bar smooth without recomposing per chunk.
-            if (total - lastReported >= 64 * 1024) {
+            // Throttle progress callbacks: every ~128 KB
+            // keeps the bar smooth (the fill tweens between
+            // exact numbers) without recomposing the loading
+            // screen / republishing state per network chunk
+            // while the parser is trying to keep up.
+            if (total - lastReported >= 128 * 1024) {
                 lastReported = total
                 onBytes(total)
             }
@@ -562,7 +569,11 @@ class XtreamApi(private val userAgent: String) {
                     maxBytes, job,
                 ) { received -> onDecompressed(received) }
                 val result = try {
-                    parser(counting)
+                    // 128 KB read-ahead: the streaming parser
+                    // otherwise pulls through gzip + counting
+                    // layers in small InputStreamReader fills,
+                    // stalling the socket between parse bursts.
+                    parser(java.io.BufferedInputStream(counting, 128 * 1024))
                 } catch (e: InvalidCatalogDataException) {
                     throw ApiException(
                         "$label: server did not return valid data " +
@@ -1167,14 +1178,26 @@ class XtreamApi(private val userAgent: String) {
         // Sequential provider fetch (Mohammed 2026-12-30):
         // Live finishes, then Movies, then Series — each row
         // has its own honest percent and only one section is
-        // active at a time. Same exact refresh design; the
-        // overall bar stays payload-weighted in WorkPlan.
-        // Categories belong to their section, and Movies
-        // canonical enrich finishes before Series starts.
+        // active at a time. Same exact refresh design.
+        // Speed (v1.2.387): only the tiny next-section
+        // CATEGORIES request prefetches in the background
+        // while the current section downloads/parses (and
+        // while Movies enriches); the next section's streams
+        // never start early, its row stays Waiting, and its
+        // percent is suppressed until its turn (ViewModel
+        // future-section guard). Categories latency was pure
+        // dead time between sections on a slow panel.
+        return coroutineScope {
         val liveCats = categories(
             "liveCats", "get_live_categories", ContentType.LIVE,
             previous?.liveCategories,
         )
+        val vodCatsDeferred = async(Dispatchers.IO) {
+            categories(
+                "vodCats", "get_vod_categories", ContentType.VOD,
+                previous?.vodCategories,
+            )
+        }
         val live = section(
             "live", "Live TV", "get_live_streams",
             ContentType.LIVE, previous?.live,
@@ -1186,10 +1209,13 @@ class XtreamApi(private val userAgent: String) {
                 )
             )
         }
-        val vodCats = categories(
-            "vodCats", "get_vod_categories", ContentType.VOD,
-            previous?.vodCategories,
-        )
+        val vodCats = vodCatsDeferred.await()
+        val seriesCatsDeferred = async(Dispatchers.IO) {
+            categories(
+                "seriesCats", "get_series_categories",
+                ContentType.SERIES, previous?.seriesCategories,
+            )
+        }
         val vodRaw = section(
             "vod", "Movies", "get_vod_streams",
             ContentType.VOD, previous?.vod,
@@ -1212,10 +1238,7 @@ class XtreamApi(private val userAgent: String) {
             }
             onPartial(partial)
         }
-        val seriesCats = categories(
-            "seriesCats", "get_series_categories", ContentType.SERIES,
-            previous?.seriesCategories,
-        )
+        val seriesCats = seriesCatsDeferred.await()
         val seriesRaw = section(
             "series", "Series", "get_series",
             ContentType.SERIES, previous?.series,
@@ -1229,7 +1252,7 @@ class XtreamApi(private val userAgent: String) {
             }
         }
         val enriched = vod to series
-        return Catalog(
+        Catalog(
             liveCategories = liveCats,
             vodCategories = vodCats,
             seriesCategories = seriesCats,
@@ -1244,6 +1267,7 @@ class XtreamApi(private val userAgent: String) {
                 previous?.fetchedAt ?: System.currentTimeMillis()
             } else System.currentTimeMillis(),
         )
+        }
     }
 
     /** Enrich a movie with plot/cast/etc from get_vod_info. */

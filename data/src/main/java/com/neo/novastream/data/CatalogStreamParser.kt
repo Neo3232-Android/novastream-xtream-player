@@ -165,7 +165,7 @@ object CatalogStreamParser {
             // section percent while JSON streams in, so a
             // chunked response with no Content-Length still
             // climbs gradually instead of pinning at 99%.
-            if (out.size % 128 == 0) onItems(out.size)
+            if (out.size % 256 == 0) onItems(out.size)
         }
         } catch (e: InvalidCatalogDataException) {
             if (out.isEmpty() || !e.firstCharClass.contains("truncated")) {
@@ -283,7 +283,7 @@ object CatalogStreamParser {
      */
     private class CharReader(input: InputStream) {
         private val reader = InputStreamReader(input, Charsets.UTF_8)
-        private val buffer = CharArray(64 * 1024)
+        private val buffer = CharArray(128 * 1024)
         private var pos = 0
         private var limit = 0
         private var peeked = EMPTY

@@ -37,6 +37,24 @@ object CanonicalId {
      *  imdb_id / imdbId / imdbid / themoviedb_id interchangeably,
      *  and the streaming parser lowercases every key it captures. */
     fun fromFields(fields: Map<String, String>, type: ContentType): String {
+        // Streaming parser already lowercases keys (the hot
+        // catalog path, ~49k items): direct lookup first, no
+        // per-item HashMap copy. Mixed-case legacy maps fall
+        // through to the exact old normalization below.
+        for (key in listOf(
+            "imdb_id", "imdb", "imdbid", "imdb_code", "imdbcode",
+        )) {
+            val id = fromImdb(fields[key])
+            if (id.isNotBlank()) return id
+        }
+        for (key in listOf(
+            "tmdb_id", "tmdb", "tmdbid", "themoviedb_id",
+            "themoviedb", "tmdb_code",
+        )) {
+            val id = fromTmdb(fields[key], type)
+            if (id.isNotBlank()) return id
+        }
+        if (fields.keys.all { it == it.lowercase() }) return ""
         val lower = HashMap<String, String>(fields.size)
         for ((key, value) in fields) {
             if (value.isNotBlank()) lower.putIfAbsent(key.lowercase(), value)
@@ -164,26 +182,37 @@ object CanonicalId {
             onProgress(items.size, items.size)
             return items
         }
-        val donorsByKey = HashMap<String, MutableList<StreamItem>>()
-        for (item in items) {
+        // Precompute title key + year ONCE per item and index
+        // donors by key+year (v1.2.387 refresh speed): the old
+        // pass recomputed titleKey for every donor and every
+        // recipient and yearOf for every donor candidate, so
+        // Movies enrich repeated the same normalization tens
+        // of thousands of times while Series waited.
+        val keys = Array(items.size) { index ->
+            val item = items[index]
+            "${item.type}|${CatalogQuery.titleKey(item.name)}"
+        }
+        val years = Array(items.size) { CatalogQuery.yearOf(items[it]) }
+        // donorKey -> (donor id -> donor item ids with that id)
+        val donorsByKeyYear =
+            HashMap<String, HashMap<String, MutableSet<String>>>()
+        for ((index, item) in items.withIndex()) {
             if (item.type == ContentType.LIVE) continue
             if (!isValid(item.canonicalId)) continue
-            // A kind-mismatched id names a different title;
-            // it can never donate identity (audit #1/#27).
-            if (typeMismatch(item.canonicalId, item.type)) {
-                continue
-            }
-            val key = "${item.type}|${CatalogQuery.titleKey(item.name)}"
-            donorsByKey.getOrPut(key) { ArrayList() }.add(item)
+            if (typeMismatch(item.canonicalId, item.type)) continue
+            val year = years[index] ?: continue
+            val byId = donorsByKeyYear.getOrPut(
+                keys[index] + "|" + year,
+            ) { HashMap() }
+            byId.getOrPut(item.canonicalId) { HashSet() }.add(item.id)
         }
-        if (donorsByKey.isEmpty()) {
+        if (donorsByKeyYear.isEmpty()) {
             onProgress(items.size, items.size)
             return items
         }
         var changed = false
         var processed = 0
-        val out = items.map { item ->
-            // Items processed / total: exact enrich progress.
+        val out = items.mapIndexed { index, item ->
             if (++processed % 1024 == 0) {
                 onProgress(processed, items.size)
             }
@@ -193,28 +222,21 @@ object CanonicalId {
                 mismatched ||
                 item.canonicalId.startsWith("tmdb:")
             if (item.type == ContentType.LIVE || !needsId) {
-                return@map item
+                return@mapIndexed item
             }
-            val key = "${item.type}|${CatalogQuery.titleKey(item.name)}"
-            val year = CatalogQuery.yearOf(item)
-            // Audit #27: both years must be known and equal.
-            // A missing year on either side cannot tell a
-            // remake from the original, so it never enriches
-            // (the old null-compatible rule copied a donor id
-            // onto a same-title remake copy).
+            val year = years[index]
             val donorIds = if (year == null) {
                 emptyList()
             } else {
-                donorsByKey[key].orEmpty()
-                    .filter { donor ->
-                        donor.id != item.id &&
-                            CatalogQuery.yearOf(donor) == year
+                donorsByKeyYear[keys[index] + "|" + year]
+                    .orEmpty()
+                    .filterValues { donorItemIds ->
+                        // A donor set made only of this item
+                        // itself never enriches it.
+                        donorItemIds.any { it != item.id }
                     }
+                    .keys.toList()
             }
-                .map { it.canonicalId }
-                .distinct()
-            // A unique imdb donor wins over tmdb donors of the
-            // same title; otherwise the donor set must be unique.
             val donor = donorIds.filter { it.startsWith("imdb:") }
                 .singleOrNull()
                 ?: donorIds.singleOrNull()

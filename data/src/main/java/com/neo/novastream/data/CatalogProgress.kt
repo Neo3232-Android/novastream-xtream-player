@@ -63,6 +63,21 @@ object CatalogProgress {
         val itemCounts: Map<String, Long> = emptyMap(),
     )
 
+    /** Sequential section order: Live 0, Movies 1, Series 2.
+     *  Next-section categories may prefetch in the background
+     *  (v1.2.387) but a future section's row/percent must stay
+     *  Waiting until every earlier section finishes. */
+    fun sectionRank(section: String): Int = when (section) {
+        "live", "liveCats" -> 0
+        "vod", "vodCats", "enrichVod" -> 1
+        "series", "seriesCats", "enrichSeries" -> 2
+        "publish", "prepare", "done" -> 3
+        else -> 0
+    }
+
+    fun isFutureSection(step: String, activeStep: String): Boolean =
+        sectionRank(step) > sectionRank(activeStep)
+
     val UNITS = listOf(
         "liveCats", "live", "vodCats", "vod",
         "seriesCats", "series",

@@ -4179,20 +4179,38 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     step == "live" -> {
                         shownPercent[step] = 100
+                        // Movies categories may already be
+                        // prefetched: publish their real share
+                        // the moment Movies becomes active.
+                        shownPercent["vod"] =
+                            bytePlan.sectionPercent("vod")
                         _catalogLoadState.update { st ->
                             st.copy(
                                 loadStep = "vod",
                                 loadedLiveCount = count,
                                 loadLivePercent = 100,
+                                loadVodPercent = shownPercent["vod"]
+                                    ?: st.loadVodPercent,
                                 loadOverallPercent = overall,
                             )
                         }
                     }
                     else -> _catalogLoadState.update { st ->
-                        st.copy(
-                            loadStep = step,
-                            loadOverallPercent = overall,
-                        )
+                        // Prefetched next-section categories
+                        // finish in the background; they must
+                        // not steal the active row/step. Their
+                        // bytes still count in overall.
+                        if (CatalogProgress.isFutureSection(
+                                step, st.loadStep,
+                            )
+                        ) {
+                            st.copy(loadOverallPercent = overall)
+                        } else {
+                            st.copy(
+                                loadStep = step,
+                                loadOverallPercent = overall,
+                            )
+                        }
                     }
                 }
             }
@@ -4208,7 +4226,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val overall = bytePlan.update(step, received, total)
                     val section = sectionOf(step)
                     var changed = false
-                    if (section != null) {
+                    if (section != null &&
+                        !CatalogProgress.isFutureSection(
+                            section,
+                            _catalogLoadState.value.loadStep,
+                        )
+                    ) {
                         val percent = bytePlan.sectionPercent(section)
                         val prev = shownPercent[section] ?: 0
                         // Background refresh: 5% steps only.
@@ -4236,7 +4259,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         _catalogLoadState.update { st ->
                             st.copy(
-                                loadStep = section ?: st.loadStep,
+                                loadStep = section?.takeUnless {
+                                    CatalogProgress.isFutureSection(
+                                        it, st.loadStep,
+                                    )
+                                } ?: st.loadStep,
                                 loadLivePercent = shownPercent["live"]
                                     ?: st.loadLivePercent,
                                 loadVodPercent = shownPercent["vod"]
@@ -4251,6 +4278,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Shared section/overall publish for byte, item
             // and decompressed progress signals.
             fun publishSectionPercent(section: String, overall: Int) {
+                if (CatalogProgress.isFutureSection(
+                        section, _catalogLoadState.value.loadStep,
+                    )
+                ) {
+                    // Prefetch bytes/items count toward the
+                    // honest overall bar only; the row stays
+                    // Waiting until its sequential turn.
+                    if (overall !=
+                        _catalogLoadState.value.loadOverallPercent
+                    ) {
+                        _catalogLoadState.update {
+                            it.copy(loadOverallPercent = overall)
+                        }
+                    }
+                    return
+                }
                 val percent = bytePlan.sectionPercent(section)
                 val prev = shownPercent[section] ?: 0
                 val stepOk = !background || percent >= 99 ||
