@@ -555,14 +555,18 @@ object BrowseResultCache {
             // Stale-generation background work drops instead of
             // computing a list nobody will paint.
             if (!isCurrent(catalog)) return@launch
-            runCatching { computeOnce(key, catalog, -20, block) }
-                .onFailure {
-                    if (it is kotlinx.coroutines
-                            .CancellationException
-                    ) {
-                        throw it
-                    }
-                }
+            if (!com.neo.novastream.data.PerformanceEngine
+                    .Flags.discoveryVerify
+            ) {
+                return@launch
+            }
+            // Fault isolation + watchdog + backpressure: a sick
+            // verify can never crash browsing or herd retries.
+            com.neo.novastream.data.PerformanceEngine.run(
+                com.neo.novastream.data.PerformanceEngine.Lane.DISCOVERY,
+            ) {
+                computeOnce(key, catalog, -20, block)
+            }
         }
     }
 }

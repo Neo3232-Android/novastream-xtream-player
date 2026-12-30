@@ -1184,6 +1184,13 @@ object ColourEngine {
         count: Int,
         columns: Int,
     ) {
+        // Performance Engine admission: zero precompute work
+        // when the flag is off, the lane breaker is open, or
+        // scrolling owns the frame budget. Visible cards still
+        // prepare on demand; Accent default never reaches here.
+        if (!UiData.bridge.colourPrecomputeAllowed()) {
+            return
+        }
         prepareChunk(session, chunkOf(startIndex))
         prepareChunk(
             session,

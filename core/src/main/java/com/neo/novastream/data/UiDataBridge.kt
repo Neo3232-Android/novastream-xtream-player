@@ -80,6 +80,10 @@ interface UiDataBridge {
         identity: String,
     ): Pair<String, String>? = null
     fun saveTitleCardColor(key: String, value: String) = Unit
+    /** Performance Engine admission for colour precompute:
+     *  false = zero background colour work (flag off, lane
+     *  breaker open, or scrolling owns the frame budget). */
+    fun colourPrecomputeAllowed(): Boolean = true
 
     // Background-work gate (scroll/poster idle)
     suspend fun awaitBackgroundIdle()

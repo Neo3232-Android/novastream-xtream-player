@@ -7,6 +7,10 @@ package com.neo.novastream.data
  * existing singletons, so behaviour/reactivity is exact.
  */
 object DataUiBridge : UiDataBridge {
+    override fun colourPrecomputeAllowed(): Boolean =
+        PerformanceEngine.Flags.colourPrecompute &&
+            PerformanceEngine.admit(PerformanceEngine.Lane.COLOUR)
+
     override fun ratingCacheKey(item: StreamItem): String =
         ImdbRatings.cacheKey(item)
 
