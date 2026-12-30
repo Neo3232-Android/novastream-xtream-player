@@ -706,9 +706,26 @@ object AdultFilter {
     private val allowlistedPhrases = listOf(
         "sex education", "sex and the city", "sex, lies",
     )
-    private fun tokens(name: String): List<String> =
-        name.lowercase().split(AdultTokenRegex)
-            .filter { it.isNotBlank() }
+    // Manual token scan (v1.2.385): regex split per title
+    // fed Home derivation when adult hiding is on. Same
+    // tokens as split([^\\p{L}\\p{N}+]+) on the lowercase
+    // name, without allocating the split machinery.
+    private fun tokens(name: String): List<String> {
+        val lower = name.lowercase()
+        val out = ArrayList<String>()
+        var start = -1
+        for (i in lower.indices) {
+            val ch = lower[i]
+            val isToken = ch.isLetterOrDigit() || ch == '+'
+            if (isToken && start < 0) start = i
+            if (!isToken && start >= 0) {
+                out.add(lower.substring(start, i))
+                start = -1
+            }
+        }
+        if (start >= 0) out.add(lower.substring(start))
+        return out
+    }
     fun isAdult(name: String): Boolean {
         val lower = name.lowercase()
         if ("18+" in lower || "+18" in lower) return true

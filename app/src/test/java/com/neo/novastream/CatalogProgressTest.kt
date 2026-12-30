@@ -54,7 +54,9 @@ class CatalogProgressTest {
         val plan = CatalogProgress.BytePlan(emptyMap())
         // Header totals arrive with each response.
         plan.update("seriesCats", 50, 100)
-        assertEquals(50, plan.sectionPercent("series"))
+        // Categories alone must not show 50%: streams hold
+        // the bulk of the section weight.
+        assertTrue(plan.sectionPercent("series") < 10)
         plan.complete("seriesCats", 100)
         plan.update("series", 475, 1900)
         // (100 + 475) / (100 + 1900) = 28 (floor).
@@ -72,12 +74,115 @@ class CatalogProgressTest {
         )
         val high = plan.update("vod", 99, 100)
         assertEquals(high, plan.update("vod", 10, 100))
+        plan.complete("liveCats", 100)
         plan.complete("live", 100)
+        plan.complete("vodCats", 100)
         plan.complete("vod", 100)
+        plan.complete("seriesCats", 100)
         plan.complete("series", 100)
         assertEquals(99, plan.percent())
         assertEquals(100, plan.verified())
         assertTrue(plan.percent() == 100)
+    }
+
+    // Mohammed screenshot v1.2.384: chunked response, no
+    // Content-Length, no previous wire totals — finished
+    // sections pinned Series + overall at 99% for the
+    // whole download. Item counts vs the previous catalog
+    // must climb gradually and hold the bar down.
+    @Test
+    fun `chunked unknown total climbs by item count never instant 99`() {
+        val plan = CatalogProgress.BytePlan(
+            CatalogProgress.Previous(
+                itemCounts = mapOf(
+                    "liveCats" to 100L, "live" to 11_026L,
+                    "vodCats" to 100L, "vod" to 32_878L,
+                    "seriesCats" to 100L, "series" to 16_074L,
+                ),
+            )
+        )
+        plan.complete("liveCats", 10_000)
+        plan.complete("live", 2_000_000)
+        plan.complete("vodCats", 10_000)
+        plan.complete("vod", 6_000_000)
+        plan.complete("seriesCats", 10_000)
+        // Series streams just started: section and overall
+        // must NOT be 99.
+        plan.updateItems("series", 128)
+        assertTrue(plan.sectionPercent("series") < 10)
+        assertTrue(plan.percent() < 90)
+        // Half the series parsed: section ~50, overall
+        // climbs with it, monotonic.
+        val before = plan.percent()
+        plan.updateItems("series", 8_037)
+        assertTrue(plan.sectionPercent("series") in 45..55)
+        assertTrue(plan.percent() > before)
+        assertTrue(plan.percent() < 99)
+        // Near the previous count: high but not pinned 99
+        // before the unit actually completes.
+        plan.updateItems("series", 16_000)
+        assertTrue(plan.sectionPercent("series") in 90..99)
+        plan.complete("series", 3_000_000)
+        assertEquals(100, plan.sectionPercent("series"))
+        assertEquals(99, plan.percent())
+        assertEquals(100, plan.verified())
+    }
+
+    @Test
+    fun `categories done alone never makes section 99`() {
+        val plan = CatalogProgress.BytePlan(
+            CatalogProgress.Previous(
+                itemCounts = mapOf(
+                    "seriesCats" to 100L, "series" to 16_074L,
+                ),
+                decompressedTotals = mapOf(
+                    "seriesCats" to 20_000L,
+                    "series" to 8_000_000L,
+                ),
+            )
+        )
+        plan.complete("seriesCats", 5_000)
+        assertTrue(plan.sectionPercent("series") < 5)
+        // Decompressed bytes climb the section gradually.
+        plan.updateDecompressed("series", 4_000_000)
+        assertTrue(plan.sectionPercent("series") in 45..55)
+    }
+
+    @Test
+    fun `grown catalog corrects instead of pinning 99 early`() {
+        val plan = CatalogProgress.BytePlan(
+            CatalogProgress.Previous(
+                itemCounts = mapOf("series" to 10_000L),
+            )
+        )
+        plan.updateItems("series", 10_000)
+        val atPrevious = plan.sectionPercent("series")
+        // Catalog grew 20%: percent keeps climbing past the
+        // previous total instead of sitting at 99.
+        plan.updateItems("series", 12_000)
+        assertTrue(plan.sectionPercent("series") >= atPrevious)
+        assertTrue(plan.sectionPercent("series") <= 99)
+        assertTrue(
+            CatalogProgress.correctedFraction(10_500, 10_000) < 1.0,
+        )
+        assertTrue(
+            CatalogProgress.correctedFraction(12_000, 10_000) >
+                CatalogProgress.correctedFraction(10_500, 10_000),
+        )
+    }
+
+    @Test
+    fun `first load climbs asymptotically by items`() {
+        val plan = CatalogProgress.BytePlan(emptyMap())
+        plan.complete("liveCats", 5_000)
+        plan.updateItems("live", 1_000)
+        val early = plan.sectionPercent("live")
+        plan.updateItems("live", 11_000)
+        val later = plan.sectionPercent("live")
+        assertTrue(early in 1..40)
+        assertTrue(later > early)
+        assertTrue(later < 99)
+        assertTrue(plan.percent() < 50)
     }
 
     @Test

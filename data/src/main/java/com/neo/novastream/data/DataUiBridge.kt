@@ -163,4 +163,7 @@ object DataUiBridge : UiDataBridge {
     ): Boolean = ArtPrefetch.tierShouldContinue(
         elapsedMs, remaining,
     )
+
+    override fun artPrefetchAdmitted(): Boolean =
+        PerformanceEngine.admit(PerformanceEngine.Lane.PREFETCH)
 }

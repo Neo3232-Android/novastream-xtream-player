@@ -1408,6 +1408,17 @@ suspend fun prefetchArtTier(
             break
         }
         UiData.bridge.awaitNotScrolling()
+        // Coordinator admission (v1.2.385): defer the chunk
+        // while Home/refresh critical work runs or frames
+        // are degraded; tier budget still bounds the wait.
+        while (!UiData.bridge.artPrefetchAdmitted()) {
+            if (!UiData.bridge.artTierShouldContinue(
+                    System.currentTimeMillis() - started,
+                    items.size - processed,
+                )
+            ) break
+            delay(150)
+        }
         // Pace against BOTH visible loads and the prefetch
         // burst itself (v1.2.316): chunk N+1 waits for
         // chunk N to drain below the cap instead of

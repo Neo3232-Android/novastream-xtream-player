@@ -1,5 +1,6 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.BackgroundWorkGate
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DegradationTiers
@@ -295,4 +296,101 @@ class PerformanceEngineTest {
             ),
         )
     }
+
+    // v1.2.385 enforcement: coordinator must actually hold
+    // background work, not only count jank afterwards.
+    @Test
+    fun `critical section blocks non-urgent admission and gate`() {
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        PerformanceEngine.beginCritical()
+        try {
+            assertFalse(
+                PerformanceEngine.admit(
+                    PerformanceEngine.Lane.PREFETCH,
+                ),
+            )
+            assertFalse(
+                PerformanceEngine.admit(
+                    PerformanceEngine.Lane.DISCOVERY,
+                ),
+            )
+            assertFalse(BackgroundWorkGate.canRunNow())
+            // Urgent/tapped work and recording observe-only
+            // admission are never blocked.
+            assertTrue(
+                PerformanceEngine.admit(
+                    PerformanceEngine.Lane.URGENT,
+                ),
+            )
+            assertTrue(
+                PerformanceEngine.noteAdmission(
+                    PerformanceEngine.Lane.RECORDING,
+                ),
+            )
+        } finally {
+            PerformanceEngine.endCritical()
+        }
+        assertTrue(BackgroundWorkGate.canRunNow())
+    }
+
+    @Test
+    fun `janky window degrades admission then policy expires`() {
+        assertFalse(PerformanceEngine.shouldDegrade(119, 119))
+        assertFalse(PerformanceEngine.shouldDegrade(120, 11))
+        assertTrue(PerformanceEngine.shouldDegrade(120, 12))
+        repeat(PerformanceEngine.JANK_WINDOW_FRAMES) { i ->
+            PerformanceEngine.noteJankFrame(
+                isJank = i < 20,
+                states = mapOf("screen" to "home"),
+            )
+        }
+        assertTrue(PerformanceEngine.isDegraded())
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        assertFalse(BackgroundWorkGate.canRunNow())
+        // Expiry is time-based, no polling herd needed.
+        val after = System.currentTimeMillis() +
+            PerformanceEngine.DEGRADED_COOLDOWN_MS + 1
+        assertFalse(PerformanceEngine.isDegraded(after))
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+                nowMs = after,
+            ),
+        )
+    }
+
+    @Test
+    fun `run defers non-urgent work during critical section`() =
+        runBlocking {
+            PerformanceEngine.beginCritical()
+            val started = java.util.concurrent.atomic
+                .AtomicBoolean(false)
+            val job = async {
+                PerformanceEngine.run(
+                    PerformanceEngine.Lane.DISCOVERY,
+                ) {
+                    started.set(true)
+                    7
+                }
+            }
+            delay(200)
+            assertFalse(
+                "work started inside critical section",
+                started.get(),
+            )
+            PerformanceEngine.endCritical()
+            assertEquals(
+                PerformanceEngine.Outcome.Completed(7),
+                job.await(),
+            )
+            assertTrue(started.get())
+        }
 }

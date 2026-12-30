@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
@@ -46,6 +47,49 @@ object PerformanceEngine {
         @Volatile var prefetch: Boolean = true
         @Volatile var effectsAmbient: Boolean = true
     }
+
+    // ---- Critical sections + jank degradation (v1.2.385) ----
+    // Audit: the coordinator only gated Discovery verify and
+    // Colour precompute; Home derivation, catalog refresh,
+    // art/rating prefetch and index builds bypassed it, and
+    // JankStats counters never fed back into admission, so
+    // background work kept landing in scroll frames.
+    // Critical sections (Home Phase A, catalog refresh)
+    // now hold ALL non-urgent background work through
+    // BackgroundWorkGate.canRunNow, and a janky frame
+    // window degrades admission for a cooldown.
+    private val criticalDepth = AtomicInteger(0)
+    @Volatile private var degradedUntilMs: Long = 0L
+    private val windowFrames = AtomicInteger(0)
+    private val windowJanky = AtomicInteger(0)
+
+    fun beginCritical() {
+        criticalDepth.incrementAndGet()
+    }
+
+    fun endCritical() {
+        if (criticalDepth.updateAndGet { if (it > 0) it - 1 else 0 } == 0) {
+            BackgroundWorkGate.onPosterActivity()
+        }
+    }
+
+    fun isCritical(): Boolean = criticalDepth.get() > 0
+
+    fun isDegraded(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs < degradedUntilMs
+
+    fun degradedRemainingMs(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Long = maxOf(0L, degradedUntilMs - nowMs)
+
+    /** Pure degradation policy for tests: a window with
+     *  >=10% janky frames degrades background admission. */
+    fun shouldDegrade(frames: Int, janky: Int): Boolean =
+        frames >= JANK_WINDOW_FRAMES &&
+            janky * 10 >= frames
+
+    const val JANK_WINDOW_FRAMES = 120
+    const val DEGRADED_COOLDOWN_MS = 15_000L
 
     data class LaneDiagnostics(
         val admitted: Long = 0,
@@ -107,6 +151,15 @@ object PerformanceEngine {
         // and only the breaker/flag can refuse them.
         if (!ignoreScroll && lane != Lane.URGENT &&
             BackgroundWorkGate.isScrolling()
+        ) {
+            return false
+        }
+        // Critical section / jank degradation: non-urgent
+        // background work yields outright. Recording is
+        // observe-only (noteAdmission passes ignoreScroll)
+        // and never delayed.
+        if (!ignoreScroll && lane != Lane.URGENT &&
+            (isCritical() || isDegraded(nowMs))
         ) {
             return false
         }
@@ -173,6 +226,27 @@ object PerformanceEngine {
         block: suspend () -> T,
     ): Outcome<T> {
         val st = state(lane)
+        // Frame budget enforcement (v1.2.385): non-urgent
+        // lanes defer until scroll/poster/critical/degraded
+        // clears instead of starting into a fling. The
+        // watchdog below only bounds the work itself.
+        if (lane != Lane.URGENT && lane != Lane.RECORDING) {
+            while (!admit(lane)) {
+                if (state(lane).breakerOpenUntilMs >
+                    System.currentTimeMillis()
+                ) {
+                    break
+                }
+                BackgroundWorkGate.awaitIdleStrict()
+                // Floor delay: admission can refuse for
+                // reasons the gate does not wait on
+                // (breaker/flag); never busy-spin.
+                delay(
+                    degradedRemainingMs()
+                        .coerceIn(50L, 1_000L),
+                )
+            }
+        }
         val now = System.currentTimeMillis()
         val halfOpen = st.breakerOpenUntilMs in 1..now
         if (!breakerAllows(now, st.breakerOpenUntilMs, st.halfOpenProbeInFlight && halfOpen)) {
@@ -249,7 +323,8 @@ object PerformanceEngine {
                 "fail=${d.failed} bp=${d.rejectedBackpressure} " +
                 "brk=${d.rejectedBreakerOpen}/${d.breakerOpens} " +
                 "wd=${d.watchdogTimeouts} fly=${d.inFlight}]"
-        } + " " + jankLine() +
+        } + " crit=${criticalDepth.get()}" +
+            " degraded=${isDegraded()} " + jankLine() +
         phaseLine().takeIf { it.isNotEmpty() }
             ?.let { " phases[$it]" }.orEmpty()
 
@@ -293,6 +368,20 @@ object PerformanceEngine {
         states: Map<String, String>,
     ) {
         jankTotalFrames.incrementAndGet()
+        // Degradation feedback: a janky window closes
+        // non-urgent admission for a cooldown so the
+        // background herd drains instead of compounding.
+        val frames = windowFrames.incrementAndGet()
+        if (isJank) windowJanky.incrementAndGet()
+        if (frames >= JANK_WINDOW_FRAMES) {
+            val janky = windowJanky.get()
+            windowFrames.set(0)
+            windowJanky.set(0)
+            if (shouldDegrade(frames, janky)) {
+                degradedUntilMs = System.currentTimeMillis() +
+                    DEGRADED_COOLDOWN_MS
+            }
+        }
         if (!isJank) return
         jankFrames.incrementAndGet()
         if (states["scrolling"] == "true") {
@@ -373,6 +462,10 @@ object PerformanceEngine {
         jankByScreen.clear()
         cacheHeals.set(0)
         phaseMs.clear()
+        criticalDepth.set(0)
+        degradedUntilMs = 0L
+        windowFrames.set(0)
+        windowJanky.set(0)
         Flags.colourPrecompute = true
         Flags.discoveryVerify = true
         Flags.prefetch = true

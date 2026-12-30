@@ -84,6 +84,27 @@ internal object CatalogQueryPeople {
         return computed
     }
     private fun computePersonKey(name: String): String {
+        // ASCII fast path (v1.2.385): Home derivation keys
+        // ~49k titles; two Normalizer passes per title fed
+        // home_derived 3.3s in Mohammed's diagnostics.
+        // Pure-ASCII input is unchanged by NFKC/NFD, has no
+        // Arabic dictionary token and no combining marks,
+        // so the manual loop below is exactly equivalent.
+        if (name.all { it.code < 128 }) {
+            val sb = StringBuilder(name.length)
+            var lastWasSpace = true
+            for (ch in name) {
+                val c = if (ch in 'A'..'Z') ch + 32 else ch
+                if (c in 'a'..'z' || c in '0'..'9') {
+                    sb.append(c)
+                    lastWasSpace = false
+                } else if (!lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
+            }
+            return normalizePersonTokens(sb.toString().trim())
+        }
         // NFKC first: Arabic presentation forms / ligatures and
         // fullwidth digits fold to their standard letters; NFD
         // then splits أ/إ/آ/ؤ/ئ so the hamza/madda marks drop out.

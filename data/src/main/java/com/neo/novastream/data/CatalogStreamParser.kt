@@ -45,6 +45,7 @@ object CatalogStreamParser {
     fun parseCategoriesResult(
         input: InputStream,
         type: ContentType,
+        onItems: (Int) -> Unit = {},
     ): ParseResult<Category> {
         val out = ArrayList<Category>()
         val seen = HashSet<String>()
@@ -58,6 +59,7 @@ object CatalogStreamParser {
                 ) {
                     if (out.size < MAX_CATEGORIES) {
                         out.add(Category(id.take(128), name.take(MAX_NAME), type))
+                        if (out.size % 64 == 0) onItems(out.size)
                     } else {
                         dropped = true
                     }
@@ -78,6 +80,7 @@ object CatalogStreamParser {
     fun parseStreamsResult(
         input: InputStream,
         type: ContentType,
+        onItems: (Int) -> Unit = {},
     ): ParseResult<StreamItem> {
         val out = ArrayList<StreamItem>()
         val seen = HashSet<String>()
@@ -157,6 +160,12 @@ object CatalogStreamParser {
                     canonicalId = CanonicalId.fromFields(f, type),
                 )
             )
+            // Live progress (v1.2.385): item count vs the
+            // previous catalog's exact count drives the
+            // section percent while JSON streams in, so a
+            // chunked response with no Content-Length still
+            // climbs gradually instead of pinning at 99%.
+            if (out.size % 128 == 0) onItems(out.size)
         }
         } catch (e: InvalidCatalogDataException) {
             if (out.isEmpty() || !e.firstCharClass.contains("truncated")) {

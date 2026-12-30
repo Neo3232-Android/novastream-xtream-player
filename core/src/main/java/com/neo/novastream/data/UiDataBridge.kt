@@ -111,6 +111,11 @@ interface UiDataBridge {
         remaining: Int,
     ): Boolean = remaining > 0 && elapsedMs < 2_500L
 
+    /** Coordinator admission for art prefetch chunks
+     *  (v1.2.385): critical sections and jank degradation
+     *  defer warmth; visible poster loads never use this. */
+    fun artPrefetchAdmitted(): Boolean = true
+
     companion object {
         /** No-data bridge for previews/tests/pre-install. */
         val NONE: UiDataBridge = object : UiDataBridge {

@@ -1284,26 +1284,71 @@ object CatalogQuery {
         return result
     }
 
+    /** First (19|20)xx year in [text], manual scan with
+     *  the same match semantics as yearRegex (v1.2.385:
+     *  regex find per title fed home_derived). */
+    private fun firstYearIn(text: String): Int? {
+        var i = 0
+        while (i + 3 < text.length) {
+            val a = text[i]
+            val b = text[i + 1]
+            if (a == '1' && b == '9' || a == '2' && b == '0') {
+                val c = text[i + 2]
+                val d = text[i + 3]
+                if (c.isDigit() && d.isDigit()) {
+                    return text.substring(i, i + 4).toInt()
+                }
+            }
+            i++
+        }
+        return null
+    }
+
     private fun yearOfUncached(item: StreamItem): Int? {
-        plausibleYear(
-            yearRegex.find(item.releaseDate)?.value
-                ?.toIntOrNull(),
-        )?.let { return it }
+        plausibleYear(firstYearIn(item.releaseDate))
+            ?.let { return it }
         return yearOfName(item.name)
     }
 
     /** Release year carried by a catalog name alone, or null
      *  (see [yearOf] for the title-number rules). */
     fun yearOfName(name: String): Int? {
-        // Bracketed year anywhere: "1917 (2019)".
-        bracketRegex.findAll(name).mapNotNull { bracket ->
-            plausibleYear(
-                yearRegex.find(bracket.value)?.value
-                    ?.toIntOrNull(),
-            )
-        }.lastOrNull()?.let { return it }
-        val tokens = titleTokenRegex.findAll(name.lowercase())
-            .map { it.value }.toList()
+        // Bracketed year anywhere: "1917 (2019)". Manual
+        // bracket scan, same segments bracketRegex finds
+        // for the common [..] / (..) shapes.
+        var bracketYear: Int? = null
+        var i = 0
+        while (i < name.length) {
+            val open = name[i]
+            if (open == '[' || open == '(') {
+                val close = if (open == '[') ']' else ')'
+                val end = name.indexOf(close, i + 1)
+                if (end > i) {
+                    plausibleYear(
+                        firstYearIn(name.substring(i, end + 1)),
+                    )?.let { bracketYear = it }
+                    i = end
+                }
+            }
+            i++
+        }
+        bracketYear?.let { return it }
+        // Manual token scan: letter/digit/mark runs of the
+        // lowercase name, same tokens titleTokenRegex finds.
+        val lower = name.lowercase()
+        val tokens = ArrayList<String>()
+        var start = -1
+        for (j in lower.indices) {
+            val ch = lower[j]
+            val isToken = ch.isLetterOrDigit() ||
+                ch.code in 0x300..0x36F || isArabicMark(ch)
+            if (isToken && start < 0) start = j
+            if (!isToken && start >= 0) {
+                tokens.add(lower.substring(start, j))
+                start = -1
+            }
+        }
+        if (start >= 0) tokens.add(lower.substring(start))
         for (index in tokens.indices.reversed()) {
             if (index == 0) break
             if (!isYearToken(tokens[index])) continue

@@ -1067,6 +1067,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Discovery/catalog-pass class offset 300.
             com.neo.novastream.data.BackgroundWorkGate
                 .awaitIdleStrict(staggerMs = 300L)
+            // Coordinator admission (v1.2.385): catalog
+            // passes also yield to critical sections and
+            // jank degradation, not just the poster gate.
+            while (!com.neo.novastream.data.PerformanceEngine
+                    .admit(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.DISCOVERY,
+                    )
+            ) {
+                delay(500)
+                com.neo.novastream.data.BackgroundWorkGate
+                    .awaitIdleStrict(staggerMs = 300L)
+            }
             if (!watchingNow) return
         }
     }
@@ -2751,7 +2764,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // 512 shards per title fed the 5.4s Phase A in
             // Mohammed's diagnostics. Copying <=40k entries
             // once is far cheaper than per-title snapshot reads.
-            val derivedAll = coroutineScope {
+            // Critical section (v1.2.385): while Home derives,
+            // art/rating/index background work yields instead
+            // of competing for the same cores and landing in
+            // scroll frames (home_derived 3.3s diagnostics).
+            com.neo.novastream.data.PerformanceEngine.beginCritical()
+            val derivedAll = try {
+                coroutineScope {
                 val homeLane = Dispatchers.Default.limitedParallelism(2)
                 val derivedDeferred = async(homeLane) {
                     val t0 = System.nanoTime()
@@ -2899,6 +2918,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     emptyMap<String, List<StreamItem>>(),
                 )
                 }
+                }
+            } finally {
+                com.neo.novastream.data.PerformanceEngine
+                    .endCritical()
             }
             val home = derivedAll.a
             val itemIndex = derivedAll.b
@@ -4016,24 +4039,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         (it.heroItems.isNotEmpty() || it.recentlyAdded.isNotEmpty()),
                 )
             }
-            // Accurate percentages (v1.2.384): wire bytes
-            // received / wire-byte total per download unit
-            // (categories + streams per section). Header total
-            // when present; chunked falls back only to the
-            // previous exact wire total for that unit
-            // ("wire2:" keys — legacy values were decompressed
-            // bytes and must never denominator wire bytes).
-            // No per-item guesses, no fixed phase weights.
+            // Live percentages (v1.2.385): every unit has a
+            // denominator from the start — header total,
+            // previous exact wire total ("wire2:"), previous
+            // catalog item count (streaming JSON count), or
+            // previous decompressed total ("decomp:" / legacy
+            // unprefixed keys). v1.2.384 excluded chunked
+            // unknown-total units from the denominator, so
+            // finished sections pinned the bar at 99% for
+            // the whole Series download (Mohammed screenshot).
             val persistedBytes = runCatching {
                 catalogRepository.catalogSectionBytes(profile.id)
             }.getOrDefault(emptyMap())
             val previousTotals = persistedBytes.entries
                 .filter { it.key.startsWith("wire2:") }
                 .associate { it.key.removePrefix("wire2:") to it.value }
-            val bytePlan = CatalogProgress.BytePlan(previousTotals)
+            val previousDecompressed = persistedBytes.entries
+                .filter { !it.key.startsWith("wire2:") }
+                .associate {
+                    it.key.removePrefix("decomp:") to it.value
+                }
+            val previousCounts = cached?.let { c ->
+                mapOf(
+                    "liveCats" to c.liveCategories.size.toLong(),
+                    "live" to c.live.size.toLong(),
+                    "vodCats" to c.vodCategories.size.toLong(),
+                    "vod" to c.vod.size.toLong(),
+                    "seriesCats" to c.seriesCategories.size.toLong(),
+                    "series" to c.series.size.toLong(),
+                )
+            } ?: emptyMap()
+            val bytePlan = CatalogProgress.BytePlan(
+                CatalogProgress.Previous(
+                    wireTotals = previousTotals,
+                    decompressedTotals = previousDecompressed,
+                    itemCounts = previousCounts,
+                )
+            )
             val shownPercent =
                 java.util.concurrent.ConcurrentHashMap<String, Int>()
             val sectionBytes =
+                java.util.concurrent.ConcurrentHashMap<String, Long>()
+            val sectionDecompressed =
                 java.util.concurrent.ConcurrentHashMap<String, Long>()
             val pendingCounts =
                 java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -4201,6 +4248,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+            // Shared section/overall publish for byte, item
+            // and decompressed progress signals.
+            fun publishSectionPercent(section: String, overall: Int) {
+                val percent = bytePlan.sectionPercent(section)
+                val prev = shownPercent[section] ?: 0
+                val stepOk = !background || percent >= 99 ||
+                    percent - prev >= 5
+                var changed = false
+                if (percent > prev && stepOk) {
+                    shownPercent[section] = percent
+                    changed = true
+                }
+                if (changed || overall !=
+                    _catalogLoadState.value.loadOverallPercent
+                ) {
+                    _catalogLoadState.update { st ->
+                        st.copy(
+                            loadStep = section,
+                            loadLivePercent = shownPercent["live"]
+                                ?: st.loadLivePercent,
+                            loadVodPercent = shownPercent["vod"]
+                                ?: st.loadVodPercent,
+                            loadSeriesPercent = shownPercent["series"]
+                                ?: st.loadSeriesPercent,
+                            loadOverallPercent = overall,
+                        )
+                    }
+                }
+            }
+            val onItems: (String, Int) -> Unit = items@{ step, count ->
+                if (!isCurrent()) return@items
+                val overall = bytePlan.updateItems(step, count.toLong())
+                sectionOf(step)?.let { publishSectionPercent(it, overall) }
+            }
+            val onDecompressed: (String, Long) -> Unit =
+                decomp@{ step, bytes ->
+                    if (!isCurrent()) return@decomp
+                    val overall = bytePlan.updateDecompressed(step, bytes)
+                    sectionOf(step)?.let {
+                        publishSectionPercent(it, overall)
+                    }
+                }
             val onWarning: (String) -> Unit = { message ->
                 if (isCurrent()) {
                     _catalogLoadState.update {
@@ -4249,7 +4338,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     previous = cached,
                     onProgress = onProgress,
                     onBytes = onBytes,
+                    onItems = onItems,
+                    onDecompressed = onDecompressed,
                     onSectionBytes = { step, bytes -> sectionBytes[step] = bytes },
+                    onSectionDecompressed = { step, bytes ->
+                        sectionDecompressed[step] = bytes
+                    },
                     onWarning = onWarning,
                     onPartial = onPartial,
                 )
@@ -4276,6 +4370,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         onProgress("series", c.series.size)
                     }
             }
+            // Critical section: refresh download/parse holds
+            // background herds so percentages climb on a
+            // quiet device and scroll stays smooth after.
+            com.neo.novastream.data.PerformanceEngine.beginCritical()
             try {
                 val fresh = try {
                     fetch(profile)
@@ -4305,6 +4403,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         profile.id,
                         sectionBytes.entries.associate {
                             "wire2:${it.key}" to it.value
+                        } + sectionDecompressed.entries.associate {
+                            "decomp:${it.key}" to it.value
                         },
                     )
                 }
@@ -4497,6 +4597,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         _state.value.catalog?.let { publishCatalog(it, profile.id) }
                     }
                 }
+            } finally {
+                com.neo.novastream.data.PerformanceEngine
+                    .endCritical()
             }
         }
     }

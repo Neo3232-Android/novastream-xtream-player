@@ -244,6 +244,15 @@ object BackgroundWorkGate {
 
     fun canRunNow(urgent: Boolean = false): Boolean {
         val now = System.currentTimeMillis()
+        // Coordinator enforcement (v1.2.385): Home/catalog
+        // critical sections and jank degradation hold every
+        // non-urgent background waiter, not just the two
+        // call sites that used to ask the coordinator.
+        if (!urgent && (PerformanceEngine.isCritical() ||
+                PerformanceEngine.isDegraded(now))
+        ) {
+            return false
+        }
         return !playbackActive.get() && canRun(
             nowMs = now,
             scrollingNow = scrolling.get(),
@@ -298,7 +307,9 @@ object BackgroundWorkGate {
                 deadline - now,
                 if (scrolling.get() || playbackActive.get() ||
                     PosterLoads.pending.get() > 0 ||
-                    PosterLoads.prefetchPending.get() > 0
+                    PosterLoads.prefetchPending.get() > 0 ||
+                    PerformanceEngine.isCritical() ||
+                    PerformanceEngine.isDegraded(now)
                 ) {
                     // Signal-driven wake on scroll stop /
                     // last poster; the periodic recheck only
@@ -306,7 +317,7 @@ object BackgroundWorkGate {
                     // plenty and stops the 5s waiter herd.
                     30_000L
                 } else {
-                    remaining.coerceAtLeast(1L)
+                    remaining.coerceAtLeast(50L)
                 },
             ).coerceAtLeast(1L)
             withTimeoutOrNull(waitMs) {

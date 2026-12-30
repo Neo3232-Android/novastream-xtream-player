@@ -512,6 +512,7 @@ class XtreamApi(private val userAgent: String) {
         url: String,
         label: String = "Catalog",
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        onDecompressed: (Long) -> Unit = {},
         maxBytes: Long = MAX_CATALOG_BYTES,
         parser: (InputStream) -> T,
     ): T = withContext(Dispatchers.IO) {
@@ -559,7 +560,7 @@ class XtreamApi(private val userAgent: String) {
                 val counting = CountingInputStream(
                     maybeDecompress(wire, response.header("Content-Encoding")),
                     maxBytes, job,
-                ) { }
+                ) { received -> onDecompressed(received) }
                 val result = try {
                     parser(counting)
                 } catch (e: InvalidCatalogDataException) {
@@ -571,6 +572,7 @@ class XtreamApi(private val userAgent: String) {
                     )
                 }
                 onBytes(wire.total, if (total > 0) total else wire.total)
+                onDecompressed(counting.total)
                 result
             }
         } catch (e: CancellationException) {
@@ -593,6 +595,7 @@ class XtreamApi(private val userAgent: String) {
         url: String,
         label: String,
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        onDecompressed: (Long) -> Unit = {},
         parser: (JsonElement) -> T,
     ): T {
         val tmp = withContext(Dispatchers.IO) {
@@ -603,6 +606,7 @@ class XtreamApi(private val userAgent: String) {
             // catalog-sized download already hit disk.
             getParsed(
                 url, label, onBytes = onBytes,
+                onDecompressed = onDecompressed,
                 maxBytes = MAX_LEGACY_BYTES,
             ) { input ->
                 tmp.outputStream().buffered(128 * 1024).use { out ->
@@ -948,6 +952,7 @@ class XtreamApi(private val userAgent: String) {
         label: String,
         url: String,
         onBytes: (received: Long, total: Long) -> Unit = { _, _ -> },
+        onDecompressed: (Long) -> Unit = {},
         onCompleteBytes: (Long) -> Unit = {},
         streamParse: (InputStream) -> T,
         legacyParse: (JsonElement) -> T,
@@ -959,10 +964,14 @@ class XtreamApi(private val userAgent: String) {
             // second full section download; the legacy fallback
             // is already the second attempt. Bound total work.
             val result = withRetry(mayRetry = { received < 2_000_000L }) {
-                getParsed(url, label, onBytes = { r, t ->
-                    received = r
-                    onBytes(r, t)
-                }) { input -> streamParse(input) }
+                getParsed(
+                    url, label,
+                    onBytes = { r, t ->
+                        received = r
+                        onBytes(r, t)
+                    },
+                    onDecompressed = onDecompressed,
+                ) { input -> streamParse(input) }
             }
             if (!isEmpty(result) || received <= 128) {
                 onCompleteBytes(received)
@@ -986,10 +995,15 @@ class XtreamApi(private val userAgent: String) {
         }
         return try {
             var legacyReceived = 0L
-            val result = getLegacyParsed(url, label, onBytes = { r, t ->
-                legacyReceived = r
-                onBytes(r, t)
-            }, parser = legacyParse)
+            val result = getLegacyParsed(
+                url, label,
+                onBytes = { r, t ->
+                    legacyReceived = r
+                    onBytes(r, t)
+                },
+                onDecompressed = onDecompressed,
+                parser = legacyParse,
+            )
             onCompleteBytes(legacyReceived)
             result
         } catch (e: CancellationException) {
@@ -1020,7 +1034,10 @@ class XtreamApi(private val userAgent: String) {
         previous: Catalog? = null,
         onProgress: (step: String, count: Int) -> Unit = { _, _ -> },
         onBytes: (step: String, received: Long, total: Long) -> Unit = { _, _, _ -> },
+        onItems: (step: String, count: Int) -> Unit = { _, _ -> },
+        onDecompressed: (step: String, bytes: Long) -> Unit = { _, _ -> },
         onSectionBytes: (step: String, bytes: Long) -> Unit = { _, _ -> },
+        onSectionDecompressed: (step: String, bytes: Long) -> Unit = { _, _ -> },
         onWarning: (message: String) -> Unit = {},
         onPartial: (Catalog) -> Unit = {},
     ): Catalog {
@@ -1040,11 +1057,17 @@ class XtreamApi(private val userAgent: String) {
                 onBytes = { received, total ->
                     onBytes(step, received, total)
                 },
+                onDecompressed = { bytes ->
+                    onDecompressed(step, bytes)
+                    onSectionDecompressed(step, bytes)
+                },
                 onCompleteBytes = { bytes ->
                     onSectionBytes(step, bytes)
                 },
                 streamParse = { input ->
-                    CatalogStreamParser.parseCategoriesResult(input, type)
+                    CatalogStreamParser.parseCategoriesResult(
+                        input, type,
+                    ) { count -> onItems(step, count) }
                 },
                 legacyParse = { root ->
                     CatalogStreamParser.ParseResult(
@@ -1089,9 +1112,15 @@ class XtreamApi(private val userAgent: String) {
                 label = label,
                 url = apiUrl(profile, password, action),
                 onBytes = { received, total -> onBytes(step, received, total) },
+                onDecompressed = { bytes ->
+                    onDecompressed(step, bytes)
+                    onSectionDecompressed(step, bytes)
+                },
                 onCompleteBytes = { bytes -> onSectionBytes(step, bytes) },
                 streamParse = { input ->
-                    CatalogStreamParser.parseStreamsResult(input, type)
+                    CatalogStreamParser.parseStreamsResult(
+                        input, type,
+                    ) { count -> onItems(step, count) }
                 },
                 legacyParse = { root ->
                     CatalogStreamParser.ParseResult(
