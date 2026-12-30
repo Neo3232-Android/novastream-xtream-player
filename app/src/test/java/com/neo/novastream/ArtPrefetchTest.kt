@@ -39,13 +39,12 @@ class ArtPrefetchTest {
             (21..30).map { item("$it") },
         )
         val tier = ArtPrefetch.homeTier(rows)
-        // Per-row screenful 6, hard cap 12 (v1.2.383
-        // startup diagnostics): row1 1-6, row2 13-16,
-        // row3 starts 21-22 then the cap stops the tier.
+        // Per-row screenful 6, hard cap 8 (v1.2.393
+        // diagnostics art tiers ~2.5s): row1 1-6,
+        // row2 13-14, then the cap stops the tier.
         assertEquals(
             (1..6).map { "$it" } +
-                (13..16).map { "$it" } +
-                listOf("21", "22"),
+                listOf("13", "14"),
             tier.map { it.id },
         )
         assertTrue(tier.size <= ArtPrefetch.HOME_CAP)
@@ -59,12 +58,12 @@ class ArtPrefetchTest {
     }
 
     @Test
-    fun browseAheadIs24PastViewportBounded() {
+    fun browseAheadIs16PastViewportBounded() {
         val sorted = (0 until 300).map { item("$it") }
         val ahead = ArtPrefetch.browseAhead(sorted, fromIndex = 12)
-        assertEquals(24, ahead.size)
+        assertEquals(16, ahead.size)
         assertEquals("12", ahead.first().id)
-        assertEquals("35", ahead.last().id)
+        assertEquals("27", ahead.last().id)
         assertEquals(ArtPrefetch.BROWSE_AHEAD, ahead.size)
         // Tail + out-of-range are bounded, never crash.
         assertEquals(

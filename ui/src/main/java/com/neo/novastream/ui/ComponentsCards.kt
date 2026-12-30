@@ -720,13 +720,30 @@ fun ItemGridCard(
                 }
                 if (!isLive) {
                 Spacer(Modifier.height(3.dp))
-                // Rating pill + genre cannot share a narrow
-                // 3-column card: the pill leaves only a few dp,
-                // so even shortened "Action" ellipsized to
-                // "A…". Pill/year keep the first line; genre
-                // gets its own full-width line. The genre line
-                // is reserved whenever genre is enabled, so a
-                // late genre/rating landing never shifts cards.
+                // Mohammed order: genre above, rating pill
+                // is the latest/bottom thing in the card.
+                // Genre keeps its own full-width reserved
+                // line (no "A…" cutoff); pill/year row sits
+                // below it, reserved so late ratings never
+                // shift cards.
+                if (showGenre) {
+                    Text(
+                        genre,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = artColors?.meta
+                            ?: if (accentColour) {
+                                NovaColors.accentCardColors.meta
+                            } else {
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 18.dp),
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -749,24 +766,6 @@ fun ItemGridCard(
                             softWrap = false,
                         )
                     }
-                }
-                if (showGenre) {
-                    Text(
-                        genre,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = artColors?.meta
-                            ?: if (accentColour) {
-                                NovaColors.accentCardColors.meta
-                            } else {
-                                MaterialTheme.colorScheme
-                                    .onSurfaceVariant
-                            },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 18.dp),
-                    )
                 }
                 }
             }

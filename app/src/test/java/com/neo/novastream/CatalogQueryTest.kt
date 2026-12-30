@@ -509,6 +509,8 @@ class CatalogQueryTest {
                 type = ContentType.SERIES,
                 releaseDate = "2022-09-01",
                 canonicalId = "tmdb:tv:84773",
+                genre = "Action & Adventure",
+                icon = "https://img.example/rings.jpg",
             ),
             // Same visible title/year, hidden provider identity
             // differs: general dedupe keeps it, See All must not.
@@ -516,6 +518,14 @@ class CatalogQueryTest {
                 type = ContentType.SERIES,
                 releaseDate = "2022-09-01",
                 canonicalId = "imdb:tt7631058",
+            ),
+            // Later-season year stamp on a provider copy:
+            // same show, same genre/poster evidence.
+            item(6, rings).copy(
+                type = ContentType.SERIES,
+                releaseDate = "2024-08-29",
+                genre = "Action & Adventure",
+                icon = "https://img.example/rings.jpg",
             ),
             item(3, "$rings Arabic Dubbed").copy(
                 type = ContentType.SERIES,

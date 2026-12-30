@@ -235,8 +235,25 @@ object CatalogQuery {
                 titleKey(item.name).ifBlank { item.id }
             val year = yearOf(item)
             val duplicate = indicesByTitle[key].orEmpty().any { i ->
+                val other = kept[i]
+                // Year-compatible copies collapse. Provider
+                // variants of one show also collapse when the
+                // evidence matches even if years differ:
+                // panels stamp a later season's year on one
+                // copy (Rings of Power 2022 vs 2024 in See
+                // All, Mohammed screenshot) while poster,
+                // canonical id, genre and rating stay the
+                // same. True remakes (Dune 1984/2021) differ
+                // on poster/genre evidence and stay separate.
                 keptYears[i] == null || year == null ||
-                    keptYears[i] == year
+                    keptYears[i] == year ||
+                    CanonicalId.sameTitle(other, item) == true ||
+                    (item.icon.isNotBlank() &&
+                        item.icon == other.icon) ||
+                    (item.type == ContentType.SERIES &&
+                        other.type == ContentType.SERIES &&
+                        item.genre.isNotBlank() &&
+                        item.genre == other.genre)
             }
             if (!duplicate) {
                 indicesByTitle.getOrPut(key) { ArrayList() }

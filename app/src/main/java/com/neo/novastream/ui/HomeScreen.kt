@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.clickable
@@ -49,7 +48,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.offset
@@ -2068,38 +2066,12 @@ fun HomeScreen(
             CatalogQuery.dedupeSeeAll(rawItems)
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            // Nebula/Aurora ambient, same as Home — the old
-            // opaque background colour painted See All black.
-            // This overlay lives inside Scaffold padding, while
-            // the root backdrop fills the whole window. Expand
-            // this backdrop back over the status/navigation
-            // insets and align it to the window origin; a plain
-            // fillMaxSize here cropped the artwork differently
-            // and left a horizontal seam under the status bar.
-            val density = androidx.compose.ui.platform
-                .LocalDensity.current
-            val topInset = WindowInsets.statusBars
-                .getTop(density)
-            val bottomInset = WindowInsets.navigationBars
-                .getBottom(density)
-            AmbientBackdrop(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(
-                            constraints.copy(
-                                maxHeight = constraints.maxHeight +
-                                    topInset + bottomInset,
-                            ),
-                        )
-                        layout(
-                            constraints.maxWidth,
-                            constraints.maxHeight,
-                        ) {
-                            placeable.place(0, -topInset)
-                        }
-                    },
-            )
+            // No second backdrop here (v1.2.393): the root
+            // AmbientBackdrop already fills the whole window
+            // behind this overlay. Painting it again doubled
+            // full-screen GPU overdraw in See All and its
+            // cropped copy left the horizontal seam Mohammed
+            // saw; the root artwork now shows through aligned.
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
@@ -2123,6 +2095,23 @@ fun HomeScreen(
                 val seeAllGridState =
                     androidx.compose.foundation.lazy.grid
                         .rememberLazyGridState()
+                // See All scroll gate (v1.2.393): this grid
+                // never reported scrolling, so art prefetch,
+                // rating resolves and index work competed with
+                // every See All fling (Mohammed: scroll
+                // stutters). Same pattern as Home rows.
+                LaunchedEffect(seeAllGridState) {
+                    snapshotFlow {
+                        seeAllGridState.isScrollInProgress
+                    }.collect {
+                        ScrollGate.setSource("seeall", it)
+                    }
+                }
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    onDispose {
+                        ScrollGate.setSource("seeall", false)
+                    }
+                }
                 ColourListEffect(
             "home|seeall|" + title + "|" +
                         state.settings.gridColumns,

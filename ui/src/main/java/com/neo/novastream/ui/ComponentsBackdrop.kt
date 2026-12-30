@@ -516,6 +516,11 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
+                    // Static Nebula gets a cached layer too
+                    // (v1.2.393): without graphicsLayer the
+                    // full-screen bitmap redraws whenever a
+                    // sibling invalidates; issue/gpu dominated
+                    // Mohammed's steady-frame diagnostics.
                     if (!flow) {
                         // Overscan + slow translation drift only.
                         scaleX = 1.12f; scaleY = 1.12f

@@ -2882,7 +2882,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val homeLane = Dispatchers.Default.limitedParallelism(2)
                 val derivedDeferred = async(homeLane) {
                     val t0 = System.nanoTime()
-                    val raw = CatalogQuery.homeDerived(
+                    // Exact-snapshot short-circuit (v1.2.393):
+                    // same catalog generation + same adult/
+                    // hidden/viewer rules means the persisted
+                    // rows ARE this derivation; rescanning
+                    // ~49k titles (visibility + rating key
+                    // per title) still cost home_derived
+                    // 2.5s in Mohammed's diagnostics while
+                    // keepRows discarded the result anyway.
+                    val snapExact = snapshotAtPublish?.takeIf {
+                        !partial &&
+                            it.catalogFetchedAt ==
+                                catalog.fetchedAt &&
+                            it.hideAdult == hideAdult &&
+                            it.hiddenKey ==
+                                Visibility.hiddenKey(hiddenKeys) &&
+                            it.counts.size == 3 &&
+                            it.recentlyAdded.isNotEmpty() &&
+                            it.topRated.isNotEmpty()
+                    }
+                    val raw = if (snapExact != null) {
+                        CatalogQuery.HomeDerived(
+                            heroItems = snapExact.hero,
+                            visibleCounts = Triple(
+                                snapExact.counts[0],
+                                snapExact.counts[1],
+                                snapExact.counts[2],
+                            ),
+                            recentlyAdded =
+                                snapExact.recentlyAdded,
+                            topRated = snapExact.topRated,
+                            spotlightTitle =
+                                snapExact.spotlightTitle,
+                            spotlightItems = snapExact.spotlight,
+                        )
+                    } else CatalogQuery.homeDerived(
                         catalog, hideAdult,
                         java.util.Calendar.getInstance()
                             .get(java.util.Calendar.DAY_OF_YEAR),

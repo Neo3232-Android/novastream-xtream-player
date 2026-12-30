@@ -402,11 +402,11 @@ object ArtPrefetch {
     /** Home: first screenful per row (visible + the cards
      *  one swipe away), rows in display order. */
     const val HOME_PER_ROW = 6
-    const val HOME_CAP = 12
+    const val HOME_CAP = 8
 
     /** Browse ahead of the composed window: 24-48 titles,
      *  ~4-8 screenfuls of grid, exact POSTER_GRID request. */
-    const val BROWSE_AHEAD = 24
+    const val BROWSE_AHEAD = 16
 
     /** Enqueue chunk: re-check the posters-first gate
      *  between chunks so a fling starting mid-tier stops
@@ -418,7 +418,7 @@ object ArtPrefetch {
      *  posters beside Home first paint. A tier is warmth,
      *  never a queue that owns the startup window: after
      *  the budget the rest simply loads visibly on entry. */
-    const val TIER_BUDGET_MS = 2_500L
+    const val TIER_BUDGET_MS = 1_200L
 
     fun tierShouldContinue(elapsedMs: Long, remaining: Int): Boolean =
         remaining > 0 && elapsedMs < TIER_BUDGET_MS

@@ -728,8 +728,10 @@ object AdultFilter {
     // fed Home derivation when adult hiding is on. Same
     // tokens as split([^\\p{L}\\p{N}+]+) on the lowercase
     // name, without allocating the split machinery.
-    private fun tokens(name: String): List<String> {
-        val lower = name.lowercase()
+    private fun tokens(name: String): List<String> =
+        tokensLower(name.lowercase())
+
+    private fun tokensLower(lower: String): List<String> {
         val out = ArrayList<String>()
         var start = -1
         for (i in lower.indices) {
@@ -747,7 +749,10 @@ object AdultFilter {
     fun isAdult(name: String): Boolean {
         val lower = name.lowercase()
         if ("18+" in lower || "+18" in lower) return true
-        val toks = tokens(name)
+        // One lowercase per title (v1.2.393): isAdult +
+        // tokens each lowercased every catalog name in
+        // Home derivation scans.
+        val toks = tokensLower(lower)
         if (toks.any { it in strongTokens }) return true
         if (allowlistedPhrases.any { it in lower }) {
             val stripped = allowlistedPhrases.fold(lower) { acc, p ->
