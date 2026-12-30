@@ -202,6 +202,9 @@ object BackgroundWorkGate {
 
     fun onScrollingChanged(value: Boolean) {
         scrolling.set(value)
+        // JankStats state tag (v1.2.381): attribute jank to
+        // scrolling vs idle in diagnostics counters.
+        PerformanceEngine.noteScrollState(value)
         // Both edges count as activity: the settle window runs
         // from the moment the fling actually ends. Only the
         // stop edge signals waiters: waking every suspended

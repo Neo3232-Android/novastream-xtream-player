@@ -85,8 +85,11 @@ class BrowseSnapshotTest {
         assertEquals(mapOf("VOD_1" to 3), snap.versionCounts)
         val decoded = BrowseSnapshotLogic.decode(
             BrowseSnapshotLogic.encode(snap),
-        )
-        assertEquals(snap, decoded)
+        )!!
+        // encode() stamps the cache-integrity checksum
+        // (v1.2.381); content is otherwise identical.
+        assertTrue(decoded.checksum != 0L)
+        assertEquals(snap, decoded.copy(checksum = 0L))
     }
 
     @Test
@@ -480,4 +483,27 @@ class BrowseSnapshotTest {
             )
             assertEquals(0, shared.inFlightCount)
         }
+
+    @Test
+    fun `tampered stamped snapshot is refused for self-heal`() {
+        val snap = snapshot((1..50).map { item(it) })
+        val encoded = BrowseSnapshotLogic.encode(snap)
+        // Flip a title inside the stamped file: checksum no
+        // longer matches, decode refuses the whole snapshot
+        // so Store deletes it and recomputes (self-heal).
+        val tampered = encoded.replace("Movie 7 2024", "Movie X 2024")
+        assertNotEquals(encoded, tampered)
+        assertNull(BrowseSnapshotLogic.decode(tampered))
+        // Legacy unstamped snapshot still decodes once and is
+        // re-stamped on the next save.
+        val legacy = com.neo.novastream.data.JsonUtil.json
+            .encodeToString(
+                BrowseSnapshot.serializer(),
+                snap.copy(checksum = 0L),
+            )
+        assertEquals(
+            snap,
+            BrowseSnapshotLogic.decode(legacy),
+        )
+    }
 }

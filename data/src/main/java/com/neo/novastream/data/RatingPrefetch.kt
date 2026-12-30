@@ -1,7 +1,6 @@
 package com.neo.novastream.data
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -58,7 +57,9 @@ object RatingPrefetch {
     @Volatile
     var gateOpen: () -> Boolean = { true }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + PerformanceEngine.prefetchPool,
+    )
     private val queue = LinkedHashMap<String, StreamItem>()
     // Browse-ahead titles drain first without rebuilding the
     // whole tail queue on every window expansion (v1.2.136).
@@ -148,6 +149,10 @@ object RatingPrefetch {
         // launched coroutines below can run out of order,
         // and a stale browse window must not overwrite a
         // newer front queue (audit2 #37).
+        // Performance Engine kill switch (v1.2.381): flag
+        // off = zero prefetch work; visible badges still
+        // resolve on demand exactly as before.
+        if (!PerformanceEngine.Flags.prefetch) return
         val seq = enqueueSeq.incrementAndGet()
         // Off the caller's thread (v1.2.123): browse ahead-prefetch
         // fires on every grid window while scrolling, and filtering

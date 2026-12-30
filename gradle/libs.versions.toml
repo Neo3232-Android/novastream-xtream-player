@@ -38,6 +38,8 @@ roborazzi = "1.82.0"
 dependencyGuard = "0.5.0"
 kgene = "0.2.0"
 robolectric = "4.18.1"
+# JankStats (v1.2.381): latest stable on Google Maven.
+metricsPerformance = "1.0.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -102,6 +104,7 @@ androidx-sqlite-framework = { group = "androidx.sqlite", name = "sqlite-framewor
 roborazzi = { group = "io.github.takahirom.roborazzi", name = "roborazzi", version.ref = "roborazzi" }
 roborazzi-compose = { group = "io.github.takahirom.roborazzi", name = "roborazzi-compose", version.ref = "roborazzi" }
 robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-metrics-performance = { group = "androidx.metrics", name = "metrics-performance", version.ref = "metricsPerformance" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

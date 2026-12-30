@@ -1003,17 +1003,29 @@ fun BrowseScreen(
                     "|" + slice.settings.gridColumns
                 val precomputeStart = (lastVisible + 1)
                     .coerceAtLeast(0)
-                com.neo.novastream.ui.colour.ColourEngine
-                    .precomputePools(
-                        colourSession,
-                        precomputeStart,
-                        minOf(
-                            24,
-                            sorted.size - precomputeStart,
-                        ).coerceAtLeast(0),
-                        slice.settings.gridColumns
-                            .coerceIn(2, 6),
-                    )
+                // Degradation tier (v1.2.381): only the Art
+                // Colour tier may spend colour-engine work;
+                // Accent default / Classic do zero here.
+                if (com.neo.novastream.data.DegradationTiers
+                        .needsColourPrecompute(
+                            com.neo.novastream.data
+                                .DegradationTiers.cardColourTier(
+                                    slice.settings.titleCardStyle,
+                                ),
+                        )
+                ) {
+                    com.neo.novastream.ui.colour.ColourEngine
+                        .precomputePools(
+                            colourSession,
+                            precomputeStart,
+                            minOf(
+                                24,
+                                sorted.size - precomputeStart,
+                            ).coerceAtLeast(0),
+                            slice.settings.gridColumns
+                                .coerceIn(2, 6),
+                        )
+                }
             }
         }
 

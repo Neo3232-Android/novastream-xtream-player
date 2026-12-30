@@ -181,6 +181,9 @@ object Diagnostics {
                 " providerDetailFail=" +
                 IdentityMetadata.ratingProviderDetailFail.get(),
         )
+        appendLine(
+            "perf " + PerformanceEngine.diagnosticsLine(),
+        )
         if (enabled) {
             val frames = frameStats()
             appendLine(

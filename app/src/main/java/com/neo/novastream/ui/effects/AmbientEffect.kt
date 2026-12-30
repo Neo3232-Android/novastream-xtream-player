@@ -487,6 +487,16 @@ fun Modifier.ambientEffect(
             null
         }
     }
+    // Performance Engine kill switch (v1.2.381): flag off
+    // removes the ambient layer entirely. Default on =
+    // exact current design; scrolling never dims either
+    // way. Checked after every remember above so the
+    // composition slot layout can never change.
+    if (!com.neo.novastream.data.PerformanceEngine
+            .Flags.effectsAmbient
+    ) {
+        return this
+    }
     return this
         .pointerInput(Unit) {
             awaitPointerEventScope {
@@ -577,14 +587,37 @@ fun Modifier.ambientEffect(
                 val key = "${cardWDp.roundToInt()}x${cardHDp.roundToInt()}" +
                     "-$rtl-${spec.safeColors.map { it.toArgb() }}"
                 if (cache.key != key) {
-                    cache.key = key
-                    cache.phaseA = ambientFallbackBitmap(
-                        spec, cardWDp, cardHDp, 0f, rtl,
-                    )
-                    cache.phaseB = ambientFallbackBitmap(
-                        spec, cardWDp, cardHDp, 0.22f, rtl,
-                    )
-                    cache.blob = ambientBlobBitmap(spec.safeColors[1])
+                    // Effects lane admission (v1.2.381): the
+                    // expensive fallback bitmap generation is
+                    // the only gated part; the shader path
+                    // (GT 6) and the painted design never
+                    // change, and admission ignores scroll so
+                    // the glow can never dim mid-fling. A
+                    // refused generation retries next draw
+                    // (key stays unset) once the breaker closes.
+                    val engine =
+                        com.neo.novastream.data.PerformanceEngine
+                    if (engine.admit(
+                            com.neo.novastream.data.PerformanceEngine.Lane.EFFECTS,
+                            ignoreScroll = true,
+                        )
+                    ) {
+                        val generated = runCatching {
+                            cache.phaseA = ambientFallbackBitmap(
+                                spec, cardWDp, cardHDp, 0f, rtl,
+                            )
+                            cache.phaseB = ambientFallbackBitmap(
+                                spec, cardWDp, cardHDp, 0.22f, rtl,
+                            )
+                            cache.blob =
+                                ambientBlobBitmap(spec.safeColors[1])
+                        }
+                        engine.noteOutcome(
+                            com.neo.novastream.data.PerformanceEngine.Lane.EFFECTS,
+                            generated.isSuccess,
+                        )
+                        if (generated.isSuccess) cache.key = key
+                    }
                 }
                 val dstOffset = IntOffset(-padPx.roundToInt(), -padPx.roundToInt())
                 val dstSize = IntSize(

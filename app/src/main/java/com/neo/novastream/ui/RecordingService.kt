@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import com.neo.novastream.data.ConnectionBudget
 import com.neo.novastream.data.CredentialRedirect
 import com.neo.novastream.data.Crypto
+import com.neo.novastream.data.PerformanceEngine
 import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.RecordingJob
 import com.neo.novastream.data.RecordingJobState
@@ -162,6 +163,13 @@ object RecordingEngine {
     // the state machine, kept in one ordered pass.
     @Suppress("CyclomaticComplexMethod")
     suspend fun scheduleAll(context: Context) {
+        // Recording lane diagnostics (v1.2.381): observe-only
+        // admission. The result never gates or delays arming
+        // an exact alarm; it only feeds lane counters/breaker
+        // so a sick re-arm pass is visible in diagnostics.
+        PerformanceEngine.noteAdmission(
+            PerformanceEngine.Lane.RECORDING,
+        )
         val app = context.applicationContext
         val store = Store(app)
         val nowSec = System.currentTimeMillis() / 1000
@@ -211,6 +219,9 @@ object RecordingEngine {
             ).firstOrNull() ?: continue
             ensureJobAndArm(app, store, rule, occurrence)
         }
+        PerformanceEngine.noteOutcome(
+            PerformanceEngine.Lane.RECORDING, success = true,
+        )
     }
 
     private suspend fun ensureJobAndArm(
@@ -256,7 +267,11 @@ object RecordingEngine {
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE,
         )
-        runCatching {
+        // Observe-only: the alarm is armed exactly as before
+        // (setAlarmClock, fallback setAndAllowWhileIdle);
+        // only the outcome is counted. Admission never
+        // delays or refuses an exact recording alarm.
+        val armed = runCatching {
             val show = PendingIntent.getActivity(
                 context,
                 job.id.hashCode() + 1,
@@ -276,6 +291,10 @@ object RecordingEngine {
                 AlarmManager.RTC_WAKEUP, triggerMs, pending,
             )
         }
+        PerformanceEngine.noteOutcome(
+            PerformanceEngine.Lane.RECORDING,
+            success = armed.isSuccess,
+        )
     }
 
     fun cancelAlarm(context: Context, jobId: String) {

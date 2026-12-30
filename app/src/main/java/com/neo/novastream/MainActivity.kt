@@ -58,6 +58,14 @@ class MainActivity : AppCompatActivity() {
     // Approved diagnostics report: frame durations are sampled
     // off-main and stored only while Mohammed's opt-in is on.
     private var frameMetricsThread: android.os.HandlerThread? = null
+
+    // JankStats (v1.2.381): per-frame jank attribution with
+    // screen/scrolling state tags, counters only in
+    // PerformanceEngine diagnostics. No content is recorded
+    // and nothing leaves the phone; the listener only
+    // increments atomics so it cannot add frame cost.
+    private var jankStats:
+        androidx.metrics.performance.JankStats? = null
     private val frameMetricsListener =
         android.view.Window.OnFrameMetricsAvailableListener {
                 _, frameMetrics, _ ->
@@ -142,6 +150,29 @@ class MainActivity : AppCompatActivity() {
             this,
             com.neo.novastream.ui.RefreshRate.savedOption(this),
         )
+        runCatching {
+            val stats = androidx.metrics.performance.JankStats
+                .createAndTrack(window) { frameData ->
+                    com.neo.novastream.data.PerformanceEngine
+                        .noteJankFrame(
+                            isJank = frameData.isJank,
+                            states = frameData.states.associate {
+                                it.key to it.value
+                            },
+                        )
+                }
+            stats.isTrackingEnabled = true
+            jankStats = stats
+            // State tags live on the window hierarchy holder
+            // (metrics-performance 1.0.0 API).
+            val stateHolder = androidx.metrics.performance
+                .PerformanceMetricsState
+                .getHolderForHierarchy(window.decorView)
+            com.neo.novastream.data.PerformanceEngine
+                .jankStateSink = { key, value ->
+                    stateHolder.state?.putState(key, value)
+                }
+        }
         setContent {
             val vm: AppViewModel = viewModel()
             Box(modifier = Modifier.fillMaxSize()) {
@@ -207,6 +238,12 @@ class MainActivity : AppCompatActivity() {
         }
         frameMetricsThread?.quitSafely()
         frameMetricsThread = null
+        // Stop JankStats + drop the state sink so it can
+        // never retain this activity's window.
+        runCatching { jankStats?.isTrackingEnabled = false }
+        jankStats = null
+        com.neo.novastream.data.PerformanceEngine
+            .jankStateSink = null
         super.onDestroy()
     }
 

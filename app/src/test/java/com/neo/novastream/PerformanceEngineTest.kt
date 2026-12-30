@@ -1,6 +1,12 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.BrowseSnapshotLogic
+import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.DegradationTiers
+import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.PerformanceEngine
+import com.neo.novastream.data.StreamItem
+import com.neo.novastream.data.TitleCardStyle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -122,6 +128,171 @@ class PerformanceEngineTest {
         )
         assertFalse(
             PerformanceEngine.benchmarkPasses(emptyList(), 20),
+        )
+    }
+
+    @Test
+    fun `degradation tiers are explicit and ordered`() {
+        assertEquals(
+            DegradationTiers.BrowseTier.VERIFIED,
+            DegradationTiers.browseTier(true, true),
+        )
+        assertEquals(
+            DegradationTiers.BrowseTier.STALE_PAINT,
+            DegradationTiers.browseTier(true, false),
+        )
+        assertEquals(
+            DegradationTiers.BrowseTier.RECOMPUTE,
+            DegradationTiers.browseTier(false, true),
+        )
+        // IMDb always priority; TMDB backup only.
+        assertEquals(
+            DegradationTiers.RatingTier.IMDB,
+            DegradationTiers.ratingTier(true, true),
+        )
+        assertEquals(
+            DegradationTiers.RatingTier.TMDB_BACKUP,
+            DegradationTiers.ratingTier(false, true),
+        )
+        assertEquals(
+            DegradationTiers.RatingTier.UNRESOLVED,
+            DegradationTiers.ratingTier(false, false),
+        )
+        // Accent default / Classic do zero colour work.
+        assertFalse(
+            DegradationTiers.needsColourPrecompute(
+                DegradationTiers.cardColourTier(
+                    TitleCardStyle.ACCENT,
+                ),
+            ),
+        )
+        assertFalse(
+            DegradationTiers.needsColourPrecompute(
+                DegradationTiers.cardColourTier(
+                    TitleCardStyle.CLASSIC,
+                ),
+            ),
+        )
+        assertTrue(
+            DegradationTiers.needsColourPrecompute(
+                DegradationTiers.cardColourTier(
+                    TitleCardStyle.ART_COLOUR,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `recording and effects observe admission feeds breaker`() {
+        // Observe-only: admission is counted, caller proceeds
+        // regardless (exact alarms are never delayed/refused).
+        assertTrue(
+            PerformanceEngine.noteAdmission(
+                PerformanceEngine.Lane.RECORDING,
+            ),
+        )
+        PerformanceEngine.noteOutcome(
+            PerformanceEngine.Lane.RECORDING, success = true,
+        )
+        val recording = PerformanceEngine.diagnostics()
+            .getValue(PerformanceEngine.Lane.RECORDING)
+        assertEquals(1L, recording.admitted)
+        assertEquals(1L, recording.succeeded)
+        // Effects failures open the effects breaker; ambient
+        // fallback generation is then refused until cooldown.
+        repeat(PerformanceEngine.BREAKER_FAILURE_THRESHOLD) {
+            PerformanceEngine.noteOutcome(
+                PerformanceEngine.Lane.EFFECTS, success = false,
+            )
+        }
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.EFFECTS,
+                ignoreScroll = true,
+            ),
+        )
+        // Other lanes are fault-isolated from effects.
+        assertTrue(
+            PerformanceEngine.noteAdmission(
+                PerformanceEngine.Lane.RECORDING,
+            ),
+        )
+    }
+
+    @Test
+    fun `jank counters attribute by screen and scrolling`() {
+        PerformanceEngine.noteJankFrame(
+            isJank = false, states = mapOf("screen" to "home"),
+        )
+        PerformanceEngine.noteJankFrame(
+            isJank = true,
+            states = mapOf(
+                "screen" to "vod", "scrolling" to "true",
+            ),
+        )
+        PerformanceEngine.noteJankFrame(
+            isJank = true, states = mapOf("screen" to "vod"),
+        )
+        PerformanceEngine.noteCacheHeal()
+        PerformanceEngine.notePhase("home_phase_a_top_card", 42)
+        val line = PerformanceEngine.diagnosticsLine()
+        assertTrue(line, line.contains("janky=2"))
+        assertTrue(line, line.contains("scrolling=1"))
+        assertTrue(line, line.contains("vod=2"))
+        assertTrue(line, line.contains("cacheHeals=1"))
+        assertTrue(
+            line,
+            line.contains("home_phase_a_top_card=42ms"),
+        )
+    }
+
+    @Test
+    fun `benchmark gate measures the real browse seed path`() {
+        // Real path, not synthetic samples: fingerprint +
+        // resolve + checksum-verify a 32k prepared snapshot
+        // (the cold-launch seed/verify Mohammed feels).
+        val items = (1..32_753).map { id ->
+            StreamItem(
+                id = id.toString(),
+                name = "Movie $id 2024",
+                icon = "https://img.example/$id.jpg",
+                categoryId = "${id % 40}",
+                type = ContentType.VOD,
+                added = 1_700_000_000L + id,
+            )
+        }
+        val snapshot = BrowseSnapshotLogic.fromResult(
+            keyHash = "bench",
+            type = ContentType.VOD,
+            catalogFetchedAt = 1L,
+            catalogFingerprint = BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD, items, emptyList(),
+            ),
+            result = Discovery.BrowseResult(
+                items = items,
+                versionCounts = emptyMap(),
+                totalVersions = items.size,
+            ),
+            categoryCounts = emptyMap(),
+        )!!
+        val encoded = BrowseSnapshotLogic.encode(snapshot)
+        fun seedPathMs(): Long {
+            val startNs = System.nanoTime()
+            BrowseSnapshotLogic.fingerprint(
+                ContentType.VOD, items, emptyList(),
+            )
+            val decoded = BrowseSnapshotLogic.decode(encoded)!!
+            BrowseSnapshotLogic.resolve(decoded, items)
+            return (System.nanoTime() - startNs) / 1_000_000
+        }
+        seedPathMs() // warm up JIT/caches
+        val samples = List(5) { seedPathMs() }
+        println("browse seed path samples ms: $samples")
+        assertTrue(
+            "seed path samples $samples over budget",
+            PerformanceEngine.benchmarkPasses(
+                samples, budgetMs = 500,
+            ),
         )
     }
 }

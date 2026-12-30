@@ -4,6 +4,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
@@ -90,17 +92,66 @@ object PerformanceEngine {
      * false when the lane breaker is open or, for non-urgent
      * lanes, while scrolling/playback owns the frame budget.
      */
-    fun admit(lane: Lane, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun admit(
+        lane: Lane,
+        nowMs: Long = System.currentTimeMillis(),
+        ignoreScroll: Boolean = false,
+    ): Boolean {
         val st = state(lane)
         if (!breakerAllows(nowMs, st.breakerOpenUntilMs, false)) {
             st.rejectedBreakerOpen.incrementAndGet()
             return false
         }
-        if (lane != Lane.URGENT && BackgroundWorkGate.isScrolling()) {
+        // Visible effects must never dim/kill while scrolling
+        // (settled rule), so their admission ignores scroll
+        // and only the breaker/flag can refuse them.
+        if (!ignoreScroll && lane != Lane.URGENT &&
+            BackgroundWorkGate.isScrolling()
+        ) {
             return false
         }
         return true
     }
+
+    /**
+     * Observe-only admission for critical paths that must
+     * never be delayed or refused (recording exact alarms):
+     * the check is counted in diagnostics, the caller always
+     * proceeds on time regardless of the result.
+     */
+    fun noteAdmission(lane: Lane): Boolean {
+        val allowed = admit(lane, ignoreScroll = true)
+        if (allowed) state(lane).admitted.incrementAndGet()
+        return allowed
+    }
+
+    /** Record an outcome for work run outside [run] (alarm
+     *  arming, ambient fallback generation). Feeds the same
+     *  breaker/diagnostics; never blocks the caller. */
+    fun noteOutcome(lane: Lane, success: Boolean) {
+        val st = state(lane)
+        if (success) {
+            st.succeeded.incrementAndGet()
+            st.consecutiveFailures.set(0)
+            st.breakerOpenUntilMs = 0L
+        } else {
+            st.failed.incrementAndGet()
+            recordFailure(st)
+        }
+    }
+
+    /**
+     * Bounded background pools (limitedParallelism): rating/
+     * art prefetch IO and shared browse compute can never
+     * flood the shared dispatchers playback/scroll need.
+     * Playback and recording capture never use these pools.
+     */
+    val prefetchPool: CoroutineDispatcher =
+        Dispatchers.IO.limitedParallelism(2)
+    val backgroundPool: CoroutineDispatcher =
+        Dispatchers.Default.limitedParallelism(1)
+    val processPool: CoroutineDispatcher =
+        Dispatchers.Default.limitedParallelism(2)
 
     sealed interface Outcome<out T> {
         data class Completed<T>(val value: T) : Outcome<T>
@@ -198,7 +249,91 @@ object PerformanceEngine {
                 "fail=${d.failed} bp=${d.rejectedBackpressure} " +
                 "brk=${d.rejectedBreakerOpen}/${d.breakerOpens} " +
                 "wd=${d.watchdogTimeouts} fly=${d.inFlight}]"
+        } + " " + jankLine() +
+        phaseLine().takeIf { it.isNotEmpty() }
+            ?.let { " phases[$it]" }.orEmpty()
+
+    // ---- JankStats diagnostics (v1.2.381) ----
+    // Counters only, in memory, nothing leaves the phone.
+    // State tags (screen/scrolling) attribute jank without
+    // recording any title/content.
+    private val jankFrames = AtomicLong(0)
+    private val jankTotalFrames = AtomicLong(0)
+    private val jankWhileScrolling = AtomicLong(0)
+    private val jankByScreen = ConcurrentHashMap<String, AtomicLong>()
+    private val cacheHeals = AtomicLong(0)
+    private val phaseMs = ConcurrentHashMap<String, AtomicLong>()
+
+    /** Sink installed by MainActivity: forwards state tags
+     *  into the JankStats state holder for its window. */
+    @Volatile
+    var jankStateSink: ((String, String) -> Unit)? = null
+
+    fun noteScreenState(screen: String) {
+        runCatching {
+            jankStateSink?.invoke(
+                "screen",
+                screen.lowercase().take(24),
+            )
         }
+    }
+
+    fun noteScrollState(scrolling: Boolean) {
+        runCatching {
+            jankStateSink?.invoke(
+                "scrolling", scrolling.toString(),
+            )
+        }
+    }
+
+    /** One JankStats frame. Cheap atomics only: the listener
+     *  runs on the frame path. */
+    fun noteJankFrame(
+        isJank: Boolean,
+        states: Map<String, String>,
+    ) {
+        jankTotalFrames.incrementAndGet()
+        if (!isJank) return
+        jankFrames.incrementAndGet()
+        if (states["scrolling"] == "true") {
+            jankWhileScrolling.incrementAndGet()
+        }
+        val screen = states["screen"] ?: "unknown"
+        jankByScreen.getOrPut(screen) { AtomicLong(0) }
+            .incrementAndGet()
+    }
+
+    fun jankLine(): String {
+        val byScreen = jankByScreen.entries
+            .sortedBy { it.key }
+            .joinToString(",") { "${it.key}=${it.value.get()}" }
+        return "jank[frames=${jankTotalFrames.get()} " +
+            "janky=${jankFrames.get()} " +
+            "scrolling=${jankWhileScrolling.get()} " +
+            "byScreen=$byScreen] " +
+            "cacheHeals=${cacheHeals.get()}"
+    }
+
+    /** A corrupt cache entry was detected and dropped so it
+     *  recomputes (self-heal), never painted. */
+    fun noteCacheHeal() {
+        cacheHeals.incrementAndGet()
+    }
+
+    /**
+     * Phase-deferral audit (v1.2.381): records how long each
+     * named startup phase took, so the Featured top card
+     * (Phase A) can be proven to publish before deferred
+     * index work (Phase B) instead of assumed.
+     */
+    fun notePhase(name: String, durationMs: Long) {
+        phaseMs.getOrPut(name.take(32)) { AtomicLong(0) }
+            .set(durationMs.coerceAtLeast(0L))
+    }
+
+    fun phaseLine(): String =
+        phaseMs.entries.sortedBy { it.key }
+            .joinToString(" ") { "${it.key}=${it.value.get()}ms" }
 
     /**
      * Cache integrity: FNV-1a checksum a cache writer stamps
@@ -232,5 +367,15 @@ object PerformanceEngine {
     /** Test-only reset. */
     fun resetForTest() {
         lanes.clear()
+        jankFrames.set(0)
+        jankTotalFrames.set(0)
+        jankWhileScrolling.set(0)
+        jankByScreen.clear()
+        cacheHeals.set(0)
+        phaseMs.clear()
+        Flags.colourPrecompute = true
+        Flags.discoveryVerify = true
+        Flags.prefetch = true
+        Flags.effectsAmbient = true
     }
 }

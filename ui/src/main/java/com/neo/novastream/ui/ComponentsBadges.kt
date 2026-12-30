@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.neo.novastream.data.UiData
 import com.neo.novastream.data.ContentType
+import com.neo.novastream.data.DegradationTiers
 import com.neo.novastream.data.StreamItem
 import java.util.Locale
 
@@ -243,7 +244,16 @@ fun ImdbRatingBadge(
             UiData.bridge.resolveImdb(item)
         }
     }
-    if (imdb != null) {
+    // Explicit degradation tier (v1.2.381): IMDb always
+    // priority, TMDB backup only, unresolved shows nothing
+    // while the background resolve above continues.
+    val ratingTier = DegradationTiers.ratingTier(
+        hasImdb = imdb != null,
+        hasTmdb = tmdb != null,
+    )
+    if (ratingTier == DegradationTiers.RatingTier.IMDB &&
+        imdb != null
+    ) {
         Row(
             modifier = modifier
                 .clip(RoundedCornerShape(50))
@@ -271,7 +281,10 @@ fun ImdbRatingBadge(
                 softWrap = false,
             )
         }
-    } else if (tmdb != null) {
+    } else if (
+        ratingTier == DegradationTiers.RatingTier.TMDB_BACKUP &&
+        tmdb != null
+    ) {
         Row(
             modifier = modifier
                 .clip(RoundedCornerShape(50))

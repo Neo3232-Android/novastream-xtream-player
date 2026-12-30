@@ -34,8 +34,8 @@ android {
         applicationId = "com.neo.novastream"
         minSdk = 26
         targetSdk = 37
-        versionCode = 396
-        versionName = "1.2.380"
+        versionCode = 397
+        versionName = "1.2.381"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Audit2 #48: the app ships English + Arabic only
         // (locales_config.xml); without this, ~80 library locales
@@ -322,6 +322,9 @@ dependencies {
     // Installs the bundled Baseline Profile on first launch for
     // sideloaded/updater installs (no Play cloud profile delivery).
     implementation(libs.androidx.profileinstaller)
+    // JankStats frame/jank diagnostics with state tags
+    // (v1.2.381); counters only, nothing leaves the phone.
+    implementation(libs.androidx.metrics.performance)
     baselineProfile(project(":baselineprofile"))
 
     testImplementation(libs.junit)

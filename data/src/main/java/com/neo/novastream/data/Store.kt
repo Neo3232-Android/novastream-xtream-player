@@ -1436,7 +1436,17 @@ class Store(rawContext: Context) {
         }
         try {
             val raw = file.readText(Charsets.UTF_8)
-            BrowseSnapshotLogic.decode(raw)?.let { snapshot ->
+            val decoded = BrowseSnapshotLogic.decode(raw)
+            if (decoded == null) {
+                // Self-heal (v1.2.381): a corrupt/checksum-
+                // mismatched snapshot file is deleted so it
+                // can never paint and the recompute that
+                // follows writes a fresh stamped snapshot.
+                runCatching { file.delete() }
+                PerformanceEngine.noteCacheHeal()
+                return@withContext null
+            }
+            decoded.let { snapshot ->
                 snapshot.copy(
                     firstItems = snapshot.firstItems.map { it.plainForm() },
                 )
@@ -1702,8 +1712,9 @@ class Store(rawContext: Context) {
         // cancelled: the backup collector is meant to observe
         // DataStore for as long as the process lives, exactly
         // once regardless of how many Store instances exist.
-        private val processScope =
-            CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val processScope = CoroutineScope(
+            SupervisorJob() + PerformanceEngine.processPool,
+        )
         private val processInitStarted = AtomicBoolean(false)
     }
 }

@@ -2893,6 +2893,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "home derived in ${(System.nanoTime() - startNs) / 1_000_000}ms " +
                     "(${catalog.live.size}/${catalog.vod.size}/${catalog.series.size})"
             }
+            // Phase-deferral audit (v1.2.381): Phase A derives
+            // and publishes the Featured top card + Home rows
+            // here; Phase B indexes only start after this
+            // publish (buildIndexesAsync below, delay + idle
+            // gated), so the top card is never deferred
+            // behind index work. Recorded in diagnostics.
+            com.neo.novastream.data.PerformanceEngine.notePhase(
+                "home_phase_a_top_card",
+                (System.nanoTime() - startNs) / 1_000_000,
+            )
             if (_state.value.catalog !== catalog) return@launch
             // ---- Home stability (v1.2.9) + reconciliation ----
             // Mohammed: Home changed 3 times — snapshot rows, then old
@@ -3604,6 +3614,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildIndexesAsync(catalog: Catalog) {
         indexJob?.cancel()
         indexJob = viewModelScope.launch {
+            // Phase B stays deferred behind the Phase A top
+            // card publish + idle (v1.2.381 audit).
+            com.neo.novastream.data.PerformanceEngine.notePhase(
+                "home_phase_b_indexes_deferred", 250L,
+            )
             delay(250)
             // Index builds are browse warmth: wait for playback
             // end and scroll/poster settle, rechecking between

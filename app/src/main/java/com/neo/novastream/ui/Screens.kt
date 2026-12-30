@@ -691,16 +691,31 @@ suspend fun prepareDefaultBrowse(
         if (snapshotEligible) {
             val snapshot = if (forceCompute) null else
                 vm.loadBrowseSnapshot(profileId, viewerId, type)
-            if (snapshot != null && BrowseSnapshotLogic.isPaintable(
-                    snapshot, keyHash, type,
+            // Explicit degradation tier (v1.2.381): VERIFIED
+            // paints final, STALE_PAINT paints now and
+            // verifies behind it, RECOMPUTE computes first.
+            val browseTier =
+                com.neo.novastream.data.DegradationTiers.browseTier(
+                    snapshotPaintable = snapshot != null &&
+                        BrowseSnapshotLogic.isPaintable(
+                            snapshot, keyHash, type,
+                        ),
+                    sameCatalogGeneration = snapshot != null &&
+                        snapshot.catalogFetchedAt ==
+                        catalog.fetchedAt,
                 )
+            if (snapshot != null &&
+                browseTier !=
+                com.neo.novastream.data.DegradationTiers
+                    .BrowseTier.RECOMPUTE
             ) {
                 // Refresh-stale paint verifies promptly (the user
                 // just refreshed and expects new titles); a
                 // same-generation cold-launch paint keeps the
                 // settle that protects the first fling.
-                val refreshStale =
-                    snapshot.catalogFetchedAt != catalog.fetchedAt
+                val refreshStale = browseTier ==
+                    com.neo.novastream.data.DegradationTiers
+                        .BrowseTier.STALE_PAINT
                 // Instant paint first. Verification is separate
                 // background work: it must not hold this task
                 // (or the shared slot) while the user scrolls.
@@ -859,7 +874,13 @@ fun NovaApp(vm: AppViewModel) {
     var section by remember {
         mutableStateOf(Section.entries.firstOrNull { it.name == savedSection })
     }
-    LaunchedEffect(section) { savedSection = section?.name.orEmpty() }
+    LaunchedEffect(section) {
+        savedSection = section?.name.orEmpty()
+        // JankStats state tag (v1.2.381): attribute jank to
+        // the visible section in diagnostics counters.
+        com.neo.novastream.data.PerformanceEngine
+            .noteScreenState(section?.name ?: "home")
+    }
     var savedDetailKey by rememberSaveable { mutableStateOf("") }
     // Process-death restore (audit2 #40): navigation
     // chrome is saveable; the player request and PIN

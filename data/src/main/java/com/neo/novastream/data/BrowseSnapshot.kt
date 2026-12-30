@@ -4,7 +4,6 @@ import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,6 +43,17 @@ data class BrowseSnapshot(
     val categoryCounts: Map<String, Int> = emptyMap(),
     /** First window of full items for instant paint. */
     val firstItems: List<StreamItem> = emptyList(),
+    /**
+     * Performance Engine cache-integrity stamp (v1.2.381):
+     * FNV-1a checksum of the canonical encoding with this
+     * field zeroed, written by encode() and verified by
+     * decode(). 0 = legacy snapshot written before stamping;
+     * accepted once and re-stamped on the next save. A
+     * mismatch means the file is corrupt/tampered: decode
+     * refuses it and the caller deletes + recomputes
+     * (self-heal), so corrupt data can never paint.
+     */
+    val checksum: Long = 0L,
 )
 
 object BrowseSnapshotLogic {
@@ -278,17 +288,45 @@ object BrowseSnapshotLogic {
         result: Discovery.BrowseResult,
     ): Boolean = result.items.size == snapshot.orderedIds.size
 
-    fun encode(snapshot: BrowseSnapshot): String =
-        JsonUtil.json.encodeToString(BrowseSnapshot.serializer(), snapshot)
+    /** Canonical bytes the checksum covers (stamp zeroed). */
+    private fun canonical(snapshot: BrowseSnapshot): ByteArray =
+        JsonUtil.json.encodeToString(
+            BrowseSnapshot.serializer(),
+            snapshot.copy(checksum = 0L),
+        ).toByteArray(Charsets.UTF_8)
+
+    fun encode(snapshot: BrowseSnapshot): String {
+        val stamped = snapshot.copy(
+            checksum = PerformanceEngine.checksum(
+                canonical(snapshot),
+            ),
+        )
+        return JsonUtil.json.encodeToString(
+            BrowseSnapshot.serializer(), stamped,
+        )
+    }
+
+    /** True when a stamped snapshot's checksum does not
+     *  match its content (corrupt/tampered file). */
+    fun isChecksumMismatch(snapshot: BrowseSnapshot): Boolean =
+        snapshot.checksum != 0L &&
+            !PerformanceEngine.cacheIntact(
+                canonical(snapshot), snapshot.checksum,
+            )
 
     fun decode(raw: String?): BrowseSnapshot? {
         if (raw.isNullOrBlank()) return null
         if (raw.toByteArray(Charsets.UTF_8).size > MAX_SNAPSHOT_BYTES) {
             return null
         }
-        return runCatching {
+        val snapshot = runCatching {
             JsonUtil.json.decodeFromString(BrowseSnapshot.serializer(), raw)
-        }.getOrNull()
+        }.getOrNull() ?: return null
+        // Self-heal gate: a stamped snapshot whose content no
+        // longer matches its checksum is refused whole; the
+        // caller deletes the file and recomputes.
+        if (isChecksumMismatch(snapshot)) return null
+        return snapshot
     }
 }
 
@@ -317,8 +355,9 @@ sealed interface ComputeOutcome<out V> {
  * shared work other waiters adopted.
  */
 class SharedCompute<K, V>(
-    private val scope: CoroutineScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + PerformanceEngine.backgroundPool,
+    ),
     private val maxConcurrent: Int = 1,
 ) {
     private class Task<K, V>(
