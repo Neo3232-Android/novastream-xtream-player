@@ -89,27 +89,23 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
 
     // Sections download sequentially: Live finishes, then
     // Movies, then Series. Row percent is that section's
-    // bytes; the bar is weighted completed work
-    // (account/categories/sections/enrich/publish/prepare/verify),
-    // capped at 99 until the swap is verified.
+    // downloaded wire bytes / total wire bytes; overall is
+    // total wire bytes received / total wire bytes, capped
+    // at 99 until the swap is verified. Numbers are exact
+    // (never tweened, which made them lag real bytes);
+    // only the bar fill animates smoothly between them.
     val steps = listOf(
         Triple("live", "Live TV", load.loadedLiveCount) to load.loadLivePercent,
         Triple("vod", "Movies", load.loadedVodCount) to load.loadVodPercent,
         Triple("series", "Series", load.loadedSeriesCount) to load.loadSeriesPercent,
     )
     val targetProgress = load.loadOverallPercent / 100f
-    val animatedOverall by animateIntAsState(
-        targetValue = load.loadOverallPercent,
-        animationSpec = tween(450, easing = FastOutSlowInEasing),
-        label = "loadOverallPercent",
-    )
+    val animatedOverall = load.loadOverallPercent
     val progress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = if (lively) {
-            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow)
-        } else {
-            tween(400, easing = FastOutSlowInEasing)
-        },
+        // Smooth monotonic fill, no spring overshoot past
+        // the real downloaded fraction.
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "loadProgress",
     )
 
@@ -293,11 +289,7 @@ private fun LoadingStepRow(
         },
         label = "checkScale",
     )
-    val animatedPercent by animateIntAsState(
-        targetValue = percent.coerceIn(0, 100),
-        animationSpec = tween(450, easing = FastOutSlowInEasing),
-        label = "rowPercent",
-    )
+    val animatedPercent = percent.coerceIn(0, 100)
     val animatedCount by animateIntAsState(
         targetValue = count.coerceAtLeast(0),
         animationSpec = tween(700, easing = FastOutSlowInEasing),

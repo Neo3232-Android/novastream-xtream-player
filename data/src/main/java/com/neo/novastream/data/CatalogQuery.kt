@@ -1266,21 +1266,21 @@ object CatalogQuery {
      */
     // Bounded memo (v1.2.317): yearOf ran regex
     // tokenization per entering card on Main.
-    private val yearCache = java.util.Collections.synchronizedMap(
-        object : LinkedHashMap<String, Int?>(256, 0.75f, true) {
-            override fun removeEldestEntry(
-                e: MutableMap.MutableEntry<String, Int?>,
-            ) = size > 4096
-        },
-    )
+    // Concurrent, not synchronizedMap: Home Phase A and
+    // index builders hit this from several Default threads;
+    // one global lock + access-order list mutation per hit
+    // serialized the scan. Bounded by clear-on-overflow.
+    private val yearCache =
+        java.util.concurrent.ConcurrentHashMap<String, Int?>(1024)
 
     fun yearOf(item: StreamItem): Int? {
         val memoKey = item.releaseDate + "|" + item.name
-        if (yearCache.containsKey(memoKey)) {
-            return yearCache[memoKey]
-        }
+        yearCache[memoKey]?.let { return it }
         val result = yearOfUncached(item)
-        yearCache[memoKey] = result
+        if (result != null) {
+            if (yearCache.size > 65_536) yearCache.clear()
+            yearCache[memoKey] = result
+        }
         return result
     }
 
@@ -2579,14 +2579,8 @@ object CatalogQuery {
     // dedupe, knownRating keys), where the old 15k access-order
     // LRU missed on nearly every title of every rescan and mutated
     // its list under the lock on every hit.
-    private val titleKeyCache: MutableMap<String, String> =
-        java.util.Collections.synchronizedMap(
-            object : LinkedHashMap<String, String>(1024, 0.75f, false) {
-                override fun removeEldestEntry(
-                    e: MutableMap.MutableEntry<String, String>?,
-                ) = size > 65_536
-            }
-        )
+    private val titleKeyCache =
+        java.util.concurrent.ConcurrentHashMap<String, String>(4096)
 
     private fun isYearToken(token: String): Boolean =
         token.length == 4 &&
@@ -2657,7 +2651,10 @@ object CatalogQuery {
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
             .ifBlank { personKey(foldArabicTitle(raw)) }
-        if (cacheable) titleKeyCache[raw] = key
+        if (cacheable) {
+            if (titleKeyCache.size > 65_536) titleKeyCache.clear()
+            titleKeyCache[raw] = key
+        }
         return key
     }
 

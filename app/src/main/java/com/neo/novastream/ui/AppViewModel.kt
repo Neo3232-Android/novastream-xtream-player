@@ -2742,21 +2742,39 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val capturedFavorites = allFavorites
             val capturedWatched = allWatched
             val capturedGroups = allFavGroups
-            val derivedAll =
-                withContext(Dispatchers.Default) {
-                val derivedRaw = CatalogQuery.homeDerived(
-                    catalog, hideAdult,
-                    java.util.Calendar.getInstance()
-                        .get(java.util.Calendar.DAY_OF_YEAR),
-                    // Live sharded maps, not snapshotMap()
-                    // copies: copying up to 40k rating entries
-                    // inside Phase A fed the 4.9s derivation
-                    // (v1.2.383). Reads are shard-local and a
-                    // rating landing mid-scan is only fresher.
-                    imdbCache = ImdbRatings.resolved,
-                    tmdbCache = TmdbRatings.resolved,
-                    hiddenKeys = hiddenKeys,
-                )
+            // Home Phase A on a dedicated 2-thread lane
+            // (v1.2.384): derivation and item index run in
+            // parallel instead of queueing behind every other
+            // Default job (art/colour/index work), and rating
+            // caches are plain HashMap snapshots — 98k
+            // SnapshotStateMap gets + cache.isEmpty() summing
+            // 512 shards per title fed the 5.4s Phase A in
+            // Mohammed's diagnostics. Copying <=40k entries
+            // once is far cheaper than per-title snapshot reads.
+            val derivedAll = coroutineScope {
+                val homeLane = Dispatchers.Default.limitedParallelism(2)
+                val derivedDeferred = async(homeLane) {
+                    val t0 = System.nanoTime()
+                    val raw = CatalogQuery.homeDerived(
+                        catalog, hideAdult,
+                        java.util.Calendar.getInstance()
+                            .get(java.util.Calendar.DAY_OF_YEAR),
+                        imdbCache = ImdbRatings.resolved.snapshotMap(),
+                        tmdbCache = TmdbRatings.resolved.snapshotMap(),
+                        hiddenKeys = hiddenKeys,
+                    )
+                    com.neo.novastream.data.PerformanceEngine
+                        .notePhase(
+                            "home_derived",
+                            (System.nanoTime() - t0) / 1_000_000,
+                        )
+                    raw
+                }
+                val indexDeferred = async(homeLane) {
+                    CatalogQuery.itemIndex(catalog)
+                }
+                withContext(homeLane) {
+                val derivedRaw = derivedDeferred.await()
                 // Taste-hidden titles leave Home rows (Batch C).
                 val derived = if (tasteHiddenKeys.isEmpty()) {
                     derivedRaw
@@ -2771,7 +2789,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         spotlightItems = derivedRaw.spotlightItems.visible(),
                     )
                 }
-                val itemIndex = CatalogQuery.itemIndex(catalog)
+                val itemIndex = indexDeferred.await()
                 // Reconcile persisted/displayed references against
                 // this catalog, off-main, inside the derivation
                 // that already runs at publish. Exact-current refs
@@ -2880,6 +2898,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     reconcile,
                     emptyMap<String, List<StreamItem>>(),
                 )
+                }
             }
             val home = derivedAll.a
             val itemIndex = derivedAll.b
@@ -3997,125 +4016,191 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         (it.heroItems.isNotEmpty() || it.recentlyAdded.isNotEmpty()),
                 )
             }
-            // Percentage per section: Content-Length when usable, else
-            // last successful section size (persisted), else estimate
-            // from previous counts. Monotonic, capped 99 until done.
+            // Accurate percentages (v1.2.384): wire bytes
+            // received / wire-byte total per download unit
+            // (categories + streams per section). Header total
+            // when present; chunked falls back only to the
+            // previous exact wire total for that unit
+            // ("wire2:" keys — legacy values were decompressed
+            // bytes and must never denominator wire bytes).
+            // No per-item guesses, no fixed phase weights.
             val persistedBytes = runCatching {
                 catalogRepository.catalogSectionBytes(profile.id)
             }.getOrDefault(emptyMap())
-            val estimates = mapOf(
-                "live" to CatalogProgress.estimate(
-                    "live", persistedBytes["live"] ?: 0L, cached?.live?.size ?: 0,
-                ),
-                "vod" to CatalogProgress.estimate(
-                    "vod", persistedBytes["vod"] ?: 0L, cached?.vod?.size ?: 0,
-                ),
-                "series" to CatalogProgress.estimate(
-                    "series", persistedBytes["series"] ?: 0L, cached?.series?.size ?: 0,
-                ),
-                "all" to CatalogProgress.estimate(
-                    "vod", persistedBytes["all"] ?: 0L, 0,
-                ),
-            )
-            val workPlan = CatalogProgress.WorkPlan(
-                estimates, includePrepare = !background,
-            )
-            val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
-            val sectionBytes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+            val previousTotals = persistedBytes.entries
+                .filter { it.key.startsWith("wire2:") }
+                .associate { it.key.removePrefix("wire2:") to it.value }
+            val bytePlan = CatalogProgress.BytePlan(previousTotals)
+            val shownPercent =
+                java.util.concurrent.ConcurrentHashMap<String, Int>()
+            val sectionBytes =
+                java.util.concurrent.ConcurrentHashMap<String, Long>()
+            val pendingCounts =
+                java.util.concurrent.ConcurrentHashMap<String, Int>()
+            fun sectionOf(step: String): String? = when (step) {
+                "live", "liveCats" -> "live"
+                "vod", "vodCats", "enrichVod" -> "vod"
+                "series", "seriesCats", "enrichSeries" -> "series"
+                else -> null
+            }
             val onProgress: (String, Int) -> Unit = progress@{ step, count ->
                 if (!isCurrent()) return@progress
-                val overall = workPlan.complete(step)
-                if (step !in listOf("live", "vod", "series")) {
-                    _catalogLoadState.update {
-                        it.copy(
+                // Download unit finished: record its exact
+                // wire bytes so overall/section denominators
+                // become actuals, not previous totals.
+                if (step in listOf(
+                        "liveCats", "vodCats", "seriesCats",
+                        "live", "vod", "series",
+                    ) && count >= 0
+                ) {
+                    bytePlan.complete(step, sectionBytes[step] ?: 0L)
+                }
+                val overall = bytePlan.percent()
+                when {
+                    step == "vod" || step == "series" -> {
+                        // Streams downloaded; enrich still runs
+                        // before this section is done. Row holds
+                        // at 99, count lands after enrich.
+                        pendingCounts[step] = count
+                        shownPercent[step] = 99
+                        _catalogLoadState.update { st ->
+                            st.copy(
+                                loadStep = if (step == "vod") {
+                                    "enrichVod"
+                                } else {
+                                    "enrichSeries"
+                                },
+                                loadVodPercent = if (step == "vod") {
+                                    99
+                                } else {
+                                    st.loadVodPercent
+                                },
+                                loadSeriesPercent =
+                                    if (step == "series") {
+                                        99
+                                    } else {
+                                        st.loadSeriesPercent
+                                    },
+                                loadOverallPercent = overall,
+                            )
+                        }
+                    }
+                    step == "enrichVod" || step == "enrichSeries" -> {
+                        if (count < 0) {
+                            _catalogLoadState.update {
+                                it.copy(
+                                    loadStep = step,
+                                    loadOverallPercent = overall,
+                                )
+                            }
+                        } else {
+                            val section = sectionOf(step)!!
+                            shownPercent[section] = 100
+                            _catalogLoadState.update { st ->
+                                st.copy(
+                                    loadStep = if (section == "vod") {
+                                        "series"
+                                    } else {
+                                        "done"
+                                    },
+                                    loadedVodCount = if (section == "vod") {
+                                        pendingCounts[section] ?: count
+                                    } else {
+                                        st.loadedVodCount
+                                    },
+                                    loadedSeriesCount =
+                                        if (section == "series") {
+                                            pendingCounts[section] ?: count
+                                        } else {
+                                            st.loadedSeriesCount
+                                        },
+                                    loadVodPercent = if (section == "vod") {
+                                        100
+                                    } else {
+                                        st.loadVodPercent
+                                    },
+                                    loadSeriesPercent =
+                                        if (section == "series") {
+                                            100
+                                        } else {
+                                            st.loadSeriesPercent
+                                        },
+                                    loadOverallPercent = overall,
+                                )
+                            }
+                        }
+                    }
+                    step == "live" -> {
+                        shownPercent[step] = 100
+                        _catalogLoadState.update { st ->
+                            st.copy(
+                                loadStep = "vod",
+                                loadedLiveCount = count,
+                                loadLivePercent = 100,
+                                loadOverallPercent = overall,
+                            )
+                        }
+                    }
+                    else -> _catalogLoadState.update { st ->
+                        st.copy(
                             loadStep = step,
                             loadOverallPercent = overall,
                         )
                     }
-                    return@progress
                 }
-                shownPercent[step] = 100
-                _catalogLoadState.update { st ->
-                    // Sequential sections finish in order:
-                    // Live, then Movies, then Series. Percents
-                    // and counts are per-section and exact.
-                    val order = listOf("account", "live", "vod", "series", "done")
-                    fun advance(next: String): String =
-                        if (order.indexOf(next) > order.indexOf(st.loadStep)) {
-                            next
-                        } else {
-                            st.loadStep
+            }
+            val onBytes: (String, Long, Long) -> Unit =
+                bytes@{ step, received, total ->
+                    if (!isCurrent()) return@bytes
+                    // Enrich reports items processed/total; it
+                    // is not download bytes and never moves the
+                    // byte bar. Row already holds at 99.
+                    if (step == "enrichVod" || step == "enrichSeries") {
+                        return@bytes
+                    }
+                    val overall = bytePlan.update(step, received, total)
+                    val section = sectionOf(step)
+                    var changed = false
+                    if (section != null) {
+                        val percent = bytePlan.sectionPercent(section)
+                        val prev = shownPercent[section] ?: 0
+                        // Background refresh: 5% steps only.
+                        val stepOk = !background || percent >= 99 ||
+                            percent - prev >= 5
+                        if (percent > prev && stepOk) {
+                            shownPercent[section] = percent
+                            changed = true
                         }
-                    when (step) {
-                        "live" -> st.copy(
-                            loadStep = advance("vod"),
-                            loadedLiveCount = count, loadLivePercent = 100,
-                            loadOverallPercent = overall,
+                    } else if (step == "all") {
+                        // M3U: one download, exact bytes/total.
+                        val percent = CatalogProgress.percent(
+                            received, total,
+                            previousTotals["all"] ?: 0L,
                         )
-                        "vod" -> st.copy(
-                            loadStep = advance("series"),
-                            loadedVodCount = count, loadVodPercent = 100,
-                            loadOverallPercent = overall,
-                        )
-                        "series" -> st.copy(
-                            loadStep = advance("done"),
-                            loadedSeriesCount = count,
-                            loadSeriesPercent = 100,
-                            loadOverallPercent = overall,
-                        )
-                        else -> st.copy(
-                            loadStep = advance("live"),
-                            loadOverallPercent = overall,
-                        )
+                        for (section2 in listOf("live", "vod", "series")) {
+                            if (percent > (shownPercent[section2] ?: 0)) {
+                                shownPercent[section2] = percent
+                                changed = true
+                            }
+                        }
+                    }
+                    if (changed || overall !=
+                        _catalogLoadState.value.loadOverallPercent
+                    ) {
+                        _catalogLoadState.update { st ->
+                            st.copy(
+                                loadStep = section ?: st.loadStep,
+                                loadLivePercent = shownPercent["live"]
+                                    ?: st.loadLivePercent,
+                                loadVodPercent = shownPercent["vod"]
+                                    ?: st.loadVodPercent,
+                                loadSeriesPercent = shownPercent["series"]
+                                    ?: st.loadSeriesPercent,
+                                loadOverallPercent = overall,
+                            )
+                        }
                     }
                 }
-            }
-            val onBytes: (String, Long, Long) -> Unit = bytes@{ step, received, total ->
-                if (!isCurrent()) return@bytes
-                val steps = if (step == "all") {
-                    listOf(
-                        "live", "vod", "series",
-                        "liveCats", "vodCats", "seriesCats",
-                    )
-                } else listOf(step)
-                val percent = CatalogProgress.percent(
-                    received, total, estimates[step] ?: 0L,
-                )
-                var changed = false
-                var overall = workPlan.percent()
-                for (s2 in steps) {
-                    overall = workPlan.update(s2, percent / 100.0)
-                    val prev = shownPercent[s2] ?: 0
-                    // Background refresh: 5% steps only — every 1%
-                    // copied whole UiState and recomposed the screen
-                    // Mohammed was scrolling (polish audit).
-                    val stepOk = !background || percent >= 100 ||
-                        percent - prev >= 5
-                    if (percent > prev && stepOk) {
-                        shownPercent[s2] = percent
-                        changed = true
-                    }
-                }
-                if (changed || overall !=
-                    _catalogLoadState.value.loadOverallPercent
-                ) {
-                    _catalogLoadState.update { st ->
-                        st.copy(
-                            // Sequential refresh: only the section
-                            // receiving bytes is the active row.
-                            loadStep = if (step in listOf(
-                                    "live", "vod", "series",
-                                )
-                            ) step else st.loadStep,
-                            loadLivePercent = shownPercent["live"] ?: st.loadLivePercent,
-                            loadVodPercent = shownPercent["vod"] ?: st.loadVodPercent,
-                            loadSeriesPercent = shownPercent["series"]
-                                ?: st.loadSeriesPercent,
-                            loadOverallPercent = overall,
-                        )
-                    }
-                }
-            }
             val onWarning: (String) -> Unit = { message ->
                 if (isCurrent()) {
                     _catalogLoadState.update {
@@ -4216,7 +4301,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!isCurrent()) return@launch
                 runCatching {
-                    catalogRepository.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
+                    catalogRepository.saveCatalogSectionBytes(
+                        profile.id,
+                        sectionBytes.entries.associate {
+                            "wire2:${it.key}" to it.value
+                        },
+                    )
                 }
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     // Publish first; encoding/writing a 60k-title
@@ -4224,8 +4314,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _catalogLoadState.update {
                         it.copy(
                             loadStep = "publish",
-                            loadOverallPercent =
-                                workPlan.update("publish", 0.5),
+                            loadOverallPercent = bytePlan.percent(),
                         )
                     }
                     publishCatalog(
@@ -4257,8 +4346,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         _catalogLoadState.update {
                             it.copy(
                                 loadStep = "prepare",
-                                loadOverallPercent =
-                                    workPlan.complete("publish"),
+                                loadOverallPercent = bytePlan.percent(),
                             )
                         }
                     } else {
@@ -4325,13 +4413,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 _catalogLoadState.update {
                                     it.copy(
                                         loadStep = "prepare",
-                                        loadOverallPercent =
-                                            workPlan.complete(
-                                                if (type ==
-                                                    ContentType.VOD
-                                                ) "prepareVod"
-                                                else "prepareSeries"
-                                            ),
+                                        loadOverallPercent = bytePlan.percent(),
                                     )
                                 }
                             }
@@ -4351,7 +4433,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(
                                 loadStep = "done",
                                 loadOverallPercent =
-                                    workPlan.verified(),
+                                    bytePlan.verified(),
                             )
                         }
                         // Let Mohammed actually see honest 100%

@@ -65,8 +65,9 @@ class XtreamApi(private val userAgent: String) {
     private val client = OkHttpClient.Builder()
         // Sequential catalog sections reuse one warm connection from
         // this pool instead of reconnecting per request (v1.2.60).
-        // No manual Accept-Encoding anywhere — OkHttp negotiates and
-        // transparently gunzips on its own.
+        // Catalog downloads set Accept-Encoding: gzip in
+        // getParsed so wire-byte progress is exact (v1.2.384);
+        // small endpoints keep OkHttp transparent gzip.
         .dispatcher(Dispatcher().apply {
             maxRequests = 16
             maxRequestsPerHost = 8
@@ -441,11 +442,11 @@ class XtreamApi(private val userAgent: String) {
     }
 
     /**
-     * OkHttp transparently gunzips ONLY when we do not set Accept-Encoding
-     * ourselves (v1.2.1 set it manually, so gzipped catalogs reached the
-     * parser as binary and login appeared broken). Never set that header;
-     * still detect gzip/deflate magic here for double-compressed or
-     * mislabelled responses.
+     * Detect gzip/deflate magic for explicit-gzip catalog
+     * downloads (getParsed, v1.2.384 wire-byte progress),
+     * double-compressed, or mislabelled responses. Small
+     * endpoints do not set Accept-Encoding, so OkHttp
+     * transparently gunzips those before they reach here.
      */
     fun maybeDecompress(input: InputStream, contentEncoding: String?): InputStream {
         val pushback = PushbackInputStream(input, 2)
@@ -489,8 +490,9 @@ class XtreamApi(private val userAgent: String) {
             if (job?.isCancelled == true) throw CancellationException("Catalog load cancelled")
             total += read
             if (total > maxBytes) throw ApiException("Server response is too large")
-            // Throttle progress callbacks: every ~256 KB is plenty smooth.
-            if (total - lastReported >= 256 * 1024) {
+            // Throttle progress callbacks: every ~64 KB keeps
+            // the bar smooth without recomposing per chunk.
+            if (total - lastReported >= 64 * 1024) {
                 lastReported = total
                 onBytes(total)
             }
@@ -517,6 +519,15 @@ class XtreamApi(private val userAgent: String) {
             .url(url)
             .header("User-Agent", userAgent)
             .header("Accept", "application/json, text/plain, */*")
+            // Explicit gzip (v1.2.384): OkHttp transparent gzip
+            // strips Content-Length, and the old counter ran
+            // after decompression, so percent divided
+            // decompressed bytes by compressed length or a
+            // guess. With the header set by us, Content-Length
+            // stays and we count WIRE bytes before
+            // maybeDecompress: received/total are the same
+            // compressed body, so percent is exact.
+            .header("Accept-Encoding", "gzip")
             .build()
         val call = client.newCall(request)
         val job = currentCoroutineContext()[Job]
@@ -540,10 +551,15 @@ class XtreamApi(private val userAgent: String) {
                     throw ApiException("Server response is too large")
                 }
                 onBytes(0L, total)
-                val counting = CountingInputStream(
-                    maybeDecompress(body.byteStream(), response.header("Content-Encoding")),
-                    maxBytes, job,
+                // Wire counter first (progress), decompressed
+                // counter second (zip-bomb ceiling only).
+                val wire = CountingInputStream(
+                    body.byteStream(), maxBytes, job,
                 ) { received -> onBytes(received, total) }
+                val counting = CountingInputStream(
+                    maybeDecompress(wire, response.header("Content-Encoding")),
+                    maxBytes, job,
+                ) { }
                 val result = try {
                     parser(counting)
                 } catch (e: InvalidCatalogDataException) {
@@ -554,7 +570,7 @@ class XtreamApi(private val userAgent: String) {
                             "starts with ${e.firstCharClass})"
                     )
                 }
-                onBytes(counting.total, if (total > 0) total else counting.total)
+                onBytes(wire.total, if (total > 0) total else wire.total)
                 result
             }
         } catch (e: CancellationException) {
@@ -1021,6 +1037,12 @@ class XtreamApi(private val userAgent: String) {
             val result = fetchWithLegacyFallback(
                 label = "${type.name.lowercase().replaceFirstChar { it.uppercase() }} categories",
                 url = apiUrl(profile, password, action),
+                onBytes = { received, total ->
+                    onBytes(step, received, total)
+                },
+                onCompleteBytes = { bytes ->
+                    onSectionBytes(step, bytes)
+                },
                 streamParse = { input ->
                     CatalogStreamParser.parseCategoriesResult(input, type)
                 },
@@ -1143,8 +1165,11 @@ class XtreamApi(private val userAgent: String) {
             "vod", "Movies", "get_vod_streams",
             ContentType.VOD, previous?.vod,
         )
+        onProgress("enrichVod", -1)
         val vod = withContext(Dispatchers.Default) {
-            CanonicalId.enrich(vodRaw).also {
+            CanonicalId.enrich(vodRaw) { done, total ->
+                onBytes("enrichVod", done.toLong(), total.toLong())
+            }.also {
                 onProgress("enrichVod", it.size)
             }
         }
@@ -1166,8 +1191,11 @@ class XtreamApi(private val userAgent: String) {
             "series", "Series", "get_series",
             ContentType.SERIES, previous?.series,
         )
+        onProgress("enrichSeries", -1)
         val series = withContext(Dispatchers.Default) {
-            CanonicalId.enrich(seriesRaw).also {
+            CanonicalId.enrich(seriesRaw) { done, total ->
+                onBytes("enrichSeries", done.toLong(), total.toLong())
+            }.also {
                 onProgress("enrichSeries", it.size)
             }
         }

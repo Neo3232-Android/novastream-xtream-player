@@ -156,8 +156,14 @@ object CanonicalId {
      * id upgrades to a sibling's imdb id under the same rule.
      * Returns the input list unchanged when nothing enriches.
      */
-    fun enrich(items: List<StreamItem>): List<StreamItem> {
-        if (items.size < 2) return items
+    fun enrich(
+        items: List<StreamItem>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<StreamItem> {
+        if (items.size < 2) {
+            onProgress(items.size, items.size)
+            return items
+        }
         val donorsByKey = HashMap<String, MutableList<StreamItem>>()
         for (item in items) {
             if (item.type == ContentType.LIVE) continue
@@ -170,9 +176,17 @@ object CanonicalId {
             val key = "${item.type}|${CatalogQuery.titleKey(item.name)}"
             donorsByKey.getOrPut(key) { ArrayList() }.add(item)
         }
-        if (donorsByKey.isEmpty()) return items
+        if (donorsByKey.isEmpty()) {
+            onProgress(items.size, items.size)
+            return items
+        }
         var changed = false
+        var processed = 0
         val out = items.map { item ->
+            // Items processed / total: exact enrich progress.
+            if (++processed % 1024 == 0) {
+                onProgress(processed, items.size)
+            }
             val mismatched =
                 typeMismatch(item.canonicalId, item.type)
             val needsId = !isValid(item.canonicalId) ||
@@ -217,6 +231,7 @@ object CanonicalId {
                 else -> item
             }
         }
+        onProgress(items.size, items.size)
         return if (changed) out else items
     }
 

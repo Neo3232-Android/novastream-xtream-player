@@ -75,7 +75,13 @@ class ShardedSnapshotMap<V>(
         block()
     }
     override val size: Int get() = shards.sumOf { it.size }
-    override fun isEmpty(): Boolean = shards.all { it.isEmpty() }
+
+    // AbstractMutableMap.isEmpty() uses size, which sums all
+    // 512 shards. Home derivation called cache.isEmpty() per
+    // title (49k x 512 shard reads inside Phase A, v1.2.384
+    // diagnostics home_phase_a 5.4s). Any non-empty shard
+    // proves non-empty; usually the first shard checked.
+    override fun isEmpty(): Boolean = shards.none { it.isNotEmpty() }
     /**
      * Persist snapshot without the entries-set allocation
      * (audit1 #34): one presized HashMap filled shard by

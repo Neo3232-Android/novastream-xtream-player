@@ -1174,7 +1174,7 @@ class Store(rawContext: Context) {
         context.dataStore.edit { it[Keys.UPDATE_DISMISSED] = value }
     }
 
-    /** "profileId|step" -> decompressed bytes of last successful section download. */
+    /** "profileId|wire2:step" -> wire bytes of last successful unit download. */
     suspend fun catalogSectionBytes(profileId: String): Map<String, Long> {
         val all = stringMapFlow(Keys.CATALOG_SECTION_BYTES).first()
         return all.entries.mapNotNull { (k, v) ->
