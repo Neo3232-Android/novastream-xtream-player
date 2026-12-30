@@ -2669,6 +2669,71 @@ object CatalogQuery {
         // stray long string cannot be retained or evict titles.
         val cacheable = raw.length <= 200
         if (cacheable) titleKeyCache[raw]?.let { return it }
+        // ASCII fast path (v1.2.386): Home derivation keys
+        // ~49k titles on first paint; the general path runs
+        // two regex replaces plus personKey through a
+        // 1024-entry synchronized cache that thrashes on a
+        // full catalog scan (home_derived 2.6s diagnostics).
+        // Pure-ASCII input with no bracket, apostrophe or
+        // ampersand is untouched by foldArabicTitle,
+        // possessiveRegex, bracketRegex and the & expansion,
+        // and personKey's ASCII loop is replicated exactly
+        // (including its abd-token folding) with no regex,
+        // no synchronized cache and one token pass.
+        val key = titleKeyAsciiFast(raw) ?: titleKeyGeneral(raw)
+        if (cacheable) {
+            if (titleKeyCache.size > 65_536) titleKeyCache.clear()
+            titleKeyCache[raw] = key
+        }
+        return key
+    }
+
+    private fun titleKeyAsciiFast(raw: String): String? {
+        for (ch in raw) {
+            if (ch.code >= 128 || ch == '[' || ch == '(' ||
+                ch == '\'' || ch == '&'
+            ) {
+                return null
+            }
+        }
+        // personKey ASCII equivalent: lowercase alnum tokens.
+        val person = StringBuilder(raw.length)
+        var lastWasSpace = true
+        for (ch in raw) {
+            val c = if (ch in 'A'..'Z') ch + 32 else ch
+            if (c in 'a'..'z' || c in '0'..'9') {
+                person.append(c)
+                lastWasSpace = false
+            } else if (!lastWasSpace) {
+                person.append(' ')
+                lastWasSpace = true
+            }
+        }
+        // normalizePersonTokens, exactly as personKey applies.
+        val folded = person.toString().trim()
+            .replace(" abd aziz", " abdel aziz")
+            .replace(" abd allah", " abdullah")
+            .replace(" abdelaziz", " abdel aziz")
+        if (folded.isEmpty()) return ""
+        val tokens = folded.split(' ').toMutableList()
+        while (tokens.size > 1 && tokens.first() in langPrefixTokens) {
+            tokens.removeAt(0)
+        }
+        val out = StringBuilder(folded.length)
+        for ((index, token) in tokens.withIndex()) {
+            if (index > 0 && isYearToken(token)) continue
+            if (token in qualityTokens || token in articleTokens) {
+                continue
+            }
+            if (out.isNotEmpty()) out.append(' ')
+            out.append(token)
+        }
+        // Blank result falls back to personKey(raw) in the
+        // general path, which is exactly [folded] here.
+        return if (out.isEmpty()) folded else out.toString()
+    }
+
+    private fun titleKeyGeneral(raw: String): String {
         var text = foldArabicTitle(raw.trim()).replace(possessiveRegex, "")
         // Drop bracketed segments that are only year/quality, e.g. [4K] (2023).
         text = text.replace(bracketRegex) { m ->
@@ -2692,15 +2757,10 @@ object CatalogQuery {
             !(index > 0 && isYearToken(token))
         }
         tokens.clear(); tokens.addAll(kept)
-        val key = tokens
+        return tokens
             .filter { it !in qualityTokens && it !in articleTokens }
             .joinToString(" ")
             .ifBlank { personKey(foldArabicTitle(raw)) }
-        if (cacheable) {
-            if (titleKeyCache.size > 65_536) titleKeyCache.clear()
-            titleKeyCache[raw] = key
-        }
-        return key
     }
 
     /**

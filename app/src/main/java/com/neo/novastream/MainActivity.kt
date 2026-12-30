@@ -66,14 +66,62 @@ class MainActivity : AppCompatActivity() {
     // increments atomics so it cannot add frame cost.
     private var jankStats:
         androidx.metrics.performance.JankStats? = null
+    @Volatile private var createdAtMs = 0L
     private val frameMetricsListener =
         android.view.Window.OnFrameMetricsAvailableListener {
                 _, frameMetrics, _ ->
             if (Diagnostics.enabled) {
+                fun phase(metric: Int): Long =
+                    frameMetrics.getMetric(metric) / 1_000_000L
+                // Phase breakdown + startup separation
+                // (v1.2.386): TOTAL alone disagreed with
+                // JankStats 539-vs-6 janky and could not
+                // name the slow pipeline phase.
                 Diagnostics.recordFrame(
-                    frameMetrics.getMetric(
+                    durationMs = phase(
                         android.view.FrameMetrics.TOTAL_DURATION,
-                    ) / 1_000_000L,
+                    ),
+                    startup = createdAtMs > 0L &&
+                        System.currentTimeMillis() -
+                        createdAtMs < 3_000L,
+                    phasesMs = mapOf(
+                        "input" to phase(
+                            android.view.FrameMetrics
+                                .INPUT_HANDLING_DURATION,
+                        ),
+                        "anim" to phase(
+                            android.view.FrameMetrics
+                                .ANIMATION_DURATION,
+                        ),
+                        "layout" to phase(
+                            android.view.FrameMetrics
+                                .LAYOUT_MEASURE_DURATION,
+                        ),
+                        "draw" to phase(
+                            android.view.FrameMetrics
+                                .DRAW_DURATION,
+                        ),
+                        "sync" to phase(
+                            android.view.FrameMetrics
+                                .SYNC_DURATION,
+                        ),
+                        "issue" to phase(
+                            android.view.FrameMetrics
+                                .COMMAND_ISSUE_DURATION,
+                        ),
+                        "swap" to phase(
+                            android.view.FrameMetrics
+                                .SWAP_BUFFERS_DURATION,
+                        ),
+                        "gpu" to phase(
+                            android.view.FrameMetrics
+                                .GPU_DURATION,
+                        ),
+                        "unknown" to phase(
+                            android.view.FrameMetrics
+                                .UNKNOWN_DELAY_DURATION,
+                        ),
+                    ),
                 )
             }
         }
@@ -119,10 +167,27 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        createdAtMs = System.currentTimeMillis()
         // Gated logging: debug builds only, URLs redacted.
         // :ui reads data singletons through the :core bridge
         // (integration K); install before first composition.
         UiData.bridge = DataUiBridge
+        // Eagerly initialize every ShardedSnapshotMap owner on
+        // main before first composition (v1.2.385 crash:
+        // HeroCarousel read ImdbRatings.resolved in a pager
+        // subcomposition whose snapshot predated the shard
+        // state records, throwing "Reading a state that was
+        // created after the snapshot was taken"). Creating
+        // the 512-shard maps here guarantees their records
+        // predate every composition snapshot. Sharded reads
+        // also retry in a fresh snapshot as a second guard.
+        arrayOf(
+            com.neo.novastream.data.ImdbRatings.resolved,
+            com.neo.novastream.data.TmdbRatings.resolved,
+            com.neo.novastream.data.ChannelLogos.resolved,
+            com.neo.novastream.data.TitleCardColors.resolved,
+            com.neo.novastream.data.ArtRecordSnapshot.records,
+        )
         // Canonical Art Record batch 2/6: publish persisted
         // records to the UI snapshot before Home paints.
         com.neo.novastream.data.ArtRecordResolver.preload(this)

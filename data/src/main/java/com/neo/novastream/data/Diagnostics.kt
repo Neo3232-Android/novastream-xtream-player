@@ -34,6 +34,20 @@ object Diagnostics {
     const val CRASH_HEADER = "Streamora crash report"
     private val entries = ArrayDeque<Entry>()
     private val frameDurationsMs = ArrayDeque<Long>()
+
+    /** Frame phase attribution (v1.2.386): FrameMetrics
+     *  TOTAL_DURATION said 539/1200 frames over 16ms while
+     *  JankStats said 6/1496 janky — the total alone cannot
+     *  say whether startup, draw, GPU, swap or idle-wait
+     *  dominates, so jank fixes were guessing. Each sample
+     *  now also keeps startup-vs-steady and, for janky
+     *  frames, which pipeline phase was largest. */
+    data class FrameSample(
+        val totalMs: Long,
+        val startup: Boolean,
+        val dominantPhase: String,
+    )
+    private val frameSamples = ArrayDeque<FrameSample>()
     @Volatile private var crashFile: File? = null
     @Volatile private var appVersion: String = "unknown"
     @Volatile private var deviceModel: String = "unknown"
@@ -98,6 +112,7 @@ object Diagnostics {
         if (!value) synchronized(this) {
             entries.clear()
             frameDurationsMs.clear()
+            frameSamples.clear()
         }
     }
 
@@ -106,11 +121,67 @@ object Diagnostics {
      *  thread by MainActivity's FrameMetrics listener. */
     @Synchronized
     fun recordFrame(durationMs: Long) {
+        recordFrame(durationMs, startup = false, phasesMs = null)
+    }
+
+    /** [phasesMs] keys are fixed phase names (input, anim,
+     *  layout, draw, sync, issue, swap, gpu, unknown) with
+     *  millisecond durations; only the largest phase of a
+     *  janky frame is retained, never content. */
+    @Synchronized
+    fun recordFrame(
+        durationMs: Long,
+        startup: Boolean,
+        phasesMs: Map<String, Long>?,
+    ) {
         if (!enabled || durationMs < 0L) return
-        frameDurationsMs.addLast(durationMs.coerceAtMost(10_000L))
+        val total = durationMs.coerceAtMost(10_000L)
+        frameDurationsMs.addLast(total)
         while (frameDurationsMs.size > MAX_FRAMES) {
             frameDurationsMs.removeFirst()
         }
+        val dominant = if (total > 16L && phasesMs != null) {
+            phasesMs.maxByOrNull { it.value }?.key ?: "none"
+        } else {
+            "none"
+        }
+        frameSamples.addLast(FrameSample(total, startup, dominant))
+        while (frameSamples.size > MAX_FRAMES) {
+            frameSamples.removeFirst()
+        }
+    }
+
+    /** Steady-state (post-startup) frame line: separates
+     *  cold-start/catalog-load frames from scrolling jank
+     *  and names the dominant pipeline phase of janky
+     *  steady frames, so the next fix targets the real
+     *  phase instead of the TOTAL_DURATION average. */
+    @Synchronized
+    fun framePhaseLine(): String {
+        val steady = frameSamples.filter { !it.startup }
+        val startup = frameSamples.filter { it.startup }
+        fun stats(samples: List<FrameSample>): String {
+            if (samples.isEmpty()) return "0 janky=0 p95Ms=0"
+            val sorted = samples.map { it.totalMs }.sorted()
+            val p95 = sorted[
+                ((sorted.size * 95 + 99) / 100 - 1)
+                    .coerceIn(0, sorted.lastIndex)
+            ]
+            return "${samples.size} " +
+                "janky=${samples.count { it.totalMs > 16L }} " +
+                "p95Ms=$p95"
+        }
+        val dominant = steady
+            .filter { it.totalMs > 16L && it.dominantPhase != "none" }
+            .groupingBy { it.dominantPhase }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .joinToString(" ") { "${it.key}=${it.value}" }
+            .ifBlank { "none" }
+        return "framesSteady=${stats(steady)} " +
+            "framesStartup=${stats(startup)} " +
+            "dominant[$dominant]"
     }
 
     @Synchronized
@@ -196,6 +267,7 @@ object Diagnostics {
                 "frames=${frames.total} jankyOver16ms=" +
                     "${frames.janky} p95Ms=${frames.p95Ms}",
             )
+            appendLine(framePhaseLine())
         }
         snapshot().forEach { appendLine("${it.atMs} ${it.level}/${it.tag} ${it.message}") }
         if (includePreviousCrash) {
@@ -212,6 +284,7 @@ object Diagnostics {
         synchronized(this) {
             entries.clear()
             frameDurationsMs.clear()
+            frameSamples.clear()
         }
     }
 

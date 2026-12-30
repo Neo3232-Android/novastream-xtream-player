@@ -28,13 +28,82 @@ class ShardedSnapshotMap<V>(
     private fun shard(key: String): SnapshotStateMap<String, V> =
         shards[(key.hashCode() and Int.MAX_VALUE) % shardCount]
 
-    override fun get(key: String): V? = shard(key)[key]
-    override fun containsKey(key: String): Boolean =
-        shard(key).containsKey(key)
-    override fun put(key: String, value: V): V? =
-        shard(key).put(key, value)
-    override fun remove(key: String): V? = shard(key).remove(key)
-    override fun clear() = shards.forEach { it.clear() }
+    /**
+     * Plain mirror of every write (v1.2.386 crash guard).
+     * v1.2.385 GT 6 crash: HeroCarousel mergedGenre ->
+     * resolved[key] on main during pager subcomposition
+     * threw "Reading a state that was created after the
+     * snapshot was taken". A shard whose state record was
+     * created after the reading snapshot was taken (map
+     * first initialized on a background thread while a
+     * subcomposition snapshot was already open) has no
+     * record visible to that snapshot, and
+     * SnapshotStateMap.get throws instead of returning a
+     * value. A fresh snapshot taken inside the stale one
+     * inherits its visibility, so retrying cannot help
+     * (proven by V386CrashJankTest). The mirror is the
+     * fallback: reads that throw answer from it, writes
+     * update it first so it never lags a landed write.
+     * Normal reads keep full per-shard subscription; only
+     * the crash-race read loses observation. MainActivity
+     * also eagerly initializes every sharded map before
+     * first composition so records predate snapshots.
+     * Never crash the process over a cache access.
+     */
+    private val mirror =
+        java.util.concurrent.ConcurrentHashMap<String, V>()
+
+    private fun <T> safeRead(
+        block: () -> T,
+        fallback: () -> T,
+    ): T = try {
+        block()
+    } catch (e: IllegalStateException) {
+        fallback()
+    }
+
+    /** Shard write that can never crash: a stale or
+     *  read-only outer snapshot rejects the write, the
+     *  mirror already holds the value, and the next
+     *  successful write to the shard re-syncs subscribers. */
+    private fun safeShardWrite(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: IllegalStateException) {
+            // Mirror is authoritative for fallback reads;
+            // see class comment above.
+        }
+    }
+
+    override fun get(key: String): V? {
+        // Touch the shard for per-shard subscription, but
+        // the mirror is authoritative: a write rejected by
+        // a stale snapshot lives only in the mirror, and a
+        // read in a stale snapshot throws on the shard.
+        val shardValue = safeRead({ shard(key)[key] }, { null })
+        return mirror[key] ?: shardValue
+    }
+    override fun containsKey(key: String): Boolean {
+        val inShard = safeRead(
+            { shard(key).containsKey(key) },
+            { false },
+        )
+        return mirror.containsKey(key) || inShard
+    }
+    override fun put(key: String, value: V): V? {
+        val previous = mirror.put(key, value)
+        safeShardWrite { shard(key).put(key, value) }
+        return previous
+    }
+    override fun remove(key: String): V? {
+        val previous = mirror.remove(key)
+        safeShardWrite { shard(key).remove(key) }
+        return previous
+    }
+    override fun clear() {
+        mirror.clear()
+        safeShardWrite { shards.forEach { it.clear() } }
+    }
 
     /**
      * Bulk write as ONE snapshot apply (one invalidation wave
@@ -68,42 +137,64 @@ class ShardedSnapshotMap<V>(
             } catch (e: SnapshotApplyConflictException) {
                 // Concurrent writer won this apply; nothing was
                 // applied, retry against the newer global state.
+            } catch (e: IllegalStateException) {
+                // Stale/read-only outer snapshot (v1.2.385
+                // crash class): direct writes update the
+                // mirror and best-effort the shards instead
+                // of crashing a cache load.
+                block()
+                return
             }
         }
         // Still contended: direct writes go to the global
         // snapshot one by one and cannot conflict.
         block()
     }
-    override val size: Int get() = shards.sumOf { it.size }
+    override val size: Int
+        get() = safeRead(
+            { shards.sumOf { it.size } },
+            { mirror.size },
+        )
 
     // AbstractMutableMap.isEmpty() uses size, which sums all
     // 512 shards. Home derivation called cache.isEmpty() per
     // title (49k x 512 shard reads inside Phase A, v1.2.384
     // diagnostics home_phase_a 5.4s). Any non-empty shard
     // proves non-empty; usually the first shard checked.
-    override fun isEmpty(): Boolean = shards.none { it.isNotEmpty() }
+    override fun isEmpty(): Boolean = safeRead(
+        { shards.none { it.isNotEmpty() } },
+        { mirror.isEmpty() },
+    )
     /**
      * Persist snapshot without the entries-set allocation
      * (audit1 #34): one presized HashMap filled shard by
      * shard, instead of a LinkedHashSet of SimpleEntry
      * wrappers copied again by toMap().
      */
-    fun snapshotMap(): Map<String, V> {
-        val out = HashMap<String, V>(size * 2)
-        for (shard in shards) out.putAll(shard)
-        return out
-    }
+    fun snapshotMap(): Map<String, V> =
+        // Mirror copy: no 512 shard snapshot reads, no
+        // stale-snapshot crash class, same contents.
+        HashMap(mirror)
 
     override val entries: MutableSet<MutableMap.MutableEntry<String, V>>
-        get() {
-            val out = LinkedHashSet<MutableMap.MutableEntry<String, V>>()
-            for (s in shards) {
-                for ((k, v) in s) {
-                    out.add(
-                        java.util.AbstractMap.SimpleEntry(k, v),
-                    )
+        get() = safeRead(
+            {
+                val out =
+                    LinkedHashSet<MutableMap.MutableEntry<String, V>>()
+                for (s in shards) {
+                    for ((k, v) in s) {
+                        out.add(
+                            java.util.AbstractMap
+                                .SimpleEntry(k, v),
+                        )
+                    }
                 }
-            }
-            return out
-        }
+                out
+            },
+            {
+                mirror.entries.mapTo(LinkedHashSet()) { (k, v) ->
+                    java.util.AbstractMap.SimpleEntry(k, v)
+                }
+            },
+        )
 }

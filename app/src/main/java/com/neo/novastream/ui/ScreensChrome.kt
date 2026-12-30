@@ -1862,17 +1862,36 @@ fun HeroCarousel(
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            val genres = com.neo.novastream.data
-                                .ImdbRatings.mergedGenre(item)
-                                .split('/', ',', '·')
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .take(if (classic) 4 else 3)
-                                .joinToString(
-                                    if (classic) " / " else " · ",
-                                ) {
-                                    it.uppercase()
-                                }
+                            // Memoized like Detail (v1.2.386):
+                            // mergedGenre re-normalized the
+                            // title and re-split three genre
+                            // sources on every recomposition
+                            // of every Featured page, and its
+                            // snapshot read was the v1.2.385
+                            // crash site. rememberMergedGenre
+                            // subscribes to this title's raw
+                            // entries only and recomputes when
+                            // they actually change.
+                            val mergedGenre =
+                                rememberMergedGenre(item)
+                            val genres = remember(
+                                mergedGenre, classic,
+                            ) {
+                                mergedGenre
+                                    .split('/', ',', '·')
+                                    .map { it.trim() }
+                                    .filter { it.isNotBlank() }
+                                    .take(if (classic) 4 else 3)
+                                    .joinToString(
+                                        if (classic) {
+                                            " / "
+                                        } else {
+                                            " · "
+                                        },
+                                    ) {
+                                        it.uppercase()
+                                    }
+                            }
                             if (genres.isNotBlank()) {
                                 OneRowShrinkText(
                                     genres,
