@@ -249,6 +249,18 @@ data class SmartCollectionSnapshot(
 )
 
 @Serializable
+data class DiscoverySnapshotItem(
+    val item: StreamItem,
+    val reason: String = "",
+)
+
+@Serializable
+data class DiscoverySnapshotRow(
+    val title: String = "",
+    val items: List<DiscoverySnapshotItem> = emptyList(),
+)
+
+@Serializable
 data class HomeSnapshot(
     val profileId: String = "",
     val catalogFetchedAt: Long = 0L,
@@ -265,6 +277,12 @@ data class HomeSnapshot(
     val spotlight: List<StreamItem> = emptyList(),
     /** Smart rows persisted with Home so they paint instantly (v1.2.68). */
     val smartCollections: List<SmartCollectionSnapshot> = emptyList(),
+    /** Personalized discovery rows persisted so Because/More
+     *  from/Directed by paint on first frame, not after the
+     *  whole-pool recompute (Mohammed: rows popped in 2-3s). */
+    val discoveryRecommendations: List<DiscoverySnapshotItem> =
+        emptyList(),
+    val discoveryRows: List<DiscoverySnapshotRow> = emptyList(),
     val counts: List<Int> = emptyList(),
     /** Day-of-year the hero Featured selection was made (daily rotation). */
     val featuredDay: Int = -1,

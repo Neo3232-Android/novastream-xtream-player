@@ -502,6 +502,35 @@ class CatalogQueryTest {
     }
 
     @Test
+    fun `see all dedupes provider copies but keeps remakes`() {
+        val rings = "The Lord of the Rings: The Rings of Power"
+        val items = listOf(
+            item(1, rings).copy(
+                type = ContentType.SERIES,
+                releaseDate = "2022-09-01",
+                canonicalId = "tmdb:tv:84773",
+            ),
+            // Same visible title/year, hidden provider identity
+            // differs: general dedupe keeps it, See All must not.
+            item(2, rings).copy(
+                type = ContentType.SERIES,
+                releaseDate = "2022-09-01",
+                canonicalId = "imdb:tt7631058",
+            ),
+            item(3, "$rings Arabic Dubbed").copy(
+                type = ContentType.SERIES,
+                releaseDate = "2022-09-01",
+            ),
+            item(4, "Dune").copy(releaseDate = "1984-12-01"),
+            item(5, "Dune").copy(releaseDate = "2021-10-01"),
+        )
+        val deduped = CatalogQuery.dedupeSeeAll(items)
+        assertEquals(3, deduped.size)
+        assertEquals(1, deduped.count { it.name == rings })
+        assertEquals(2, deduped.count { it.name == "Dune" })
+    }
+
+    @Test
     fun `more like this dedupes same movie different qualities`() {
         val base = item(1, "Extraction 2020 FHD").copy(
             genre = "Action", releaseDate = "2020-01-01", rating = 7.0)

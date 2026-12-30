@@ -50,6 +50,8 @@ import com.neo.novastream.data.Category
 import com.neo.novastream.data.ChannelLogos
 import com.neo.novastream.data.HistoryItem
 import com.neo.novastream.data.HomeSnapshot
+import com.neo.novastream.data.DiscoverySnapshotRow
+import com.neo.novastream.data.DiscoverySnapshotItem
 import com.neo.novastream.data.IdentityMetadata
 import com.neo.novastream.data.ImdbRatings
 import com.neo.novastream.data.RatingPrefetch
@@ -1318,6 +1320,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 heroItems = emptyList(), recentlyAdded = emptyList(),
                                 topRated = emptyList(), spotlightItems = emptyList(), spotlightTitle = "",
                                 smartCollections = emptyList(), smartCollectionsKey = "",
+                                homeDiscovery = Discovery.HomeDiscovery(),
                                 itemIndex = emptyMap(), titleIndex = null,
                                 // search index cleared below
                                 catalogDiff = Discovery.CatalogDiff(),
@@ -1338,6 +1341,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             catalogUpdating = false,
                             smartCollections = emptyList(),
                             smartCollectionsKey = "",
+                            homeDiscovery = Discovery.HomeDiscovery(),
                         )
                     }
                 }
@@ -1761,6 +1765,90 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Persisted personalized rows, re-filtered with current
+     *  adult/hidden rules. Viewer must match: taste rows are
+     *  personal and another viewer must never paint them. */
+    private fun snapshotDiscovery(
+        snapshot: HomeSnapshot,
+        hideAdult: Boolean,
+        hiddenKeys: Set<String>,
+        exactCurrent: (List<StreamItem>) -> List<StreamItem> =
+            { it },
+    ): Discovery.HomeDiscovery {
+        if (!snapshotViewerMatches(snapshot)) {
+            return Discovery.HomeDiscovery()
+        }
+        fun clean(
+            items: List<DiscoverySnapshotItem>,
+        ): List<ExplainedItem> {
+            val current = exactCurrent(items.map { it.item })
+                .associateBy { "${it.type}_${it.id}" }
+            val explained = items.mapNotNull { entry ->
+                current["${entry.item.type}_${entry.item.id}"]
+                    ?.takeIf {
+                        Visibility.isVisible(
+                            it, hideAdult, hiddenKeys,
+                        )
+                    }?.let { ExplainedItem(it, entry.reason) }
+            }
+            val kept = CatalogQuery.dedupeSeeAll(
+                explained.map { it.item },
+            ).map { "${it.type}_${it.id}" }.toSet()
+            return explained.filter {
+                "${it.item.type}_${it.item.id}" in kept
+            }
+        }
+        return Discovery.HomeDiscovery(
+            recommendations = clean(
+                snapshot.discoveryRecommendations,
+            ),
+            personalizedRows = snapshot.discoveryRows.mapNotNull {
+                row ->
+                clean(row.items).takeIf { it.size >= 3 }
+                    ?.let { row.title to it }
+            },
+        )
+    }
+
+    /** Fresh discovery computed in HomeScreen: publish for
+     *  instant return and persist for first-frame paint on
+     *  the next launch / after refresh. */
+    fun saveHomeDiscovery(computed: Discovery.HomeDiscovery) {
+        if (computed.recommendations.isEmpty() &&
+            computed.personalizedRows.isEmpty()
+        ) {
+            return
+        }
+        val st = _state.value
+        if (st.activeProfileId.isBlank()) return
+        _state.update { it.copy(homeDiscovery = computed) }
+        val snapshot = lastHomeSnapshot?.takeIf {
+            it.profileId == st.activeProfileId &&
+                snapshotViewerMatches(it)
+        } ?: return
+        val updated = snapshot.copy(
+            discoveryRecommendations = computed.recommendations
+                .take(18).map {
+                    DiscoverySnapshotItem(it.item, it.reason)
+                },
+            discoveryRows = computed.personalizedRows.take(4)
+                .map { (title, items) ->
+                    DiscoverySnapshotRow(
+                        title,
+                        items.take(18).map {
+                            DiscoverySnapshotItem(
+                                it.item, it.reason,
+                            )
+                        },
+                    )
+                },
+        )
+        lastHomeSnapshot = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { store.saveHomeSnapshot(updated) }
+        }
+    }
+
     /**
      * Paint Home from the persisted rows snapshot before the catalog
      * cache has decoded, so relaunch never sits on skeletons. Only
@@ -1838,6 +1926,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ),
                         smartCollectionsKey = smartKey,
                     )
+                }
+            }
+            if (st.homeDiscovery.recommendations.isEmpty() &&
+                st.homeDiscovery.personalizedRows.isEmpty() &&
+                snapshot.catalogFetchedAt == st.catalog.fetchedAt
+            ) {
+                val discovery = snapshotDiscovery(
+                    snapshot, hideNow, hiddenNow, ::exactCurrent,
+                )
+                if (discovery.recommendations.isNotEmpty() ||
+                    discovery.personalizedRows.isNotEmpty()
+                ) {
+                    _state.update {
+                        it.copy(homeDiscovery = discovery)
+                    }
                 }
             }
             val exactHero = exactCurrent(cachedHero)
@@ -1919,6 +2022,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 smartCollections = snapSmart,
                 smartCollectionsKey = smartKey(
                     snapshot.profileId, snapshot.catalogFetchedAt, snapshot.hideAdult,
+                ),
+                homeDiscovery = snapshotDiscovery(
+                    snapshot, hideNow, hiddenNow,
                 ),
                 visibleCounts = Triple(
                     snapshot.counts.getOrElse(0) { 0 },
@@ -2372,7 +2478,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     heroItems = emptyList(), recentlyAdded = emptyList(),
                     topRated = emptyList(), spotlightItems = emptyList(),
                     spotlightTitle = "", smartCollections = emptyList(),
-                    smartCollectionsKey = "", itemIndex = emptyMap(),
+                    smartCollectionsKey = "",
+                    homeDiscovery = Discovery.HomeDiscovery(),
+                    itemIndex = emptyMap(),
                     titleIndex = null,
                 )
             }
@@ -3136,6 +3244,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }.map { row ->
                     SmartCollectionSnapshot(row.title, row.items)
                 },
+                discoveryRecommendations =
+                    _state.value.homeDiscovery.recommendations
+                        .take(18).map {
+                            DiscoverySnapshotItem(
+                                it.item, it.reason,
+                            )
+                        }.ifEmpty {
+                            snapshot?.discoveryRecommendations
+                                ?: emptyList()
+                        },
+                discoveryRows =
+                    _state.value.homeDiscovery.personalizedRows
+                        .take(4).map { (title, items) ->
+                            DiscoverySnapshotRow(
+                                title,
+                                items.take(18).map {
+                                    DiscoverySnapshotItem(
+                                        it.item, it.reason,
+                                    )
+                                },
+                            )
+                        }.ifEmpty {
+                            snapshot?.discoveryRows ?: emptyList()
+                        },
                 counts = listOf(
                     home.visibleCounts.first,
                     home.visibleCounts.second,

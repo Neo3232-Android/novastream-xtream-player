@@ -326,6 +326,10 @@ data class UiState(
     val smartCollections: List<SmartCollections.Collection> = emptyList(),
     /** Cache key: profile|catalogFetchedAt|hideAdult for smart rows. */
     val smartCollectionsKey: String = "",
+    /** Persisted personalized rows for first-frame paint;
+     *  fresh discovery replaces them in place. */
+    val homeDiscovery: Discovery.HomeDiscovery =
+        Discovery.HomeDiscovery(),
     /** False while derived home rows are being computed (shimmer shown). */
     val derivedReady: Boolean = false,
     val serverNotice: String? = null,

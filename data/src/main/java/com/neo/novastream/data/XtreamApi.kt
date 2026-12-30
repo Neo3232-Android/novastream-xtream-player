@@ -459,7 +459,7 @@ class XtreamApi(private val userAgent: String) {
         if (b2 != -1) pushback.unread(b2)
         if (b1 != -1) pushback.unread(b1)
         return when {
-            b1 == 0x1F && b2 == 0x8B -> GZIPInputStream(pushback, 128 * 1024)
+            b1 == 0x1F && b2 == 0x8B -> GZIPInputStream(pushback, 256 * 1024)
             contentEncoding?.contains("deflate", true) == true ->
                 InflaterInputStream(pushback)
             else -> pushback
@@ -494,12 +494,12 @@ class XtreamApi(private val userAgent: String) {
             if (job?.isCancelled == true) throw CancellationException("Catalog load cancelled")
             total += read
             if (total > maxBytes) throw ApiException("Server response is too large")
-            // Throttle progress callbacks: every ~128 KB
+            // Throttle progress callbacks: every ~256 KB
             // keeps the bar smooth (the fill tweens between
             // exact numbers) without recomposing the loading
             // screen / republishing state per network chunk
             // while the parser is trying to keep up.
-            if (total - lastReported >= 128 * 1024) {
+            if (total - lastReported >= 256 * 1024) {
                 lastReported = total
                 onBytes(total)
             }
@@ -573,7 +573,7 @@ class XtreamApi(private val userAgent: String) {
                     // otherwise pulls through gzip + counting
                     // layers in small InputStreamReader fills,
                     // stalling the socket between parse bursts.
-                    parser(java.io.BufferedInputStream(counting, 128 * 1024))
+                    parser(java.io.BufferedInputStream(counting, 256 * 1024))
                 } catch (e: InvalidCatalogDataException) {
                     throw ApiException(
                         "$label: server did not return valid data " +
@@ -1052,8 +1052,6 @@ class XtreamApi(private val userAgent: String) {
         onWarning: (message: String) -> Unit = {},
         onPartial: (Catalog) -> Unit = {},
     ): Catalog {
-        val account = authenticate(profile, password)
-        onProgress("account", 0)
 
         val usedFallback = java.util.concurrent.atomic.AtomicBoolean(false)
         suspend fun categories(
@@ -1194,20 +1192,41 @@ class XtreamApi(private val userAgent: String) {
         // download (CPU vs network), restoring the old
         // total without parallel section downloads.
         return coroutineScope {
-        val liveCats = categories(
-            "liveCats", "get_live_categories", ContentType.LIVE,
-            previous?.liveCategories,
-        )
+        // Auth + all tiny category requests overlap the Live
+        // download. Section STREAMS stay strictly sequential
+        // Live -> Movies -> Series (Mohammed's order/design);
+        // only dead latency before/between sections is removed.
+        // Future category bytes count toward honest overall,
+        // rows stay Waiting until their section's turn.
+        val accountDeferred = async(Dispatchers.IO) {
+            authenticate(profile, password).also {
+                onProgress("account", 0)
+            }
+        }
+        val liveCatsDeferred = async(Dispatchers.IO) {
+            categories(
+                "liveCats", "get_live_categories",
+                ContentType.LIVE, previous?.liveCategories,
+            )
+        }
         val vodCatsDeferred = async(Dispatchers.IO) {
             categories(
                 "vodCats", "get_vod_categories", ContentType.VOD,
                 previous?.vodCategories,
             )
         }
+        val seriesCatsDeferred = async(Dispatchers.IO) {
+            categories(
+                "seriesCats", "get_series_categories",
+                ContentType.SERIES, previous?.seriesCategories,
+            )
+        }
         val live = section(
             "live", "Live TV", "get_live_streams",
             ContentType.LIVE, previous?.live,
         )
+        val liveCats = liveCatsDeferred.await()
+        val account = accountDeferred.await()
         if (shouldPublishPartial(previous)) {
             onPartial(
                 partialCatalog(
@@ -1216,12 +1235,6 @@ class XtreamApi(private val userAgent: String) {
             )
         }
         val vodCats = vodCatsDeferred.await()
-        val seriesCatsDeferred = async(Dispatchers.IO) {
-            categories(
-                "seriesCats", "get_series_categories",
-                ContentType.SERIES, previous?.seriesCategories,
-            )
-        }
         val vodRaw = section(
             "vod", "Movies", "get_vod_streams",
             ContentType.VOD, previous?.vod,
@@ -1243,6 +1256,16 @@ class XtreamApi(private val userAgent: String) {
             "series", "Series", "get_series",
             ContentType.SERIES, previous?.series,
         )
+        onProgress("enrichSeries", -1)
+        // Series enrich overlaps Movies enrich completion /
+        // partial publish instead of starting after them.
+        val seriesDeferred = async(Dispatchers.Default) {
+            CanonicalId.enrich(seriesRaw) { done, total ->
+                onBytes("enrichSeries", done.toLong(), total.toLong())
+            }.also {
+                onProgress("enrichSeries", it.size)
+            }
+        }
         val vod = vodDeferred.await()
         if (shouldPublishPartial(previous)) {
             val partial = withContext(Dispatchers.Default) {
@@ -1254,14 +1277,7 @@ class XtreamApi(private val userAgent: String) {
             }
             onPartial(partial)
         }
-        onProgress("enrichSeries", -1)
-        val series = withContext(Dispatchers.Default) {
-            CanonicalId.enrich(seriesRaw) { done, total ->
-                onBytes("enrichSeries", done.toLong(), total.toLong())
-            }.also {
-                onProgress("enrichSeries", it.size)
-            }
-        }
+        val series = seriesDeferred.await()
         val enriched = vod to series
         Catalog(
             liveCategories = liveCats,

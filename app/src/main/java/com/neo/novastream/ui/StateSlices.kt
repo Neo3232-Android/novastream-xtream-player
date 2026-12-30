@@ -113,6 +113,8 @@ class HomeSlice(
     val spotlightItems: List<StreamItem> = emptyList(),
     val smartCollections: List<SmartCollections.Collection> = emptyList(),
     val smartCollectionsKey: String = "",
+    val homeDiscovery: Discovery.HomeDiscovery =
+        Discovery.HomeDiscovery(),
     val derivedReady: Boolean = false,
     val serverNotice: String? = null,
     val visibleCounts: Triple<Int, Int, Int> = Triple(0, 0, 0),
@@ -125,7 +127,7 @@ class HomeSlice(
     override fun equals(other: Any?): Boolean =
         other is HomeSlice && sameAs(other)
     override fun hashCode(): Int =
-        activeProfileId.hashCode() * 31 + activeViewerId.hashCode() * 31 + System.identityHashCode(profiles) * 31 + System.identityHashCode(viewerProfiles) * 31 + settings.hashCode() * 31 + System.identityHashCode(catalog) * 31 + catalogLoading.hashCode() * 31 + catalogError.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(favorites) * 31 + System.identityHashCode(watchlist) * 31 + System.identityHashCode(watchlistKeys) * 31 + System.identityHashCode(favGroups) * 31 + System.identityHashCode(hiddenCategories) * 31 + System.identityHashCode(watchedKeys) * 31 + System.identityHashCode(heroItems) * 31 + heroProfileId.hashCode() * 31 + System.identityHashCode(homeAccount) * 31 + System.identityHashCode(itemIndex) * 31 + System.identityHashCode(recentlyAdded) * 31 + System.identityHashCode(topRated) * 31 + spotlightTitle.hashCode() * 31 + System.identityHashCode(spotlightItems) * 31 + System.identityHashCode(smartCollections) * 31 + smartCollectionsKey.hashCode() * 31 + derivedReady.hashCode() * 31 + serverNotice.hashCode() * 31 + visibleCounts.hashCode() * 31 + System.identityHashCode(tasteSignals) * 31 + System.identityHashCode(tasteByKey) * 31 + System.identityHashCode(catalogDiff) * 31 + System.identityHashCode(versionsByItemKey) * 31 + System.identityHashCode(newEpisodeIds)
+        activeProfileId.hashCode() * 31 + activeViewerId.hashCode() * 31 + System.identityHashCode(profiles) * 31 + System.identityHashCode(viewerProfiles) * 31 + settings.hashCode() * 31 + System.identityHashCode(catalog) * 31 + catalogLoading.hashCode() * 31 + catalogError.hashCode() * 31 + adultUnlocked.hashCode() * 31 + System.identityHashCode(favoriteKeys) * 31 + System.identityHashCode(favorites) * 31 + System.identityHashCode(watchlist) * 31 + System.identityHashCode(watchlistKeys) * 31 + System.identityHashCode(favGroups) * 31 + System.identityHashCode(hiddenCategories) * 31 + System.identityHashCode(watchedKeys) * 31 + System.identityHashCode(heroItems) * 31 + heroProfileId.hashCode() * 31 + System.identityHashCode(homeAccount) * 31 + System.identityHashCode(itemIndex) * 31 + System.identityHashCode(recentlyAdded) * 31 + System.identityHashCode(topRated) * 31 + spotlightTitle.hashCode() * 31 + System.identityHashCode(spotlightItems) * 31 + System.identityHashCode(smartCollections) * 31 + smartCollectionsKey.hashCode() * 31 + System.identityHashCode(homeDiscovery) * 31 + derivedReady.hashCode() * 31 + serverNotice.hashCode() * 31 + visibleCounts.hashCode() * 31 + System.identityHashCode(tasteSignals) * 31 + System.identityHashCode(tasteByKey) * 31 + System.identityHashCode(catalogDiff) * 31 + System.identityHashCode(versionsByItemKey) * 31 + System.identityHashCode(newEpisodeIds)
 
     val activeProfile: Profile?
         get() = profiles.firstOrNull { it.id == activeProfileId }
@@ -300,6 +302,7 @@ fun HomeSlice.sameAs(other: HomeSlice): Boolean =
     spotlightItems === other.spotlightItems &&
     smartCollections === other.smartCollections &&
     smartCollectionsKey == other.smartCollectionsKey &&
+    homeDiscovery === other.homeDiscovery &&
     derivedReady == other.derivedReady &&
     serverNotice == other.serverNotice &&
     visibleCounts == other.visibleCounts &&
@@ -426,6 +429,7 @@ fun UiState.toHomeSlice(): HomeSlice = HomeSlice(
     spotlightItems = spotlightItems,
     smartCollections = smartCollections,
     smartCollectionsKey = smartCollectionsKey,
+    homeDiscovery = homeDiscovery,
     derivedReady = derivedReady,
     serverNotice = serverNotice,
     visibleCounts = visibleCounts,

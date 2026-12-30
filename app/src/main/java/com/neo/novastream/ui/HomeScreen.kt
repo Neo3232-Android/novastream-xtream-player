@@ -49,6 +49,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -288,8 +291,10 @@ fun HomeScreen(
         ).joinToString("|")
     }
     val homeDiscovery by produceState(
+        // Persisted rows paint first frame; fresh compute
+        // replaces them in place (no 2-3s pop-in).
         initialValue = HomeDiscoveryCache.get(discoveryKey)
-            ?: Discovery.HomeDiscovery(),
+            ?: state.homeDiscovery,
         discoveryKey,
     ) {
         val cat = catalog
@@ -301,18 +306,10 @@ fun HomeScreen(
             value = it
             return@produceState
         }
-        // Posters/scroll win the cold seconds (v1.2.308):
-        // the old 6s bound forced the full-pool compute into
-        // a long first fling. Wait for stillness + poster
-        // quiet instead; rows land the moment he pauses.
-        while (true) {
-            com.neo.novastream.data.BackgroundWorkGate
-                .awaitNotScrolling()
-            if (!com.neo.novastream.data.PosterLoads
-                    .shouldYieldNow()
-            ) break
-            kotlinx.coroutines.delay(150)
-        }
+        // Start immediately off-main: waiting for poster/
+        // scroll idle was the 2-3s row pop-in Mohammed saw.
+        // Persisted rows already paint; this refreshes them
+        // in place without holding first paint.
         val computed = withContext(Dispatchers.Default) {
             val profileId = state.activeProfileId
             val taste = Taste.forProfile(state.tasteSignals, profileId)
@@ -402,6 +399,7 @@ fun HomeScreen(
             computed.personalizedRows.isNotEmpty()
         ) {
             HomeDiscoveryCache.put(discoveryKey, computed)
+            vm.saveHomeDiscovery(computed)
         }
         value = computed
     }
@@ -2067,17 +2065,41 @@ fun HomeScreen(
         // the same film/series (quality/language variants
         // that reached the row) must not repeat in See All.
         val items = remember(rawItems) {
-            rawItems.distinctBy { item ->
-                val identity = item.canonicalId.ifBlank {
-                    CatalogQuery.titleKey(item.name)
-                }
-                "${item.type}|$identity"
-            }
+            CatalogQuery.dedupeSeeAll(rawItems)
         }
         Box(modifier = Modifier.fillMaxSize()) {
             // Nebula/Aurora ambient, same as Home — the old
             // opaque background colour painted See All black.
-            AmbientBackdrop(modifier = Modifier.fillMaxSize())
+            // This overlay lives inside Scaffold padding, while
+            // the root backdrop fills the whole window. Expand
+            // this backdrop back over the status/navigation
+            // insets and align it to the window origin; a plain
+            // fillMaxSize here cropped the artwork differently
+            // and left a horizontal seam under the status bar.
+            val density = androidx.compose.ui.platform
+                .LocalDensity.current
+            val topInset = WindowInsets.statusBars
+                .getTop(density)
+            val bottomInset = WindowInsets.navigationBars
+                .getBottom(density)
+            AmbientBackdrop(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                maxHeight = constraints.maxHeight +
+                                    topInset + bottomInset,
+                            ),
+                        )
+                        layout(
+                            constraints.maxWidth,
+                            constraints.maxHeight,
+                        ) {
+                            placeable.place(0, -topInset)
+                        }
+                    },
+            )
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier

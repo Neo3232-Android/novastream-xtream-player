@@ -554,6 +554,14 @@ class Store(rawContext: Context) {
         smartCollections = smartCollections.map { row ->
             row.copy(items = row.items.map { it.storedForm() })
         },
+        discoveryRecommendations = discoveryRecommendations.map {
+            it.copy(item = it.item.storedForm())
+        },
+        discoveryRows = discoveryRows.map { row ->
+            row.copy(items = row.items.map {
+                it.copy(item = it.item.storedForm())
+            })
+        },
     )
 
     private fun HomeSnapshot.plainForm(): HomeSnapshot = copy(
@@ -563,6 +571,14 @@ class Store(rawContext: Context) {
         spotlight = spotlight.map { it.plainForm() },
         smartCollections = smartCollections.map { row ->
             row.copy(items = row.items.map { it.plainForm() })
+        },
+        discoveryRecommendations = discoveryRecommendations.map {
+            it.copy(item = it.item.plainForm())
+        },
+        discoveryRows = discoveryRows.map { row ->
+            row.copy(items = row.items.map {
+                it.copy(item = it.item.plainForm())
+            })
         },
     )
 
@@ -836,6 +852,11 @@ class Store(rawContext: Context) {
             recentlyAdded = snapshot.recentlyAdded.take(20),
             topRated = snapshot.topRated.take(20),
             spotlight = snapshot.spotlight.take(20),
+            discoveryRecommendations =
+                snapshot.discoveryRecommendations.take(18),
+            discoveryRows = snapshot.discoveryRows.take(4).map {
+                it.copy(items = it.items.take(18))
+            },
         )
         context.dataStore.edit {
             it[Keys.HOME_SNAPSHOT] =

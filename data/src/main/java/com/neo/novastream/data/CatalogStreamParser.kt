@@ -82,10 +82,10 @@ object CatalogStreamParser {
         type: ContentType,
         onItems: (Int) -> Unit = {},
     ): ParseResult<StreamItem> {
-        val out = ArrayList<StreamItem>()
-        val seen = HashSet<String>()
+        val out = ArrayList<StreamItem>(8192)
+        val seen = HashSet<String>(8192)
         var dropped = false
-        val internPool = HashMap<String, String>()
+        val internPool = HashMap<String, String>(4096)
         fun intern(s: String): String =
             if (s.isEmpty()) s else internPool.getOrPut(s) { s }
 
@@ -283,7 +283,7 @@ object CatalogStreamParser {
      */
     private class CharReader(input: InputStream) {
         private val reader = InputStreamReader(input, Charsets.UTF_8)
-        private val buffer = CharArray(128 * 1024)
+        private val buffer = CharArray(256 * 1024)
         private var pos = 0
         private var limit = 0
         private var peeked = EMPTY

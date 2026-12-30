@@ -167,17 +167,17 @@ fun cleanLiveChannelName(name: String): String {
  * "Sci-Fi") so the meta row never truncates to "A…"
  * beside the rating pill in narrow grids.
  */
+/** First short genre label for a card meta line. Pure. */
+fun cardGenreText(genre: String): String =
+    genre.substringBefore(",")
+        .substringBefore(" & ")
+        .substringBefore("/")
+        .trim()
+
 fun cardMetaText(releaseDate: String, genre: String, showGenre: Boolean): String =
     listOf(
         releaseDate.take(4),
-        if (showGenre) {
-            genre.substringBefore(",")
-                .substringBefore(" & ")
-                .substringBefore("/")
-                .trim()
-        } else {
-            ""
-        },
+        if (showGenre) cardGenreText(genre) else "",
     ).filter { it.isNotBlank() }.joinToString(" · ")
 
 @Composable
@@ -712,11 +712,21 @@ fun ItemGridCard(
                         )
                     }
                 }
-                val meta = remember(item.releaseDate, item.genre, showGenre) {
-                    cardMetaText(item.releaseDate, item.genre, showGenre)
+                val year = remember(item.releaseDate) {
+                    item.releaseDate.take(4)
+                }
+                val genre = remember(item.genre, showGenre) {
+                    if (showGenre) cardGenreText(item.genre) else ""
                 }
                 if (!isLive) {
                 Spacer(Modifier.height(3.dp))
+                // Rating pill + genre cannot share a narrow
+                // 3-column card: the pill leaves only a few dp,
+                // so even shortened "Action" ellipsized to
+                // "A…". Pill/year keep the first line; genre
+                // gets its own full-width line. The genre line
+                // is reserved whenever genre is enabled, so a
+                // late genre/rating landing never shifts cards.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -724,8 +734,25 @@ fun ItemGridCard(
                 ) {
                     // IMDb chip lives in the meta row — never covering art.
                     ImdbRatingBadge(item)
+                    if (year.isNotBlank()) {
+                        Text(
+                            year,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = artColors?.meta
+                                ?: if (accentColour) {
+                                    NovaColors.accentCardColors.meta
+                                } else {
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                                },
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+                if (showGenre) {
                     Text(
-                        meta,
+                        genre,
                         style = MaterialTheme.typography.bodySmall,
                         color = artColors?.meta
                             ?: if (accentColour) {
@@ -736,7 +763,9 @@ fun ItemGridCard(
                             },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 18.dp),
                     )
                 }
                 }
@@ -927,6 +956,7 @@ fun ItemListRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }

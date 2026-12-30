@@ -219,6 +219,36 @@ object CatalogQuery {
     }
 
     /**
+     * See All identity: one visible card per title. The general
+     * dedupe deliberately keeps language/dub variants and remakes
+     * with provably different canonical ids; a Home See All grid
+     * must not show the same poster/title twice when provider
+     * copies differ only by those hidden fields. Compatible years
+     * collapse, different known years (remakes) stay separate.
+     */
+    fun dedupeSeeAll(items: List<StreamItem>): List<StreamItem> {
+        val kept = ArrayList<StreamItem>(items.size)
+        val keptYears = ArrayList<Int?>(items.size)
+        val indicesByTitle = HashMap<String, MutableList<Int>>()
+        for (item in dedupeByTitle(items)) {
+            val key = "${item.type}|" +
+                titleKey(item.name).ifBlank { item.id }
+            val year = yearOf(item)
+            val duplicate = indicesByTitle[key].orEmpty().any { i ->
+                keptYears[i] == null || year == null ||
+                    keptYears[i] == year
+            }
+            if (!duplicate) {
+                indicesByTitle.getOrPut(key) { ArrayList() }
+                    .add(kept.size)
+                kept.add(item)
+                keptYears.add(year)
+            }
+        }
+        return kept
+    }
+
+    /**
      * Quality-duplicate candidates for a series whose own
      * get_series_info returned no episodes (v1.2.133: "Stranger
      * Things 4K" showed Season 1 · 0 episodes while a lighter copy

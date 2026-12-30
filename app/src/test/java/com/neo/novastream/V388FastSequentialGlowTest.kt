@@ -110,7 +110,7 @@ class V388FastSequentialGlowTest {
         assertTrue(api.contains("val vodDeferred = async(Dispatchers.Default)"))
         assertFalse(api.contains("vodRawDeferred"))
         assertFalse(api.contains("seriesRawDeferred"))
-        assertTrue(api.contains("BufferedInputStream(counting, 128 * 1024)"))
+        assertTrue(api.contains("BufferedInputStream(counting, 256 * 1024)"))
         val vm = File(
             root,
             "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",

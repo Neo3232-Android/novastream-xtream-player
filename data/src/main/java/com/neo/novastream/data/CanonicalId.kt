@@ -174,6 +174,34 @@ object CanonicalId {
      * id upgrades to a sibling's imdb id under the same rule.
      * Returns the input list unchanged when nothing enriches.
      */
+    /** Deterministic chunked parallel ranges for enrich. */
+    private fun runParallelRanges(
+        size: Int,
+        block: (from: Int, until: Int) -> Unit,
+    ) {
+        val threads = minOf(
+            4,
+            Runtime.getRuntime().availableProcessors(),
+        ).coerceAtLeast(1)
+        if (size < 4096 || threads == 1) {
+            block(0, size)
+            return
+        }
+        val pool = java.util.concurrent.Executors
+            .newFixedThreadPool(threads)
+        try {
+            val chunk = (size + threads - 1) / threads
+            val futures = (0 until size step chunk).map { from ->
+                pool.submit {
+                    block(from, minOf(size, from + chunk))
+                }
+            }
+            futures.forEach { it.get() }
+        } finally {
+            pool.shutdown()
+        }
+    }
+
     fun enrich(
         items: List<StreamItem>,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
@@ -188,11 +216,20 @@ object CanonicalId {
         // recipient and yearOf for every donor candidate, so
         // Movies enrich repeated the same normalization tens
         // of thousands of times while Series waited.
-        val keys = Array(items.size) { index ->
-            val item = items[index]
-            "${item.type}|${CatalogQuery.titleKey(item.name)}"
+        val keys = arrayOfNulls<String>(items.size)
+        val years = arrayOfNulls<Int>(items.size)
+        // Title-key/year normalization is the enrich CPU cost;
+        // chunk it across cores (order preserved, donor rules
+        // unchanged). Series enrich is the refresh tail, so
+        // this directly shortens sequential refresh.
+        runParallelRanges(items.size) { from, until ->
+            for (index in from until until) {
+                val item = items[index]
+                keys[index] =
+                    "${item.type}|${CatalogQuery.titleKey(item.name)}"
+                years[index] = CatalogQuery.yearOf(item)
+            }
         }
-        val years = Array(items.size) { CatalogQuery.yearOf(items[it]) }
         // donorKey -> (donor id -> donor item ids with that id)
         val donorsByKeyYear =
             HashMap<String, HashMap<String, MutableSet<String>>>()
@@ -202,7 +239,7 @@ object CanonicalId {
             if (typeMismatch(item.canonicalId, item.type)) continue
             val year = years[index] ?: continue
             val byId = donorsByKeyYear.getOrPut(
-                keys[index] + "|" + year,
+                keys[index]!! + "|" + year,
             ) { HashMap() }
             byId.getOrPut(item.canonicalId) { HashSet() }.add(item.id)
         }
@@ -210,11 +247,17 @@ object CanonicalId {
             onProgress(items.size, items.size)
             return items
         }
-        var changed = false
-        var processed = 0
-        val out = items.mapIndexed { index, item ->
-            if (++processed % 1024 == 0) {
-                onProgress(processed, items.size)
+        val changed =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+        val processed =
+            java.util.concurrent.atomic.AtomicInteger(0)
+        val out = arrayOfNulls<StreamItem>(items.size)
+        runParallelRanges(items.size) { from, until ->
+          for (index in from until until) {
+            val item = items[index]
+            val done = processed.incrementAndGet()
+            if (done % 1024 == 0) {
+                onProgress(done, items.size)
             }
             val mismatched =
                 typeMismatch(item.canonicalId, item.type)
@@ -222,13 +265,14 @@ object CanonicalId {
                 mismatched ||
                 item.canonicalId.startsWith("tmdb:")
             if (item.type == ContentType.LIVE || !needsId) {
-                return@mapIndexed item
+                out[index] = item
+                continue
             }
             val year = years[index]
             val donorIds = if (year == null) {
                 emptyList()
             } else {
-                donorsByKeyYear[keys[index] + "|" + year]
+                donorsByKeyYear[keys[index]!! + "|" + year]
                     .orEmpty()
                     .filterValues { donorItemIds ->
                         // A donor set made only of this item
@@ -240,21 +284,26 @@ object CanonicalId {
             val donor = donorIds.filter { it.startsWith("imdb:") }
                 .singleOrNull()
                 ?: donorIds.singleOrNull()
-            when {
+            out[index] = when {
                 donor == null -> item
                 !isValid(item.canonicalId) || mismatched -> {
-                    changed = true
+                    changed.set(true)
                     item.copy(canonicalId = donor)
                 }
                 donor.startsWith("imdb:") -> {
-                    changed = true
+                    changed.set(true)
                     item.copy(canonicalId = donor)
                 }
                 else -> item
             }
+          }
         }
         onProgress(items.size, items.size)
-        return if (changed) out else items
+        return if (changed.get()) {
+            out.map { it!! }
+        } else {
+            items
+        }
     }
 
     /** Identity key for dedupe/Versions: canonical when known
