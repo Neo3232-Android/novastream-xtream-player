@@ -295,3 +295,5 @@ class MegaPatch5Test {
         assertTrue(client.contains("pendingSubscribeId"))
     }
 }
+
+// v1.2.384: reviewed, values unchanged.

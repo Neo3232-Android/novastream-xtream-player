@@ -364,3 +364,5 @@ class PromptSeekSettingsUiTest {
         header("Collapsed").assertExists()
     }
 }
+
+// v1.2.384: reviewed, values unchanged.

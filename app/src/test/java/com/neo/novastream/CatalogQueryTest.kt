@@ -549,3 +549,5 @@ class CatalogQueryTest {
         assertFalse(fast.contains("5"))
     }
 }
+
+// v1.2.384: reviewed, values unchanged.
