@@ -4002,18 +4002,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (!isCurrent()) return@progress
                 shownPercent[step] = 100
                 _catalogLoadState.update { st ->
+                    // Parallel sections finish out of order: the
+                    // step label only advances, percents/counts
+                    // are per-section and always exact.
+                    val order = listOf("account", "live", "vod", "series", "done")
+                    fun advance(next: String): String =
+                        if (order.indexOf(next) > order.indexOf(st.loadStep)) {
+                            next
+                        } else {
+                            st.loadStep
+                        }
                     when (step) {
                         "live" -> st.copy(
-                            loadStep = "vod", loadedLiveCount = count, loadLivePercent = 100,
+                            loadStep = advance("vod"),
+                            loadedLiveCount = count, loadLivePercent = 100,
                         )
                         "vod" -> st.copy(
-                            loadStep = "series", loadedVodCount = count, loadVodPercent = 100,
+                            loadStep = advance("series"),
+                            loadedVodCount = count, loadVodPercent = 100,
                         )
                         "series" -> st.copy(
-                            loadStep = "done", loadedSeriesCount = count,
+                            loadStep = advance("done"),
+                            loadedSeriesCount = count,
                             loadSeriesPercent = 100,
                         )
-                        else -> st.copy(loadStep = "live")
+                        else -> st.copy(loadStep = advance("live"))
                     }
                 }
             }
@@ -4141,15 +4154,61 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     catalogRepository.saveCatalogSectionBytes(profile.id, sectionBytes.toMap())
                 }
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
-                    _catalogLoadState.update { it.copy(loadStep = "") }
-                    _state.update {
-                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
-                    }
                     // Publish first; encoding/writing a 60k-title
                     // cache delayed the visible result (audit).
                     publishCatalog(
                         fresh, profile.id, catalogRefresh = true,
                     )
+                    // Prepared-index exit gate (v1.2.379): a
+                    // foreground manual refresh stays on the
+                    // refresh screen until Movies+Series default
+                    // lists are verified-prepared for the new
+                    // catalog, so returning to Movies is instant
+                    // with no "Loading titles…" state. Background
+                    // refresh never blocks browsing (stale paint
+                    // covers it). Best-effort: any failure still
+                    // leaves refresh, stale paint is the net.
+                    if (manualRefresh && !background &&
+                        _state.value.catalog === fresh
+                    ) {
+                        runCatching {
+                            val st = _state.value
+                            val tasteHidden = st.tasteByKey.entries
+                                .filter {
+                                    it.value ==
+                                        com.neo.novastream.data.TasteSignal.HIDDEN
+                                }
+                                .map { it.key }.toSet()
+                            for (type in listOf(
+                                ContentType.VOD, ContentType.SERIES,
+                            )) {
+                                prepareDefaultBrowse(
+                                    vm = this@AppViewModel,
+                                    catalog = fresh,
+                                    type = type,
+                                    profileId = profile.id,
+                                    viewerId = st.activeViewerId,
+                                    sort = sortFor(type),
+                                    hideAdult = adultHiddenNow(),
+                                    hiddenKeys = hiddenKeysNow(),
+                                    hiddenCategoryIds = st.hiddenCategories
+                                        .filter {
+                                            it.profileId == profile.id &&
+                                                it.type == type
+                                        }
+                                        .map { it.categoryId }.toSet(),
+                                    tasteHiddenKeys = tasteHidden,
+                                    priority = 10,
+                                    forceCompute = true,
+                                )
+                            }
+                        }
+                    }
+                    if (!isCurrent()) return@launch
+                    _catalogLoadState.update { it.copy(loadStep = "") }
+                    _state.update {
+                        it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
+                    }
                     viewModelScope.launch(Dispatchers.IO) {
                         delay(2_000)
                         // Commit-time guard: cancel/delete/clear

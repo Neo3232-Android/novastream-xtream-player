@@ -172,6 +172,35 @@ class BrowseSnapshotTest {
     }
 
     @Test
+    fun `refresh stale snapshot paints but wrong scope never does`() {
+        val items = (1..10).map { item(it) }
+        val snap = snapshot(items, fetchedAt = 1234L)
+        // Same scope, newer catalog generation: paintable
+        // (stale-while-revalidate), not valid-as-verified.
+        assertTrue(
+            BrowseSnapshotLogic.isPaintable(
+                snap, keyHash(), ContentType.VOD,
+            ),
+        )
+        assertFalse(
+            BrowseSnapshotLogic.isValid(
+                snap, keyHash(), ContentType.VOD, 9999L,
+            ),
+        )
+        // Wrong viewer/hidden scope must never paint stale.
+        assertFalse(
+            BrowseSnapshotLogic.isPaintable(
+                snap, keyHash(viewerId = "kids"), ContentType.VOD,
+            ),
+        )
+        assertFalse(
+            BrowseSnapshotLogic.isPaintable(
+                snap, keyHash(hidden = setOf("x")), ContentType.VOD,
+            ),
+        )
+    }
+
+    @Test
     fun `fingerprint changes when catalog content changes`() {
         val items = (1..100).map { item(it) }
         val cats = listOf(Category("1", "Action", ContentType.VOD))
@@ -227,14 +256,18 @@ class BrowseSnapshotTest {
         assertEquals(1000, full.totalItems)
         assertTrue(BrowseSnapshotLogic.isFullyResolved(snap, full))
 
-        // Catalog lost titles: partial paint keeps the real total
-        // for the header and is never fully resolved (caller
-        // recomputes and swaps).
+        // Catalog lost titles: resolve skips missing IDs and
+        // paints every survivor in prepared order (never
+        // truncates at the first gap); caller still verifies
+        // and swaps in the recomputed list.
         val partial = BrowseSnapshotLogic.resolve(
             snap, items.drop(500),
         )
-        assertEquals(snap.firstItems, partial.items)
-        assertEquals(1000, partial.totalItems)
+        assertEquals(
+            items.drop(500).map { it.id },
+            partial.items.map { it.id },
+        )
+        assertEquals(500, partial.totalItems)
         assertFalse(BrowseSnapshotLogic.isFullyResolved(snap, partial))
     }
 

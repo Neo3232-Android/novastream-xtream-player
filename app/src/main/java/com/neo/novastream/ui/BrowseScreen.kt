@@ -568,7 +568,9 @@ fun BrowseScreen(
             browseHiddenKeys, filters, watchedFilterKeys,
             downloadedFilterKeys, tasteHiddenKeys,
         ) {
-            if (cachedEntry?.verified == true) {
+            if (cachedEntry?.verified == true &&
+                cachedEntry.catalog === catalog
+            ) {
                 querying = false
                 return@LaunchedEffect
             }
@@ -576,7 +578,7 @@ fun BrowseScreen(
             // shared verify/compute runs; only an empty list shows
             // the loading slice.
             querying = sorted.isEmpty()
-            if (query.isNotBlank()) delay(160)
+            if (query.isNotBlank()) delay(80)
             val result = try {
                 if (isDefaultBrowse) {
                     // Tap priority: adopts/raises the prewarm task

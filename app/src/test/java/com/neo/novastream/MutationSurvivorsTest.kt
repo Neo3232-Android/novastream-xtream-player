@@ -815,9 +815,13 @@ class MutationScreensTest {
             assertNull(BrowseResultCache.get("a", other))
             assertTrue(BrowseResultCache.isCurrent(catalog))
             assertFalse(BrowseResultCache.isCurrent(other))
-            // Stale-generation put refused.
+            // Refresh generation: previous entry stays as
+            // stale instant paint (v1.2.379), exact-generation
+            // get for the new catalog is still empty, and a
+            // stale-generation put is refused.
             BrowseResultCache.evictStale(other)
-            assertNull(BrowseResultCache.get("a", catalog))
+            assertEquals(3, BrowseResultCache.entry("a", other)?.result?.items?.size)
+            assertNull(BrowseResultCache.get("a", other))
             BrowseResultCache.put("b", catalog, result(2))
             assertNull(BrowseResultCache.get("b", catalog))
             BrowseResultCache.put("b", other, result(2))

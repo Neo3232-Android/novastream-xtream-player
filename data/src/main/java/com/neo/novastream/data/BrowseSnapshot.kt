@@ -192,11 +192,27 @@ object BrowseSnapshotLogic {
         expectedKeyHash: String,
         expectedType: ContentType,
         expectedCatalogFetchedAt: Long,
+    ): Boolean = isPaintable(snapshot, expectedKeyHash, expectedType) &&
+        snapshot.catalogFetchedAt == expectedCatalogFetchedAt
+
+    /**
+     * Stale-while-revalidate paint gate (v1.2.379): a catalog
+     * refresh changes fetchedAt, which used to invalidate the
+     * snapshot and blank Movies/Series on "Loading titles…"
+     * while 32k titles recomputed. Scope (keyHash: profile/
+     * viewer/sort/hidden/taste/adult) must still match exactly,
+     * so a stale paint can never show another viewer's list;
+     * only the catalog generation may differ. The caller paints
+     * resolved IDs instantly and verifies/recomputes behind it.
+     */
+    fun isPaintable(
+        snapshot: BrowseSnapshot,
+        expectedKeyHash: String,
+        expectedType: ContentType,
     ): Boolean {
         if (snapshot.version != VERSION) return false
         if (snapshot.keyHash != expectedKeyHash) return false
         if (snapshot.type != expectedType) return false
-        if (snapshot.catalogFetchedAt != expectedCatalogFetchedAt) return false
         if (snapshot.catalogFingerprint.isBlank()) return false
         if (snapshot.totalItems < 0 || snapshot.totalVersions < snapshot.totalItems) {
             return false
@@ -233,24 +249,28 @@ object BrowseSnapshotLogic {
         for (item in catalogItems) byId[item.id] = item
         val resolved = ArrayList<StreamItem>(snapshot.orderedIds.size)
         for (id in snapshot.orderedIds) {
-            val item = byId[id] ?: break
-            resolved.add(item)
+            // Skip IDs the refreshed catalog dropped instead of
+            // truncating at the first missing one: a refresh
+            // removing one early title used to collapse the
+            // paint to the 360-item first window.
+            byId[id]?.let { resolved.add(it) }
         }
-        return if (resolved.size == snapshot.orderedIds.size) {
-            Discovery.BrowseResult(
-                items = resolved,
-                versionCounts = snapshot.versionCounts,
-                totalVersions = snapshot.totalVersions,
-                totalItems = snapshot.totalItems,
-            )
-        } else {
-            Discovery.BrowseResult(
+        if (resolved.isEmpty()) {
+            return Discovery.BrowseResult(
                 items = snapshot.firstItems,
                 versionCounts = snapshot.versionCounts,
                 totalVersions = snapshot.totalVersions,
                 totalItems = snapshot.totalItems,
             )
         }
+        val missing = snapshot.orderedIds.size - resolved.size
+        return Discovery.BrowseResult(
+            items = resolved,
+            versionCounts = snapshot.versionCounts,
+            totalVersions = (snapshot.totalVersions - missing)
+                .coerceAtLeast(resolved.size),
+            totalItems = resolved.size,
+        )
     }
 
     fun isFullyResolved(

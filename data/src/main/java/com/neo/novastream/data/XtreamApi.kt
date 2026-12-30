@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1011,7 +1012,7 @@ class XtreamApi(private val userAgent: String) {
         val account = authenticate(profile, password)
         onProgress("account", 0)
 
-        var usedFallback = false
+        val usedFallback = java.util.concurrent.atomic.AtomicBoolean(false)
         suspend fun categories(
             action: String,
             type: ContentType,
@@ -1038,13 +1039,13 @@ class XtreamApi(private val userAgent: String) {
             ) {
                 throw ApiException("categories returned incomplete")
             }
-            if (result.truncated) usedFallback = true
+            if (result.truncated) usedFallback.set(true)
             result.items
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             if (fallback != null) {
-                usedFallback = true
+                usedFallback.set(true)
                 onWarning(
                     "Categories could not refresh — kept your " +
                         "previous categories."
@@ -1086,7 +1087,7 @@ class XtreamApi(private val userAgent: String) {
                 throw ApiException("$label returned incomplete data")
             }
             if (result.truncated) {
-                usedFallback = true
+                usedFallback.set(true)
                 onWarning(
                     "$label arrived incomplete — showing what " +
                         "loaded; refresh will retry."
@@ -1098,7 +1099,7 @@ class XtreamApi(private val userAgent: String) {
             throw e
         } catch (e: Throwable) {
             if (fallback != null) {
-                usedFallback = true
+                usedFallback.set(true)
                 onWarning(
                     "$label could not refresh (${e.message ?: "network error"}) — " +
                         "kept your previous $label."
@@ -1110,44 +1111,88 @@ class XtreamApi(private val userAgent: String) {
             }
         }
 
-        val liveCats = categories(
-            "get_live_categories", ContentType.LIVE, previous?.liveCategories,
-        )
-        val live = section(
-            "live", "Live TV", "get_live_streams", ContentType.LIVE, previous?.live,
-        )
-        if (shouldPublishPartial(previous)) {
-            onPartial(
-                partialCatalog(
-                    account, liveCategories = liveCats, live = live,
-                )
-            )
-        }
-        val vodCats = categories(
-            "get_vod_categories", ContentType.VOD, previous?.vodCategories,
-        )
-        val vod = section(
-            "vod", "Movies", "get_vod_streams", ContentType.VOD, previous?.vod,
-        )
-        if (shouldPublishPartial(previous)) {
-            // Whole-catalog enrich off Main (frame hitch).
-            val partial = withContext(Dispatchers.Default) {
-                partialCatalog(
-                    account,
-                    liveCategories = liveCats, live = live,
-                    vodCategories = vodCats, vod = vod,
+        // Parallel provider fetch (v1.2.379): the six section/
+        // category requests are independent after auth; running
+        // them sequentially made refresh wait on six round trips
+        // + six parses end to end. All start together, parse on
+        // IO inside fetchWithLegacyFallback; partial publish
+        // still awaits Live, then Movies, in order. Fallback
+        // semantics per section are unchanged.
+        val liveCats: List<Category>
+        val live: List<StreamItem>
+        val vodCats: List<Category>
+        val vod: List<StreamItem>
+        val seriesCats: List<Category>
+        val series: List<StreamItem>
+        kotlinx.coroutines.coroutineScope {
+            val liveCatsD = async(Dispatchers.IO) {
+                categories(
+                    "get_live_categories", ContentType.LIVE,
+                    previous?.liveCategories,
                 )
             }
-            onPartial(partial)
+            val liveD = async(Dispatchers.IO) {
+                section(
+                    "live", "Live TV", "get_live_streams",
+                    ContentType.LIVE, previous?.live,
+                )
+            }
+            val vodCatsD = async(Dispatchers.IO) {
+                categories(
+                    "get_vod_categories", ContentType.VOD,
+                    previous?.vodCategories,
+                )
+            }
+            val vodD = async(Dispatchers.IO) {
+                section(
+                    "vod", "Movies", "get_vod_streams",
+                    ContentType.VOD, previous?.vod,
+                )
+            }
+            val seriesCatsD = async(Dispatchers.IO) {
+                categories(
+                    "get_series_categories", ContentType.SERIES,
+                    previous?.seriesCategories,
+                )
+            }
+            val seriesD = async(Dispatchers.IO) {
+                section(
+                    "series", "Series", "get_series",
+                    ContentType.SERIES, previous?.series,
+                )
+            }
+            liveCats = liveCatsD.await()
+            live = liveD.await()
+            if (shouldPublishPartial(previous)) {
+                onPartial(
+                    partialCatalog(
+                        account, liveCategories = liveCats, live = live,
+                    )
+                )
+            }
+            vodCats = vodCatsD.await()
+            vod = vodD.await()
+            if (shouldPublishPartial(previous)) {
+                val partial = withContext(Dispatchers.Default) {
+                    partialCatalog(
+                        account,
+                        liveCategories = liveCats, live = live,
+                        vodCategories = vodCats, vod = vod,
+                    )
+                }
+                onPartial(partial)
+            }
+            seriesCats = seriesCatsD.await()
+            series = seriesD.await()
         }
-        val seriesCats = categories(
-            "get_series_categories", ContentType.SERIES, previous?.seriesCategories,
-        )
-        val series = section(
-            "series", "Series", "get_series", ContentType.SERIES, previous?.series,
-        )
-        val enriched = withContext(Dispatchers.Default) {
-            CanonicalId.enrich(vod) to CanonicalId.enrich(series)
+        val enriched = kotlinx.coroutines.coroutineScope {
+            val vodD = async(Dispatchers.Default) {
+                CanonicalId.enrich(vod)
+            }
+            val seriesD = async(Dispatchers.Default) {
+                CanonicalId.enrich(series)
+            }
+            vodD.await() to seriesD.await()
         }
         return Catalog(
             liveCategories = liveCats,
@@ -1160,7 +1205,7 @@ class XtreamApi(private val userAgent: String) {
             // A catalog with any fallen-back section is NOT fresh:
             // keep the previous timestamp so auto-refresh retries
             // soon instead of waiting a full interval.
-            fetchedAt = if (usedFallback) {
+            fetchedAt = if (usedFallback.get()) {
                 previous?.fetchedAt ?: System.currentTimeMillis()
             } else System.currentTimeMillis(),
         )

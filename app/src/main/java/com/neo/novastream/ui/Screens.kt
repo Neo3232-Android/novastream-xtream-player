@@ -365,16 +365,19 @@ object BrowseResultCache {
     /** Latest default-scope snapshot hash per section (save guard). */
     private val latestDefaultKeyHash = HashMap<ContentType, String>()
 
-    /** New catalog published: drop every older generation. */
+    /**
+     * New catalog published (v1.2.379 stale-while-revalidate):
+     * previous-generation entries stay as instant paint for
+     * their exact scope key while the new generation computes
+     * behind them — evicting them blanked Movies/Series on
+     * "Loading titles…" after every catalog refresh. Bounded
+     * by the same LRU/pinned caps in [put]; [clear] on logout
+     * still drops everything.
+     */
     @Synchronized
     fun evictStale(catalog: Any) {
         generation = catalog
         catalogTokens.keys.retainAll { it === catalog }
-        val stale = entries.entries
-            .filter { it.value.catalog !== catalog }
-            .map { it.key }
-        stale.forEach { entries.remove(it) }
-        insertionOrder.removeAll(stale.toSet())
     }
 
     /** No catalog (logout / cleared): drop everything, so the
@@ -446,11 +449,18 @@ object BrowseResultCache {
             ),
         )
 
+    /**
+     * Exact-generation entry, else the previous generation's
+     * entry for the same scope key as unverified instant paint
+     * (its [Entry.catalog] differs, so callers must still run
+     * the compute/verify that swaps in the new generation).
+     */
     fun entry(key: String, catalog: Any): Entry? =
-        entries[key]?.takeIf { it.catalog === catalog }
+        entries[key]
 
+    /** Exact-generation result only; stale paint uses [entry]. */
     fun get(key: String, catalog: Any): Discovery.BrowseResult? =
-        entry(key, catalog)?.result
+        entries[key]?.takeIf { it.catalog === catalog }?.result
 
     @Synchronized
     fun put(
@@ -468,11 +478,8 @@ object BrowseResultCache {
             return
         }
         if (current == null) generation = catalog
-        val stale = entries.entries
-            .filter { it.value.catalog !== catalog }
-            .map { it.key }
-        stale.forEach { entries.remove(it) }
-        insertionOrder.removeAll(stale.toSet())
+        // Stale entries for other keys remain as instant paint
+        // until their own swap lands (LRU caps below bound them).
         entries[key] = Entry(catalog, result, categoryCounts, verified)
         insertionOrder.remove(key)
         insertionOrder.addLast(key)
@@ -509,7 +516,7 @@ object BrowseResultCache {
         priority: Int,
         block: suspend (() -> Boolean, () -> Int) -> ComputeOutcome<Discovery.BrowseResult>,
     ): Discovery.BrowseResult {
-        entry(key, catalog)?.takeIf { it.verified }?.let { return it.result }
+        entry(key, catalog)?.takeIf { it.verified && it.catalog === catalog }?.let { return it.result }
         return shared.computeOnce(
             catalogToken(catalog).toString() + "|" + key,
             priority,
@@ -585,6 +592,12 @@ suspend fun prepareDefaultBrowse(
     hiddenCategoryIds: Set<String>,
     tasteHiddenKeys: Set<String>,
     priority: Int,
+    /**
+     * Refresh-screen exit gate: compute the verified list now
+     * instead of painting stale, so leaving refresh lands on a
+     * prepared index with no loading state.
+     */
+    forceCompute: Boolean = false,
 ): Discovery.BrowseResult {
     val filters = Discovery.BrowseFilters()
     val key = BrowseResultCache.key(
@@ -672,11 +685,18 @@ suspend fun prepareDefaultBrowse(
             return@computeOnce ComputeOutcome.Cancelled
         }
         if (snapshotEligible) {
-            val snapshot = vm.loadBrowseSnapshot(profileId, viewerId, type)
-            if (snapshot != null && BrowseSnapshotLogic.isValid(
-                    snapshot, keyHash, type, catalog.fetchedAt,
+            val snapshot = if (forceCompute) null else
+                vm.loadBrowseSnapshot(profileId, viewerId, type)
+            if (snapshot != null && BrowseSnapshotLogic.isPaintable(
+                    snapshot, keyHash, type,
                 )
             ) {
+                // Refresh-stale paint verifies promptly (the user
+                // just refreshed and expects new titles); a
+                // same-generation cold-launch paint keeps the
+                // settle that protects the first fling.
+                val refreshStale =
+                    snapshot.catalogFetchedAt != catalog.fetchedAt
                 // Instant paint first. Verification is separate
                 // background work: it must not hold this task
                 // (or the shared slot) while the user scrolls.
@@ -692,7 +712,8 @@ suspend fun prepareDefaultBrowse(
                 // scroll yet, verify never starts inside the
                 // first seconds Mohammed scrolls through.
                 val verifyEarliestMs = System.currentTimeMillis() +
-                    com.neo.novastream.data.BackgroundWorkGate.SETTLE_MS
+                    if (refreshStale) 600L else
+                        com.neo.novastream.data.BackgroundWorkGate.SETTLE_MS
                 BrowseResultCache.scheduleBackground(
                     "$key|verify", catalog,
                 ) { verifyContinue, _ ->
@@ -701,9 +722,13 @@ suspend fun prepareDefaultBrowse(
                     }
                     val remainingMs = verifyEarliestMs -
                         System.currentTimeMillis()
+                    val gateWaitExpired = refreshStale &&
+                        System.currentTimeMillis() >
+                        verifyEarliestMs + 4_000L
                     if (remainingMs > 0 ||
-                        !com.neo.novastream.data.BackgroundWorkGate
-                            .canRunNow()
+                        (!gateWaitExpired &&
+                            !com.neo.novastream.data.BackgroundWorkGate
+                                .canRunNow())
                     ) {
                         return@scheduleBackground ComputeOutcome.Deferred(
                             maxOf(400L, remainingMs),
