@@ -159,6 +159,10 @@ data class CatalogLoadState(
     val loadLivePercent: Int = 0,
     val loadVodPercent: Int = 0,
     val loadSeriesPercent: Int = 0,
+    /** Weighted completed-work percent; 100 only verified. */
+    val loadOverallPercent: Int = 0,
+    /** Latest fallback warning, visible during refresh. */
+    val loadWarning: String? = null,
 )
 
 /**

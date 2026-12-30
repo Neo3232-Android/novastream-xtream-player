@@ -2,6 +2,7 @@ package com.neo.novastream
 
 import com.neo.novastream.data.CatalogProgress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CatalogProgressTest {
@@ -23,6 +24,38 @@ class CatalogProgressTest {
     fun `received past compressed length falls back to estimate`() {
         // Gzipped body: counter sees decompressed bytes > Content-Length.
         assertEquals(60, CatalogProgress.percent(1200, 800, 2000))
+    }
+
+    @Test
+    fun `overall weights payloads and caps before verification`() {
+        val plan = CatalogProgress.WorkPlan(
+            mapOf(
+                "live" to 1_000_000L,
+                "vod" to 32_000_000L,
+                "series" to 20_000_000L,
+            )
+        )
+        plan.complete("account")
+        val liveOnly = plan.complete("live")
+        // Tiny Live payload is not one third of the refresh.
+        assertTrue(liveOnly in 5..12)
+        listOf(
+            "liveCats", "vodCats", "seriesCats", "vod", "series",
+            "enrichVod", "enrichSeries", "publish",
+            "prepareVod", "prepareSeries",
+        ).forEach { plan.complete(it) }
+        assertEquals(99, plan.percent())
+        assertEquals(100, plan.verified())
+    }
+
+    @Test
+    fun `overall is monotonic when estimates overshoot`() {
+        val plan = CatalogProgress.WorkPlan(
+            mapOf("live" to 10L, "vod" to 10L, "series" to 10L)
+        )
+        val high = plan.update("vod", 0.99)
+        assertEquals(high, plan.update("vod", 0.10))
+        assertTrue(plan.update("series", 0.50) >= high)
     }
 
     @Test

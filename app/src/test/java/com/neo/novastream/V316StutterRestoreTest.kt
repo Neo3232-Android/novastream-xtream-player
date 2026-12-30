@@ -46,7 +46,7 @@ class V316StutterRestoreTest {
     }
 
     @Test fun prefetchCounterPacesAndGateWaits() {
-        assertEquals(4, PosterLoads.MAX_PREFETCH_IN_FLIGHT)
+        assertEquals(3, PosterLoads.MAX_PREFETCH_IN_FLIGHT)
         // v1.2.317: counted at enqueue (reservation),
         // onStart only refreshes activity.
         val before = PosterLoads.prefetchPending.get()
@@ -82,7 +82,7 @@ class V316StutterRestoreTest {
                 "ComponentsPoster.kt",
         )
         assertTrue(poster.contains("tryReservePrefetch()"))
-        assertTrue(poster.contains("delay(90)"))
+        assertTrue(poster.contains("delay(140)"))
     }
 
     @Test fun staggerClassesDistinctWithJitter() {

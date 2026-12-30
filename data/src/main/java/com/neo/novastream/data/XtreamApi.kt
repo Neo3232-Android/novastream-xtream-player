@@ -1014,6 +1014,7 @@ class XtreamApi(private val userAgent: String) {
 
         val usedFallback = java.util.concurrent.atomic.AtomicBoolean(false)
         suspend fun categories(
+            step: String,
             action: String,
             type: ContentType,
             fallback: List<Category>?,
@@ -1040,6 +1041,7 @@ class XtreamApi(private val userAgent: String) {
                 throw ApiException("categories returned incomplete")
             }
             if (result.truncated) usedFallback.set(true)
+            onProgress(step, result.items.size)
             result.items
         } catch (e: CancellationException) {
             throw e
@@ -1050,6 +1052,7 @@ class XtreamApi(private val userAgent: String) {
                     "Categories could not refresh — kept your " +
                         "previous categories."
                 )
+                onProgress(step, fallback.size)
                 fallback
             } else throw e
         }
@@ -1127,7 +1130,7 @@ class XtreamApi(private val userAgent: String) {
         kotlinx.coroutines.coroutineScope {
             val liveCatsD = async(Dispatchers.IO) {
                 categories(
-                    "get_live_categories", ContentType.LIVE,
+                    "liveCats", "get_live_categories", ContentType.LIVE,
                     previous?.liveCategories,
                 )
             }
@@ -1139,7 +1142,7 @@ class XtreamApi(private val userAgent: String) {
             }
             val vodCatsD = async(Dispatchers.IO) {
                 categories(
-                    "get_vod_categories", ContentType.VOD,
+                    "vodCats", "get_vod_categories", ContentType.VOD,
                     previous?.vodCategories,
                 )
             }
@@ -1151,7 +1154,7 @@ class XtreamApi(private val userAgent: String) {
             }
             val seriesCatsD = async(Dispatchers.IO) {
                 categories(
-                    "get_series_categories", ContentType.SERIES,
+                    "seriesCats", "get_series_categories", ContentType.SERIES,
                     previous?.seriesCategories,
                 )
             }
@@ -1187,10 +1190,14 @@ class XtreamApi(private val userAgent: String) {
         }
         val enriched = kotlinx.coroutines.coroutineScope {
             val vodD = async(Dispatchers.Default) {
-                CanonicalId.enrich(vod)
+                CanonicalId.enrich(vod).also {
+                    onProgress("enrichVod", it.size)
+                }
             }
             val seriesD = async(Dispatchers.Default) {
-                CanonicalId.enrich(series)
+                CanonicalId.enrich(series).also {
+                    onProgress("enrichSeries", it.size)
+                }
             }
             vodD.await() to seriesD.await()
         }

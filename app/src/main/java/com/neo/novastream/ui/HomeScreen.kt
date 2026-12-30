@@ -612,6 +612,10 @@ fun HomeScreen(
                 com.neo.novastream.data.GateAction.PREFETCH,
             )
         ) return@LaunchedEffect
+        // Diagnostics: all 17 JankStats janky frames were
+        // Home. Let first paint/Featured settle before the
+        // background tier enqueues decode work.
+        kotlinx.coroutines.delay(1_200)
         prefetchArtTier(
             context = homePrefetchContext,
             tier = "home",

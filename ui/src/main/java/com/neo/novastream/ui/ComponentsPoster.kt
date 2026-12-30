@@ -1254,6 +1254,10 @@ private fun precomputeTitleCardColor(
     decision: UiArtDecision,
     bitmap: android.graphics.Bitmap,
 ) {
+    // Accent/Classic default: zero Colour Engine work.
+    // Diagnostics showed art tiers spending seconds while
+    // this precompute ran for a style Mohammed was not using.
+    if (!DesignPrefs.titleCardArtColour) return
     val key = titleCardColorKey(item, decision.cacheKey)
     if (UiData.bridge.titleCardColor(key) != null) return
     // Same bounded 2-worker queue, background
@@ -1404,7 +1408,7 @@ suspend fun prefetchArtTier(
         // Yield between chunks so decode/composition of
         // what just landed never shares a frame burst
         // with the next enqueue wave.
-        delay(90)
+        delay(140)
     }
     UiData.bridge.logArtPrefetch(
         "tier=$tier slot=${slot.key} items=${items.size} " +

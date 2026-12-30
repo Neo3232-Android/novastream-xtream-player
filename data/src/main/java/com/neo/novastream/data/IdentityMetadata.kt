@@ -107,7 +107,7 @@ object IdentityMetadata {
      *  signals (canonical id/cast/director/runtime/plot)
      *  instead of guessing from lean catalog rows. */
     @Volatile var providerDetail:
-        (suspend (StreamItem) -> StreamItem)? = null
+        (suspend (StreamItem) -> StreamItem?)? = null
 
     // Diagnostics counters (no titles/URLs/credentials).
     val ratingVisibleRequests =
@@ -124,6 +124,12 @@ object IdentityMetadata {
         java.util.concurrent.atomic.AtomicInteger(0)
     val ratingProviderDetailFail =
         java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingProviderDetailUnchanged =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    val ratingProviderDetailTimeout =
+        java.util.concurrent.atomic.AtomicInteger(0)
+    private val providerDetailFailUntilMs =
+        ConcurrentHashMap<String, Long>()
     private val forcedAttemptMs = ConcurrentHashMap<String, Long>()
     // Visible rating herd bound: at most 2 concurrent
     // visible resolves; the rest queue off-Main, deduped.
@@ -589,13 +595,33 @@ object IdentityMetadata {
                     (tmdbSearchOk || cinemetaSearchOk))
         if (ratingAmbiguousNow) {
             ratingAmbiguous.incrementAndGet()
-            val enriched = runCatching {
-                withTimeoutOrNull(6_000L) {
+            val failKey = "${item.type}_${item.id}"
+            val failUntil = providerDetailFailUntilMs[failKey] ?: 0L
+            var timedOut = false
+            val enriched = if (
+                System.currentTimeMillis() < failUntil
+            ) null else runCatching {
+                withTimeoutOrNull(3_500L) {
                     providerDetail?.invoke(item)
-                }
+                }.also { if (it == null) timedOut = true }
             }.getOrNull()
             if (enriched == null || enriched == item) {
-                ratingProviderDetailFail.incrementAndGet()
+                // 16/17 ambiguous titles failed here: do not
+                // repeat a slow/empty provider detail call for
+                // the same title all session. Poster-hash and
+                // TMDB backup still proceed immediately.
+                if (System.currentTimeMillis() >= failUntil) {
+                    providerDetailFailUntilMs[failKey] =
+                        System.currentTimeMillis() + 10 * 60_000L
+                    ratingProviderDetailFail.incrementAndGet()
+                    if (timedOut) {
+                        ratingProviderDetailTimeout
+                            .incrementAndGet()
+                    } else if (enriched == item) {
+                        ratingProviderDetailUnchanged
+                            .incrementAndGet()
+                    }
+                }
             }
             if (enriched != null && enriched != item) {
                 ratingProviderDetail.incrementAndGet()
@@ -681,7 +707,7 @@ object IdentityMetadata {
             (cinemetaAmbiguous && imdbId == null)
         ) {
             val winner = posterHashWinner(
-                item, tmdbSearchRoot, year,
+                item, tmdbSearchRoot, cinemetaSearchRoot, year,
             )
             if (winner != null) {
                 ratingPosterHash.incrementAndGet()
@@ -891,16 +917,23 @@ object IdentityMetadata {
     private fun posterHashWinner(
         item: StreamItem,
         tmdbRootSearch: JsonObject?,
+        cinemetaRootSearch: JsonObject?,
         year: Int?,
     ): Triple<String?, String?, Pair<Double, List<String>>?>? {
         val providerHash = posterHash(item.icon) ?: return null
-        val candidates = exactMetas(
-            tmdbRootSearch, item.name, year,
-        ).filter { meta ->
-            val rating = (meta["imdbRating"] as? JsonPrimitive)
-                ?.content?.toDoubleOrNull() ?: 0.0
-            rating > 0.0
-        }
+        // Diagnostics posterHash=0: Cinemeta-only ambiguity
+        // never entered this rescue. Consider both sources,
+        // deduped by poster, clear winner still required.
+        val candidates = (
+            exactMetas(tmdbRootSearch, item.name, year) +
+                exactMetas(cinemetaRootSearch, item.name, year)
+            ).distinctBy { meta ->
+                (meta["poster"] as? JsonPrimitive)
+                    ?.content.orEmpty()
+            }.filter { meta ->
+                (meta["poster"] as? JsonPrimitive)
+                    ?.content?.startsWith("http") == true
+            }.take(4)
         if (candidates.size < 2) return null
         val distances = candidates.map { meta ->
             val poster = (meta["poster"] as? JsonPrimitive)
@@ -918,6 +951,8 @@ object IdentityMetadata {
             }
         val imdb = CanonicalId.validImdbId(
             (meta["imdb_id"] as? JsonPrimitive)?.content,
+        ) ?: CanonicalId.validImdbId(
+            (meta["id"] as? JsonPrimitive)?.content,
         )
         val rating = (meta["imdbRating"] as? JsonPrimitive)
             ?.content?.toDoubleOrNull()

@@ -87,16 +87,16 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         label = "glow",
     )
 
-    // Sections download one by one; the active row shows its percent
-    // and the bar averages done + active progress.
+    // Sections/categories download in parallel. Row percent is
+    // that section's bytes; the bar is weighted completed work
+    // (account/categories/sections/enrich/publish/prepare/verify),
+    // capped at 99 until the swap is verified.
     val steps = listOf(
         Triple("live", "Live TV", load.loadedLiveCount) to load.loadLivePercent,
         Triple("vod", "Movies", load.loadedVodCount) to load.loadVodPercent,
         Triple("series", "Series", load.loadedSeriesCount) to load.loadSeriesPercent,
     )
-    val targetProgress = (steps.sumOf { (step, percent) ->
-        if (step.third >= 0) 100 else percent
-    } / 300f).coerceIn(0f, 1f)
+    val targetProgress = load.loadOverallPercent / 100f
     val progress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = if (lively) {
@@ -169,8 +169,8 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
             steps.forEachIndexed { index, (step, percent) ->
                 val (key, label, count) = step
                 val done = count >= 0
-                val active = !done && (load.loadStep == key ||
-                    (key == "live" && load.loadStep == "account"))
+                val active = !done && load.loadStep != "" &&
+                    load.loadStep != "account"
                 LoadingStepRow(
                     label = label,
                     count = count,
@@ -182,6 +182,29 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                 )
             }
 
+            Text(
+                when (load.loadStep) {
+                    "account" -> L10n.t("Checking account…")
+                    "publish" -> L10n.t("Applying new catalog…")
+                    "prepare" -> L10n.t("Preparing Movies and Series…")
+                    "done" -> L10n.t("Catalog verified")
+                    else -> L10n.t(
+                        "Downloading catalog… " +
+                            "${load.loadOverallPercent}%"
+                    )
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            load.loadWarning?.let { warning ->
+                Text(
+                    L10n.t(warning),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             Spacer(Modifier.height(28.dp))
             // Gradient progress track; fill width driven by animated
             // fraction, drawn as a scaled layer (no relayout per frame).

@@ -179,7 +179,13 @@ object Diagnostics {
                 " posterHash=" +
                 IdentityMetadata.ratingPosterHash.get() +
                 " providerDetailFail=" +
-                IdentityMetadata.ratingProviderDetailFail.get(),
+                IdentityMetadata.ratingProviderDetailFail.get() +
+                " providerDetailUnchanged=" +
+                IdentityMetadata
+                    .ratingProviderDetailUnchanged.get() +
+                " providerDetailTimeout=" +
+                IdentityMetadata
+                    .ratingProviderDetailTimeout.get(),
         )
         appendLine(
             "perf " + PerformanceEngine.diagnosticsLine(),

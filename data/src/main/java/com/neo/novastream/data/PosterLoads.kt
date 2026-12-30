@@ -38,7 +38,7 @@ object PosterLoads {
      *  prefetch burst to drain before releasing. */
     val prefetchPending = AtomicInteger(0)
     private val lastPrefetchMs = AtomicLong(0L)
-    const val MAX_PREFETCH_IN_FLIGHT = 4
+    const val MAX_PREFETCH_IN_FLIGHT = 3
 
     fun onPrefetchStart() {
         // Counted synchronously at enqueue via
@@ -390,17 +390,17 @@ object ArtPrefetch {
 
     /** Home: first screenful per row (visible + the cards
      *  one swipe away), rows in display order. */
-    const val HOME_PER_ROW = 8
-    const val HOME_CAP = 24
+    const val HOME_PER_ROW = 6
+    const val HOME_CAP = 16
 
     /** Browse ahead of the composed window: 24-48 titles,
      *  ~4-8 screenfuls of grid, exact POSTER_GRID request. */
-    const val BROWSE_AHEAD = 48
+    const val BROWSE_AHEAD = 32
 
     /** Enqueue chunk: re-check the posters-first gate
      *  between chunks so a fling starting mid-tier stops
      *  further batches instead of landing in the scroll. */
-    const val CHUNK = 3
+    const val CHUNK = 2
 
     private fun distinctNonLive(
         items: Sequence<StreamItem>,

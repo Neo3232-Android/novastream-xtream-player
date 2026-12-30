@@ -1175,9 +1175,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         IdentityMetadata.providerDetail = { item ->
             val profile = _state.value.activeProfile
             if (profile == null ||
-                profile.type != ProfileType.XTREAM
+                profile.type != ProfileType.XTREAM ||
+                item.type == ContentType.LIVE
             ) {
-                item
+                null
             } else {
                 runCatching {
                     when (item.type) {
@@ -1189,7 +1190,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             effectiveProfile(profile),
                             passwordFor(profile), item,
                         ).item
-                        ContentType.LIVE -> item
+                        ContentType.LIVE -> null
                     }
                 }.recoverCatching {
                     val fallback = fallbackProfile(profile)
@@ -1201,9 +1202,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         ContentType.SERIES -> api().seriesInfo(
                             fallback, passwordFor(profile), item,
                         ).item
-                        ContentType.LIVE -> item
+                        ContentType.LIVE -> null
                     }
-                }.getOrDefault(item)
+                }.getOrNull()
             }
         }
         // v1.2.188: a deferred auto-refresh never fires by
@@ -4011,10 +4012,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     "vod", persistedBytes["all"] ?: 0L, 0,
                 ),
             )
+            val workPlan = CatalogProgress.WorkPlan(
+                estimates, includePrepare = !background,
+            )
             val shownPercent = java.util.concurrent.ConcurrentHashMap<String, Int>()
             val sectionBytes = java.util.concurrent.ConcurrentHashMap<String, Long>()
             val onProgress: (String, Int) -> Unit = progress@{ step, count ->
                 if (!isCurrent()) return@progress
+                val overall = workPlan.complete(step)
+                if (step !in listOf("live", "vod", "series")) {
+                    _catalogLoadState.update {
+                        it.copy(
+                            loadStep = step,
+                            loadOverallPercent = overall,
+                        )
+                    }
+                    return@progress
+                }
                 shownPercent[step] = 100
                 _catalogLoadState.update { st ->
                     // Parallel sections finish out of order: the
@@ -4031,30 +4045,41 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         "live" -> st.copy(
                             loadStep = advance("vod"),
                             loadedLiveCount = count, loadLivePercent = 100,
+                            loadOverallPercent = overall,
                         )
                         "vod" -> st.copy(
                             loadStep = advance("series"),
                             loadedVodCount = count, loadVodPercent = 100,
+                            loadOverallPercent = overall,
                         )
                         "series" -> st.copy(
                             loadStep = advance("done"),
                             loadedSeriesCount = count,
                             loadSeriesPercent = 100,
+                            loadOverallPercent = overall,
                         )
-                        else -> st.copy(loadStep = advance("live"))
+                        else -> st.copy(
+                            loadStep = advance("live"),
+                            loadOverallPercent = overall,
+                        )
                     }
                 }
             }
             val onBytes: (String, Long, Long) -> Unit = bytes@{ step, received, total ->
                 if (!isCurrent()) return@bytes
                 val steps = if (step == "all") {
-                    listOf("live", "vod", "series")
+                    listOf(
+                        "live", "vod", "series",
+                        "liveCats", "vodCats", "seriesCats",
+                    )
                 } else listOf(step)
                 val percent = CatalogProgress.percent(
                     received, total, estimates[step] ?: 0L,
                 )
                 var changed = false
+                var overall = workPlan.percent()
                 for (s2 in steps) {
+                    overall = workPlan.update(s2, percent / 100.0)
                     val prev = shownPercent[s2] ?: 0
                     // Background refresh: 5% steps only — every 1%
                     // copied whole UiState and recomposed the screen
@@ -4066,19 +4091,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         changed = true
                     }
                 }
-                if (changed) {
+                if (changed || overall !=
+                    _catalogLoadState.value.loadOverallPercent
+                ) {
                     _catalogLoadState.update { st ->
                         st.copy(
                             loadLivePercent = shownPercent["live"] ?: st.loadLivePercent,
                             loadVodPercent = shownPercent["vod"] ?: st.loadVodPercent,
                             loadSeriesPercent = shownPercent["series"]
                                 ?: st.loadSeriesPercent,
+                            loadOverallPercent = overall,
                         )
                     }
                 }
             }
             val onWarning: (String) -> Unit = { message ->
                 if (isCurrent()) {
+                    _catalogLoadState.update {
+                        it.copy(loadWarning = message)
+                    }
                     _state.update { it.copy(serverNotice = message) }
                 }
             }
@@ -4130,12 +4161,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     sectionBytes["all"] = received
                     onBytes("all", received, total)
                 }.also { c ->
+                    listOf(
+                        "account", "liveCats", "vodCats",
+                        "seriesCats", "enrichVod", "enrichSeries",
+                    ).forEach { onProgress(it, 0) }
                     onProgress("live", c.live.size)
                     onProgress("vod", c.vod.size)
                     onProgress("series", c.series.size)
                 }
                 ProfileType.STALKER ->
                     StalkerIntegration.fetchCatalog(p).also { c ->
+                        listOf(
+                            "account", "liveCats", "vodCats",
+                            "seriesCats", "enrichVod", "enrichSeries",
+                        ).forEach { onProgress(it, 0) }
                         onProgress("live", c.live.size)
                         onProgress("vod", c.vod.size)
                         onProgress("series", c.series.size)
@@ -4171,9 +4210,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 if (isCurrent() && _state.value.activeProfileId == profile.id) {
                     // Publish first; encoding/writing a 60k-title
                     // cache delayed the visible result (audit).
+                    _catalogLoadState.update {
+                        it.copy(
+                            loadStep = "publish",
+                            loadOverallPercent =
+                                workPlan.update("publish", 0.5),
+                        )
+                    }
                     publishCatalog(
                         fresh, profile.id, catalogRefresh = true,
                     )
+                    // Verified swap: publishCatalog may adult-mark
+                    // off-main and publish a copy, so identity is
+                    // not proof. Wait for the live state to carry
+                    // this generation with exact section counts.
+                    var liveCatalog = _state.value.catalog
+                    var waitedMs = 0L
+                    while (isCurrent() && waitedMs < 15_000L &&
+                        !(liveCatalog != null &&
+                            liveCatalog.fetchedAt == fresh.fetchedAt &&
+                            liveCatalog.live.size == fresh.live.size &&
+                            liveCatalog.vod.size == fresh.vod.size &&
+                            liveCatalog.series.size == fresh.series.size)
+                    ) {
+                        delay(50)
+                        waitedMs += 50
+                        liveCatalog = _state.value.catalog
+                    }
+                    val swapVerified = liveCatalog != null &&
+                        liveCatalog.fetchedAt == fresh.fetchedAt &&
+                        liveCatalog.live.size == fresh.live.size &&
+                        liveCatalog.vod.size == fresh.vod.size &&
+                        liveCatalog.series.size == fresh.series.size
+                    if (swapVerified) {
+                        _catalogLoadState.update {
+                            it.copy(
+                                loadStep = "prepare",
+                                loadOverallPercent =
+                                    workPlan.complete("publish"),
+                            )
+                        }
+                    } else {
+                        onWarning(
+                            "Refresh downloaded, but the new catalog " +
+                                "could not be verified as live."
+                        )
+                    }
                     // Prepared-index exit gate (v1.2.379): a
                     // foreground manual refresh stays on the
                     // refresh screen until Movies+Series default
@@ -4183,10 +4265,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // refresh never blocks browsing (stale paint
                     // covers it). Best-effort: any failure still
                     // leaves refresh, stale paint is the net.
-                    if (manualRefresh && !background &&
-                        _state.value.catalog === fresh
+                    var prepareVerified = background
+                    val verifiedCatalog = liveCatalog
+                    if (!background && swapVerified &&
+                        verifiedCatalog != null
                     ) {
-                        runCatching {
+                        val prepareResult = runCatching {
                             val st = _state.value
                             val tasteHidden = st.tasteByKey.entries
                                 .filter {
@@ -4197,9 +4281,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             for (type in listOf(
                                 ContentType.VOD, ContentType.SERIES,
                             )) {
-                                prepareDefaultBrowse(
+                                val prepared = prepareDefaultBrowse(
                                     vm = this@AppViewModel,
-                                    catalog = fresh,
+                                    catalog = verifiedCatalog,
                                     type = type,
                                     profileId = profile.id,
                                     viewerId = st.activeViewerId,
@@ -4216,8 +4300,52 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     priority = 10,
                                     forceCompute = true,
                                 )
+                                val source = if (
+                                    type == ContentType.VOD
+                                ) verifiedCatalog.vod else verifiedCatalog.series
+                                val sourceIds = source.mapTo(
+                                    HashSet()
+                                ) { it.id }
+                                check(
+                                    prepared.items.all {
+                                        it.id in sourceIds
+                                    }
+                                ) { "prepared index mismatch" }
+                                _catalogLoadState.update {
+                                    it.copy(
+                                        loadStep = "prepare",
+                                        loadOverallPercent =
+                                            workPlan.complete(
+                                                if (type ==
+                                                    ContentType.VOD
+                                                ) "prepareVod"
+                                                else "prepareSeries"
+                                            ),
+                                    )
+                                }
                             }
+                            true
                         }
+                        prepareVerified =
+                            prepareResult.getOrDefault(false)
+                        if (!prepareVerified) {
+                            onWarning(
+                                "Catalog refreshed; title lists are " +
+                                    "still preparing."
+                            )
+                        }
+                    }
+                    if (swapVerified && prepareVerified) {
+                        _catalogLoadState.update {
+                            it.copy(
+                                loadStep = "done",
+                                loadOverallPercent =
+                                    workPlan.verified(),
+                            )
+                        }
+                        // Let Mohammed actually see honest 100%
+                        // before the refresh screen leaves.
+                        if (!background) delay(350)
                     }
                     if (!isCurrent()) return@launch
                     _catalogLoadState.update { it.copy(loadStep = "") }
