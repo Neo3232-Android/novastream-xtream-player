@@ -394,18 +394,18 @@ class FeaturedColorToolTest {
     }
 
     @Test fun bleedColorsEqualLightAllBranches() {
-        // B Equal Light + Wider: [light, deep, light],
-        // light L 0.72 sat 0.63..0.85, deep L 0.42.
+        // B Vivid (2026-12-30): [light, deep, light],
+        // light L 0.74 sat 0.72..0.92, deep L 0.46.
         val blue = FeaturedColorTool.bleedColors(
             Color.hsl(220f, 0.50f, 0.30f),
             Color.hsl(280f, 0.60f, 0.40f),
         )
         assertEquals(3, blue.size)
         val light = FeaturedColorTool.hslOf(blue[0])
-        assertEquals(0.72f, light.lightness, 0.01f)
-        assertTrue(light.saturation in 0.62f..0.86f)
+        assertEquals(0.74f, light.lightness, 0.01f)
+        assertTrue(light.saturation in 0.71f..0.93f)
         assertEquals(
-            0.42f,
+            0.46f,
             FeaturedColorTool.hslOf(blue[1]).lightness,
             0.01f,
         )
@@ -415,19 +415,19 @@ class FeaturedColorToolTest {
             Color.hsl(30f, 0.80f, 0.50f),
         )
         assertEquals(
-            0.722f,
+            0.74f,
             FeaturedColorTool.hslOf(warm[0]).lightness,
             0.01f,
         )
-        // Grey lifted 0.55/0.35/0.55.
+        // Grey lifted 0.60/0.40/0.60 (B Vivid).
         val grey = FeaturedColorTool.bleedColors(Color.Gray)
         assertEquals(
-            0.55f,
+            0.60f,
             FeaturedColorTool.hslOf(grey[0]).lightness,
             0.01f,
         )
         assertEquals(
-            0.35f,
+            0.40f,
             FeaturedColorTool.hslOf(grey[1]).lightness,
             0.01f,
         )

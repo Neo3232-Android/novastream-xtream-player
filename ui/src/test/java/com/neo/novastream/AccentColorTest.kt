@@ -275,5 +275,14 @@ class AccentColorTest {
             cardMetaText("2024-05-01", "Action, Drama", true),
         )
         assertEquals("", cardMetaText("", "Action", false))
+        // Compound genres shorten, never "A…" cutoff.
+        assertEquals(
+            "2024 · Action",
+            cardMetaText("2024-05-01", "Action & Adventure", true),
+        )
+        assertEquals(
+            "2024 · Sci-Fi",
+            cardMetaText("2024-05-01", "Sci-Fi & Fantasy, Drama", true),
+        )
     }
 }

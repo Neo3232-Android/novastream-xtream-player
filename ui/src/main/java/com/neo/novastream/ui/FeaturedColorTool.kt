@@ -206,9 +206,9 @@ object FeaturedColorTool {
             // Equal Light (Mohammed B 2026-12-29): grey
             // lifted too so every card glows equally.
             return listOf(
-                Color.hsl(0f, 0f, 0.55f),
-                Color.hsl(0f, 0f, 0.35f),
-                Color.hsl(0f, 0f, 0.55f),
+                Color.hsl(0f, 0f, 0.60f),
+                Color.hsl(0f, 0f, 0.40f),
+                Color.hsl(0f, 0f, 0.60f),
             )
         }
         if (isWarm(hsl.hue)) {
@@ -216,8 +216,10 @@ object FeaturedColorTool {
             // companion ~308 (h+25/s.634/l.722 ->
             // h+21/s.615/l.306), three stops always.
             val base = warmPanelHue(hsl.hue)
-            val light = Color.hsl(base + 25f, 0.634f, 0.722f)
-            val deep = Color.hsl(base + 21f, 0.615f, 0.306f)
+            // B Vivid: saturation/lightness lifted to the
+            // preview strength, hue family unchanged.
+            val light = Color.hsl(base + 25f, 0.70f, 0.74f)
+            val deep = Color.hsl(base + 21f, 0.68f, 0.34f)
             return listOf(light, deep, light)
         }
         // Equal Light + Wider (Mohammed B 2026-12-29):
@@ -226,10 +228,12 @@ object FeaturedColorTool {
         // spread previously looked weaker for dark blue
         // because its stops were far darker (L 0.42/0.20
         // vs pink 0.722). Hue stays the poster colour.
+        // B Vivid preview strength: saturation floor
+        // 0.72 (was 0.63), lightness 0.74 (was 0.72).
         val light = Color.hsl(
             hsl.hue,
-            hsl.saturation.coerceIn(0.63f, 0.85f),
-            0.72f,
+            hsl.saturation.coerceIn(0.72f, 0.92f),
+            0.74f,
         )
         val cleanSecondary = secondary?.takeIf {
             isAllowedCandidate(it)
@@ -238,8 +242,8 @@ object FeaturedColorTool {
         val deep = Color.hsl(
             companionHsl?.hue ?: hsl.hue,
             (companionHsl?.saturation ?: hsl.saturation)
-                .coerceIn(0.55f, 0.80f),
-            0.42f,
+                .coerceIn(0.65f, 0.88f),
+            0.46f,
         )
         return listOf(light, deep, light)
     }

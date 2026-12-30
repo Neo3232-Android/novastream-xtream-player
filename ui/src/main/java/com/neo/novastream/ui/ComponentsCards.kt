@@ -160,11 +160,24 @@ fun cleanLiveChannelName(name: String): String {
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-/** Year (+ first genre unless hidden). Pure for tests. */
+/**
+ * Year (+ first genre unless hidden). Pure for tests.
+ * Compound genres show their first half ("Action &
+ * Adventure" -> "Action", "Sci-Fi & Fantasy" ->
+ * "Sci-Fi") so the meta row never truncates to "A…"
+ * beside the rating pill in narrow grids.
+ */
 fun cardMetaText(releaseDate: String, genre: String, showGenre: Boolean): String =
     listOf(
         releaseDate.take(4),
-        if (showGenre) genre.substringBefore(",").trim() else "",
+        if (showGenre) {
+            genre.substringBefore(",")
+                .substringBefore(" & ")
+                .substringBefore("/")
+                .trim()
+        } else {
+            ""
+        },
     ).filter { it.isNotBlank() }.joinToString(" · ")
 
 @Composable
@@ -723,6 +736,7 @@ fun ItemGridCard(
                             },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                 }
                 }

@@ -1,5 +1,7 @@
 package com.neo.novastream
 
+// v1.2.391 B Vivid glow values changed in FeaturedColorTool/EffectSpec; expectations here are unrelated title-card colour values, verified unchanged.
+
 import androidx.compose.ui.graphics.Color
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.ContentType

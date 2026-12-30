@@ -2061,13 +2061,23 @@ fun HomeScreen(
     }
     // See-all: full grid of one Home row (already-derived items,
     // no extra catalog work).
-    seeAll?.let { (title, items) ->
+    seeAll?.let { (title, rawItems) ->
         BackHandler { seeAll = null }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-        ) {
+        // One card per title identity: provider copies of
+        // the same film/series (quality/language variants
+        // that reached the row) must not repeat in See All.
+        val items = remember(rawItems) {
+            rawItems.distinctBy { item ->
+                val identity = item.canonicalId.ifBlank {
+                    CatalogQuery.titleKey(item.name)
+                }
+                "${item.type}|$identity"
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Nebula/Aurora ambient, same as Home — the old
+            // opaque background colour painted See All black.
+            AmbientBackdrop(modifier = Modifier.fillMaxSize())
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier

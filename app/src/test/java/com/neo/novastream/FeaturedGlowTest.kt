@@ -13,19 +13,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeaturedGlowTest {
-    // B Strong Art Bleed (Mohammed 2026-12-29): alpha
-    // 0.90 peak. The 0.45 dim-factor expectation is a
+    // B Vivid (Mohammed chose preview B 2026-12-30):
+    // alpha 1.00 peak. The 0.45 dim-factor expectation is a
     // glow-engine value, unrelated to coloured-shadow
     // alphas removed by earlier rollbacks.
     @Test
     fun `idle rays are balanced and lively - always present`() {
         // Mohammed: not so subtle, not overwhelming, always there.
-        assertEquals(0.82f, featuredGlowIdleAlpha(0f), 0.001f)
-        assertEquals(0.90f, featuredGlowIdleAlpha(1f), 0.001f)
-        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.82f..0.90f)
+        assertEquals(0.94f, featuredGlowIdleAlpha(0f), 0.001f)
+        assertEquals(1.0f, featuredGlowIdleAlpha(1f), 0.001f)
+        assertTrue(featuredGlowIdleAlpha(0.5f) in 0.94f..1.0f)
         // Breathing clamps inside the balanced band.
-        assertEquals(0.82f, featuredGlowIdleAlpha(-1f), 0.001f)
-        assertEquals(0.90f, featuredGlowIdleAlpha(2f), 0.001f)
+        assertEquals(0.94f, featuredGlowIdleAlpha(-1f), 0.001f)
+        assertEquals(1.0f, featuredGlowIdleAlpha(2f), 0.001f)
     }
 
     @Test
@@ -80,7 +80,8 @@ class FeaturedGlowTest {
                     androidx.compose.ui.graphics.Color.DarkGray,
                 ),
             )
-        assertEquals(0.90f, spec.idleAlphaMax, 0.001f)
+        assertEquals(1.0f, spec.idleAlphaMax, 0.001f)
+        assertEquals(0.94f, spec.idleAlphaMin, 0.001f)
         // Grey is a dark hue: Equal Light + Wider spread.
         assertEquals(26f, spec.spreadDp, 0.001f)
         // Vertical reach equals sideways: all around.
@@ -90,7 +91,7 @@ class FeaturedGlowTest {
                 .effectVerticalReachDp(spec, 0f),
             0.001f,
         )
-        assertEquals(0.8f, spec.innerPassAlphaFactor, 0.001f)
+        assertEquals(0.9f, spec.innerPassAlphaFactor, 0.001f)
         assertEquals(0.5f, spec.innerPassSpreadFactor, 0.001f)
         assertEquals(0.93f, spec.falloffSharpness, 0.001f)
         // Grey two-colour palette still padded to 3 stops.

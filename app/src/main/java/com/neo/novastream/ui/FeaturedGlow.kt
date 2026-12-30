@@ -32,7 +32,7 @@ private fun featuredSpec() = EffectPresets.strongArtBleed(
     ),
 )
 
-/** Idle light strength: B alpha 0.90 peak, breathing band. */
+/** Idle light strength: B Vivid alpha 1.00 peak, breathing band. */
 internal fun featuredGlowIdleAlpha(breath: Float): Float =
     effectIdleAlpha(featuredSpec(), breath)
 

@@ -79,12 +79,13 @@ object EffectPresets {
         EffectSpec(colors = normalizedEffectColors(colors))
 
     /**
-     * Featured Strong Art Bleed (Mohammed chose B
-     * 2026-12-29): alpha 0.90, blur 44dp, spread 22dp,
-     * zero offset, even top/sides/bottom (vertical reach
-     * equals sideways, no neighbour cap below spread),
-     * plus inner pass 0.8x alpha / half spread / quarter
-     * blur. Cyan border kept; coloured shadow excluded.
+     * Featured Strong Art Bleed, B Vivid strength
+     * (Mohammed chose preview-featured-glow-b-vivid
+     * 2026-12-30): idle alpha 0.94-1.00 (was 0.82-0.90),
+     * inner pass 0.9x, same spread/blur geometry as the
+     * approved Strong bleed, even top/sides/bottom.
+     * Vivid colour stops live in FeaturedColorTool
+     * .bleedColors. Coloured shadow excluded.
      */
     fun strongArtBleed(colors: List<Color>): EffectSpec {
         val stops = normalizedEffectColors(colors)
@@ -105,9 +106,9 @@ object EffectPresets {
             bloomSpreadDp = if (wide) 33f else 30f,
             neighbourFadeDp = spread,
             layerPadDp = if (wide) 52f else 48f,
-            idleAlphaMin = 0.82f,
-            idleAlphaMax = 0.90f,
-            innerPassAlphaFactor = 0.8f,
+            idleAlphaMin = 0.94f,
+            idleAlphaMax = 1.0f,
+            innerPassAlphaFactor = 0.9f,
             innerPassSpreadFactor = 0.5f,
             falloffSharpness = if (wide) 0.93f else 1.1f,
         )
