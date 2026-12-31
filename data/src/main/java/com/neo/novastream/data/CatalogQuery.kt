@@ -218,6 +218,32 @@ object CatalogQuery {
         return kept
     }
 
+    private fun sameVisibleEvidence(
+        a: StreamItem,
+        b: StreamItem,
+    ): Boolean {
+        if (a.type != b.type) return false
+        fun tokens(raw: String): Set<String> =
+            personKey(raw).split(' ')
+                .filter { it.length >= 3 }.toSet()
+        val castOverlap = tokens(a.cast)
+            .intersect(tokens(b.cast)).isNotEmpty()
+        val directorOverlap = tokens(a.director)
+            .intersect(tokens(b.director)).isNotEmpty()
+        if (castOverlap || directorOverlap) return true
+        val genreA = tokens(a.genre)
+        val genreB = tokens(b.genre)
+        val genreOverlap = genreA.intersect(genreB).isNotEmpty()
+        val ratingA = knownRating(a)
+        val ratingB = knownRating(b)
+        // Rings copies: genre strings differ in formatting /
+        // order and poster URLs differ by host, but genre
+        // overlap + identical known rating identify one show.
+        // Remakes keep separate when ratings differ.
+        return genreOverlap && ratingA > 0.0 &&
+            kotlin.math.abs(ratingA - ratingB) < 0.05
+    }
+
     /**
      * See All identity: one visible card per title. The general
      * dedupe deliberately keeps language/dub variants and remakes
@@ -226,13 +252,41 @@ object CatalogQuery {
      * copies differ only by those hidden fields. Compatible years
      * collapse, different known years (remakes) stay separate.
      */
+    /**
+     * Visible-card title identity: [titleKey] plus provider
+     * variant words removed (Arabic dub/sub/family/version
+     * tags), so copies that paint the same card title share
+     * one key even when hidden suffixes differ.
+     */
+    fun visibleTitleKey(raw: String): String {
+        val variantWords = setOf(
+            "dubbed", "dub", "subbed", "subtitled", "subtitle",
+            "subtitles", "sub", "multi", "arabic", "english",
+            "family", "version", "versions",
+            "مدبلج", "دبلجه", "مترجم", "ترجمه", "نسخه",
+            "عائليه", "عائلية", "بالانجليزيه", "بالإنجليزية",
+            "بالعربيه", "بالعربية",
+            // personKey transliterates Arabic variant tags.
+            "mdblj", "mtrjm", "nskhh", "aaylyh", "balanglyzyh",
+            "balerbyh", "dbljh", "trjmh",
+        )
+        return titleKey(raw).split(' ')
+            .filter { it.isNotBlank() && it !in variantWords }
+            .joinToString(" ")
+            .ifBlank { titleKey(raw) }
+    }
+
     fun dedupeSeeAll(items: List<StreamItem>): List<StreamItem> {
         val kept = ArrayList<StreamItem>(items.size)
         val keptYears = ArrayList<Int?>(items.size)
         val indicesByTitle = HashMap<String, MutableList<Int>>()
+        val seenByTitle = items.groupBy {
+            "${it.type}|" +
+                visibleTitleKey(it.name).ifBlank { it.id }
+        }
         for (item in dedupeByTitle(items)) {
             val key = "${item.type}|" +
-                titleKey(item.name).ifBlank { item.id }
+                visibleTitleKey(item.name).ifBlank { item.id }
             val year = yearOf(item)
             val duplicate = indicesByTitle[key].orEmpty().any { i ->
                 val other = kept[i]
@@ -250,11 +304,17 @@ object CatalogQuery {
                     CanonicalId.sameTitle(other, item) == true ||
                     (item.icon.isNotBlank() &&
                         item.icon == other.icon) ||
-                    (item.type == ContentType.SERIES &&
-                        other.type == ContentType.SERIES &&
-                        item.genre.isNotBlank() &&
-                        item.genre == other.genre)
+                    sameVisibleEvidence(other, item) ||
+                    seenByTitle[key].orEmpty().any { seen ->
+                        (item.icon.isNotBlank() &&
+                            item.icon == seen.icon) ||
+                            sameVisibleEvidence(seen, item)
+                    }
             }
+            // Evidence from every copy in the group counts:
+            // dedupeByTitle may keep a bare copy (no genre /
+            // poster) over a rich one, and a later-season
+            // copy must still match the rich copy's evidence.
             if (!duplicate) {
                 indicesByTitle.getOrPut(key) { ArrayList() }
                     .add(kept.size)

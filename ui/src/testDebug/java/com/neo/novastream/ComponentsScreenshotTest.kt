@@ -3,7 +3,9 @@ package com.neo.novastream
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -28,6 +30,7 @@ import com.neo.novastream.ui.L10n
 import com.neo.novastream.ui.NovaStreamTheme
 import com.neo.novastream.ui.NovaChip
 import com.neo.novastream.ui.SeeAllButton
+import com.neo.novastream.ui.WindowAlignedAmbientBackdrop
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +76,37 @@ class ComponentsScreenshotTest {
                         NovaChip(label = "Series", selected = false) {}
                     }
                     SeeAllButton(onClick = {})
+                }
+            }
+        }
+        composeRule.onRoot().captureRoboImage()
+    }
+
+    @Test fun seeAllBackdropIsOpaqueOverHome() {
+        composeRule.setContent {
+            NovaStreamTheme(AppSettings(themeMode = ThemeMode.DARK)) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Home behind the overlay: bright red with
+                    // text that must not show through.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Red)
+                            .padding(16.dp),
+                    ) {
+                        androidx.compose.material3.Text(
+                            "HOME BEHIND SEE ALL",
+                            color = Color.White,
+                        )
+                    }
+                    WindowAlignedAmbientBackdrop(
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    androidx.compose.material3.Text(
+                        "Highly Rated 7.5+",
+                        color = Color.White,
+                        modifier = Modifier.padding(16.dp),
+                    )
                 }
             }
         }

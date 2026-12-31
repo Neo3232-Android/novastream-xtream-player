@@ -40,15 +40,19 @@ class V393DiagnosticsTest {
         assertFalse(AdultFilter.isAdult("The Lord of the Rings"))
     }
 
-    @Test fun seeAllReportsScrollingNoDuplicateBackdrop() {
+    @Test fun seeAllReportsScrollingOpaqueBackdrop() {
         val home = src(
             "src/main/java/com/neo/novastream/ui/HomeScreen.kt",
         )
         assertTrue(home.contains("ScrollGate.setSource(\"seeall\""))
         val seeAll = home.substringAfter("seeAll?.let")
-        assertFalse(
+        // v1.2.395: removing the backdrop made See All
+        // transparent over Home. Opaque window-aligned
+        // backdrop is required; screenshot golden proves
+        // Home does not show through.
+        assertTrue(
             seeAll.substringBefore("if (showCustomizeHome)")
-                .contains("AmbientBackdrop("),
+                .contains("WindowAlignedAmbientBackdrop("),
         )
     }
 

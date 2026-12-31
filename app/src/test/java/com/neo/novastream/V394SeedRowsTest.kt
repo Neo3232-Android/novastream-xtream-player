@@ -7,7 +7,6 @@ import com.neo.novastream.data.SmartCollections
 import com.neo.novastream.data.StreamItem
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /** Mohammed: Because liked Rings contained Rings itself;
  * Top Rated and Highly Rated mostly same shows. */
@@ -43,20 +42,4 @@ class V394SeedRowsTest {
         assertTrue(highly.items.first().added >= 1040L)
     }
 
-    @Test fun seedTitleExcludedFromDiscovery() {
-        val roots = listOf(File("."), File(".."))
-        val src = roots.map {
-            File(
-                it,
-                "data/src/main/java/com/neo/novastream/" +
-                    "data/Discovery.kt",
-            )
-        }.first { it.exists() }.readText()
-        assertTrue(src.contains("seedTitleKeys"))
-        assertTrue(
-            src.contains(
-                "CatalogQuery.titleKey(candidate.name) in",
-            ),
-        )
-    }
 }

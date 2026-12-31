@@ -1812,13 +1812,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     .removePrefix("Because you liked ")
                     .removePrefix("Because you watched ")
                 val seedKey = if (seedName != row.title) {
-                    CatalogQuery.titleKey(seedName)
+                    CatalogQuery.visibleTitleKey(seedName)
                 } else {
                     ""
                 }
                 clean(row.items).filter {
                     seedKey.isBlank() ||
-                        CatalogQuery.titleKey(it.item.name) !=
+                        CatalogQuery.visibleTitleKey(it.item.name) !=
                             seedKey
                 }.takeIf { it.size >= 3 }
                     ?.let { row.title to it }

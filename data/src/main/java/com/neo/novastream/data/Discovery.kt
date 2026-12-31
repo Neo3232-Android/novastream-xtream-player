@@ -258,6 +258,13 @@ object Discovery {
         val effectiveExcludeKeys = excludeKeys +
             budgetedPositive.map { it.itemKey }
                 .filter { it.isNotBlank() }
+        // Actual Home path seed exclusion: exact itemKey
+        // only removed the seed copy; provider copies of
+        // Rings scored highest and filled Because-you-liked.
+        // Exclude every candidate with a seed visible title.
+        val seedVisibleKeys = budgetedPositive.map {
+            "${it.type}|${CatalogQuery.visibleTitleKey(it.name)}"
+        }.filter { !it.endsWith("|") }.toSet()
         val genreWeight = HashMap<String, Double>()
         val castWeight = HashMap<String, Double>()
         val directorWeight = HashMap<String, Double>()
@@ -383,6 +390,10 @@ object Discovery {
             candidateTap?.invoke(candidate)
             val key = Taste.itemKey(candidate)
             if (key in effectiveExcludeKeys) continue
+            if ("${candidate.type}|" +
+                CatalogQuery.visibleTitleKey(candidate.name) in
+                seedVisibleKeys
+            ) continue
             if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) continue
             val candGenres = genreKeys(candidate.genre)
             var genreScore = 0.0
@@ -663,7 +674,17 @@ object Discovery {
                 it.key.startsWith("Because you") && it.value.size >= 4
             }
             .sortedByDescending { it.value.size }.take(1)
-            .forEach { rows += it.key to it.value.take(18) }
+            .forEach { entry ->
+                val seedName = entry.key
+                    .removePrefix("Because you liked ")
+                    .removePrefix("Because you watched ")
+                val seedKey =
+                    CatalogQuery.visibleTitleKey(seedName)
+                rows += entry.key to entry.value.filter {
+                    CatalogQuery.visibleTitleKey(it.item.name) !=
+                        seedKey
+                }.take(18)
+            }
         fun personRow(
             titlePrefix: String,
             buckets: List<Pair<String, Bucket>>,
@@ -1074,7 +1095,7 @@ object Discovery {
         // Exclude every candidate whose normalized title
         // matches any seed title, app-wide in discovery.
         val seedTitleKeys = budgeted
-            .map { CatalogQuery.titleKey(it.name) }
+            .map { CatalogQuery.visibleTitleKey(it.name) }
             .filter { it.isNotBlank() }.toSet()
 
         // ---- franchise row source (precomputed wins) ----
@@ -1101,7 +1122,7 @@ object Discovery {
                     .filter { item ->
                         item.type != ContentType.LIVE &&
                             Taste.itemKey(item) !in seedExcludeKeys &&
-                            CatalogQuery.titleKey(item.name) !in
+                            CatalogQuery.visibleTitleKey(item.name) !in
                                 seedTitleKeys &&
                             !Taste.isExcluded(item, tasteByKey) &&
                             Visibility.isVisible(
@@ -1382,7 +1403,7 @@ object Discovery {
             }
             if (candidate.type == ContentType.LIVE) continue
             if (Taste.itemKey(candidate) in seedExcludeKeys) continue
-            if (CatalogQuery.titleKey(candidate.name) in
+            if (CatalogQuery.visibleTitleKey(candidate.name) in
                 seedTitleKeys
             ) continue
             if (Taste.isExcluded(candidate, tasteByKey)) continue

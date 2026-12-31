@@ -2062,16 +2062,29 @@ fun HomeScreen(
         // One card per title identity: provider copies of
         // the same film/series (quality/language variants
         // that reached the row) must not repeat in See All.
-        val items = remember(rawItems) {
-            CatalogQuery.dedupeSeeAll(rawItems)
+        val items = remember(title, rawItems) {
+            val seedName = title
+                .removePrefix("Because you liked ")
+                .removePrefix("Because you watched ")
+            val seedKey = if (seedName != title) {
+                CatalogQuery.visibleTitleKey(seedName)
+            } else {
+                ""
+            }
+            CatalogQuery.dedupeSeeAll(rawItems).filter {
+                seedKey.isBlank() ||
+                    CatalogQuery.visibleTitleKey(it.name) != seedKey
+            }
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            // No second backdrop here (v1.2.393): the root
-            // AmbientBackdrop already fills the whole window
-            // behind this overlay. Painting it again doubled
-            // full-screen GPU overdraw in See All and its
-            // cropped copy left the horizontal seam Mohammed
-            // saw; the root artwork now shows through aligned.
+            // Opaque See All surface (v1.2.395): v1.2.393
+            // removed this backdrop to save overdraw, which
+            // made See All transparent and Home cards showed
+            // through overlapping (Mohammed screenshots).
+            // Window-aligned Nebula: opaque, no seam line.
+            WindowAlignedAmbientBackdrop(
+                modifier = Modifier.fillMaxSize(),
+            )
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier

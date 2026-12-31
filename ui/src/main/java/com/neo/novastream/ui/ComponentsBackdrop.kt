@@ -46,6 +46,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -533,6 +539,44 @@ fun AmbientBackdrop(modifier: Modifier = Modifier, animated: Boolean = true) {
                 },
             )
         }
+    }
+}
+
+/**
+ * Opaque overlay backdrop aligned to the window origin.
+ * Overlay screens inside Scaffold padding must paint this
+ * over the content behind them; relying on the root
+ * backdrop makes the overlay transparent. Measuring at
+ * exact window size and offsetting by the overlay origin
+ * keeps the Nebula crop aligned with the root, so there
+ * is no horizontal seam at the Scaffold boundary.
+ */
+@Composable
+fun WindowAlignedAmbientBackdrop(
+    modifier: Modifier = Modifier,
+) {
+    var origin by remember { mutableStateOf(IntOffset.Zero) }
+    val windowSize = LocalWindowInfo.current.containerSize
+    Box(
+        modifier = modifier.onGloballyPositioned {
+            origin = IntOffset(
+                it.positionInWindow().x.toInt(),
+                it.positionInWindow().y.toInt(),
+            )
+        },
+    ) {
+        AmbientBackdrop(
+            modifier = Modifier.layout { measurable, constraints ->
+                val width = maxOf(windowSize.width, constraints.maxWidth)
+                val height = maxOf(windowSize.height, constraints.maxHeight)
+                val placeable = measurable.measure(
+                    Constraints.fixed(width, height),
+                )
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    placeable.place(-origin.x, -origin.y)
+                }
+            },
+        )
     }
 }
 

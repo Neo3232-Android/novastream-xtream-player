@@ -333,6 +333,15 @@ object CanonicalId {
         ) {
             return null
         }
-        return a.type == b.type && a.canonicalId == b.canonicalId
+        if (a.type != b.type) return false
+        if (a.canonicalId == b.canonicalId) return true
+        // Different namespaces (tmdb:tv:84773 vs
+        // imdb:tt7631058) can name the SAME title; they are
+        // incomparable, not proof of a remake. Returning
+        // false here kept duplicate Rings cards in See All
+        // even though title/genre/poster matched.
+        val namespaceA = a.canonicalId.substringBefore(':')
+        val namespaceB = b.canonicalId.substringBefore(':')
+        return if (namespaceA == namespaceB) false else null
     }
 }
