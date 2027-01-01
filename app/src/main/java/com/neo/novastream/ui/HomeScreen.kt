@@ -2530,6 +2530,7 @@ internal fun WatchTogetherJoinDialog(
     onPlay: (PlayRequest) -> Unit,
 ) {
     var code by remember { mutableStateOf("") }
+    var hostFingerprint by remember { mutableStateOf("") }
     var joined by remember { mutableStateOf(false) }
     var resolving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -2593,15 +2594,21 @@ internal fun WatchTogetherJoinDialog(
                         onClick = {
                             val pasted =
                                 clipboard.getText()?.text.orEmpty()
-                            code = WatchTogether
-                                .parseInvite(pasted)
+                            val invite = WatchTogether
+                                .parseInviteDetails(pasted)
+                            code = invite?.code
                                 ?: pasted.trim().uppercase()
+                            hostFingerprint =
+                                invite?.hostFingerprint.orEmpty()
                         },
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = code,
-                        onValueChange = { code = it.uppercase() },
+                        onValueChange = {
+                            code = it.uppercase()
+                            hostFingerprint = ""
+                        },
                         label = { Text(stringResource(R.string.room_code)) },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
@@ -2629,6 +2636,8 @@ internal fun WatchTogetherJoinDialog(
                                 isHost = false,
                                 memberName = state.activeViewer?.name
                                     ?: state.activeProfile?.name ?: "Guest",
+                                expectedHostFingerprint =
+                                    hostFingerprint,
                             )
                         },
                     )

@@ -49,6 +49,9 @@ object WatchTogetherSession {
         // A pre-hardening 8-char code was rejected (legacy
         // drop); UI shows the old-version message.
         val legacyRoomCode: Boolean = false,
+        // Host chain started from the invite fingerprint
+        // (or we are host). False = bare-code first-claim.
+        val hostVerified: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -90,6 +93,21 @@ object WatchTogetherSession {
     private val bufferingSinceByMember = HashMap<String, Long>()
     private val lastSeenByMember = HashMap<String, Long>()
     private var hostMemberId: String? = null
+    private var expectedHostFingerprint: String = ""
+    private var electionJob: kotlinx.coroutines.Job? = null
+
+    /** Fingerprint guests pin from our invite link. */
+    fun ownHostFingerprint(): String =
+        WatchTogether.hostFingerprint(
+            WatchTogether.senderKeyOf(signingKeyPair),
+        )
+
+    /** Fingerprint to put in a share invite for the current
+     *  room: ours as host, the expected host's as guest. */
+    fun inviteHostFingerprint(): String = synchronized(lock) {
+        if (ownIsHost) ownHostFingerprint()
+        else expectedHostFingerprint
+    }
     private var memberExpiryJob: kotlinx.coroutines.Job? = null
     // Audit2 #32: stamp+enqueue atomically to one FIFO thread
     // so wire order always matches seq order.
@@ -175,8 +193,8 @@ object WatchTogetherSession {
                     val buffering =
                         _state.value.bufferingMembers - expired.toSet()
                     if (hostExpired && roomGuard != null) {
-                        val elected =
-                            roomGuard.electSuccessor(members.keys)
+                        val elected = roomGuard
+                            .electSuccessorAmongKnown(members.keys)
                         if (elected == memberId) {
                             promoted = true
                             ownIsHost = true
@@ -210,12 +228,73 @@ object WatchTogetherSession {
                         },
                     )
                     syncBufferingSinceLocked()
+                    // Announce the new term so guests who
+                    // expired/elected differently converge
+                    // on this host instead of splitting.
+                    if (promoted) sendHello()
                 }
             }
         }
     }
 
-    fun start(code: String, isHost: Boolean, memberName: String) {
+    /**
+     * Host left without (yet) a handover reaching us:
+     * wait a grace window for the signed handover before
+     * electing, so message ordering across the two
+     * transports cannot split the room into a handover
+     * host and an elected host (v1.2.399). Lock held.
+     */
+    private fun scheduleElectionLocked(departedHostId: String) {
+        electionJob?.cancel()
+        electionJob = sessionScope.launch {
+            delay(ELECTION_GRACE_MS)
+            synchronized(lock) {
+                val roomGuard = guard ?: return@synchronized
+                if (client == null || ownIsHost ||
+                    hostMemberId != departedHostId
+                ) {
+                    return@synchronized
+                }
+                val remaining =
+                    (_state.value.members.keys - departedHostId) +
+                        memberId
+                val elected =
+                    roomGuard.electSuccessorAmongKnown(remaining)
+                        ?: return@synchronized
+                val promoted = elected == memberId
+                if (promoted) {
+                    ownIsHost = true
+                    roomGuard.becomeHost()
+                    hostMemberId = memberId
+                    clockPingJob?.cancel()
+                } else {
+                    roomGuard.repinHost(elected)
+                    hostMemberId = elected
+                }
+                clockEstimator.clear()
+                outstandingPings.clear()
+                _state.value = _state.value.copy(
+                    isHost = promoted,
+                    status = if (promoted) {
+                        "You are now the host"
+                    } else {
+                        "Host changed"
+                    },
+                    clockSamples = 0,
+                    hostBuffering = false,
+                )
+                if (promoted) sendHello()
+            }
+            ensureClockPingLoop()
+        }
+    }
+
+    fun start(
+        code: String,
+        isHost: Boolean,
+        memberName: String,
+        expectedHostFingerprint: String = "",
+    ) {
         synchronized(lock) {
             stopLocked()
             if (!WatchTogether.isJoinableRoomCode(code)) {
@@ -238,13 +317,25 @@ object WatchTogetherSession {
             ownMemberName = WatchTogether.cleanText(
                 memberName, WatchTogether.MAX_MEMBER_NAME_CHARS,
             )
+            this.expectedHostFingerprint =
+                if (WatchTogether.isHostFingerprint(
+                        expectedHostFingerprint,
+                    )
+                ) {
+                    expectedHostFingerprint
+                } else {
+                    ""
+                }
             guard = WatchTogetherRoomGuard(
                 selfIsHost = isHost,
                 selfMemberId = memberId,
                 roomCode = code,
+                expectedHostFingerprint =
+                    this.expectedHostFingerprint,
             )
             _state.value = State(
                 code = code.trim(), isHost = isHost,
+                hostVerified = isHost,
                 status = "Connecting…",
                 members = mapOf(
                     memberId to ownMemberName.ifBlank {
@@ -425,6 +516,7 @@ object WatchTogetherSession {
 
     private fun onRemoteMessage(raw: WatchTogether.Message) {
         var replyHello = false
+        var acceptedHostChanged = false
         var pongToSend: WatchTogether.Message? = null
         val receivedAtMs = System.currentTimeMillis()
         synchronized(lock) {
@@ -433,6 +525,7 @@ object WatchTogetherSession {
             // caps all live in the guard; only accepted, normalized
             // messages may touch session state.
             val accepted = roomGuard.accept(raw) ?: return
+            acceptedHostChanged = accepted.hostChanged
             val message = accepted.message
             if (message.kind == "leave") {
                 roomGuard.forget(message.memberId)
@@ -450,6 +543,16 @@ object WatchTogetherSession {
                 message.successorMemberId.isNotBlank()
             ) {
                 hostMemberId = message.successorMemberId
+                electionJob?.cancel()
+            }
+            if (accepted.hostChanged) {
+                // Elected successor converged the room; if we
+                // were the losing host, step down and follow.
+                electionJob?.cancel()
+                ownIsHost = false
+                hostMemberId = message.memberId
+                clockEstimator.clear()
+                outstandingPings.clear()
             }
             val current = _state.value
             fun withMember(
@@ -549,6 +652,26 @@ object WatchTogetherSession {
                     members = withMember(current.members),
                     hostIdentity = message.identity
                         ?: current.hostIdentity,
+                    isHost = if (accepted.hostChanged) {
+                        false
+                    } else {
+                        current.isHost
+                    },
+                    status = if (accepted.hostChanged) {
+                        "Host changed"
+                    } else {
+                        current.status
+                    },
+                    clockSamples = if (accepted.hostChanged) {
+                        0
+                    } else {
+                        current.clockSamples
+                    },
+                    hostBuffering = if (accepted.hostChanged) {
+                        false
+                    } else {
+                        current.hostBuffering
+                    },
                 )
                 "state" -> {
                     // Host buffering rides every state: add or
@@ -690,37 +813,19 @@ object WatchTogetherSession {
                 "leave" -> {
                     val buffering =
                         current.bufferingMembers - message.memberId
-                    // Host left without handover: deterministic
-                    // election among remaining known members.
+                    // Host left: grace window for a handover
+                    // still in flight, then deterministic
+                    // election among pinned members only.
                     val wasHost = message.isHost && !ownIsHost
-                    val remaining = (current.members - message.memberId).keys
-                    val elected = if (wasHost) {
-                        roomGuard.electSuccessor(remaining)
-                    } else {
-                        null
-                    }
-                    val promoted = elected == memberId
-                    if (promoted) {
-                        ownIsHost = true
-                        roomGuard.becomeHost()
-                        clockPingJob?.cancel()
-                        clockEstimator.clear()
-                        outstandingPings.clear()
-                    } else if (elected != null) {
-                        roomGuard.repinHost(elected)
-                        // New host, new clock: resample from
-                        // scratch instead of trusting the old
-                        // host's offset.
-                        clockEstimator.clear()
-                        outstandingPings.clear()
+                    if (wasHost) {
+                        scheduleElectionLocked(message.memberId)
                     }
                     current.copy(
                         members = current.members - message.memberId,
                         bufferingMembers = buffering,
                         roomPausedForBuffering = buffering.isNotEmpty(),
-                        isHost = promoted || current.isHost,
-                        status = if (promoted) {
-                            "You are now the host"
+                        status = if (wasHost) {
+                            "Host left — choosing a new host…"
                         } else {
                             current.status
                         },
@@ -748,6 +853,9 @@ object WatchTogetherSession {
             // Per-member timeout (audit2 #31): only newly
             // buffering members start a clock; routine host
             // state does not re-arm existing ones.
+            _state.value = _state.value.copy(
+                hostVerified = roomGuard.hostChainVerified,
+            )
             syncBufferingSinceLocked()
             replyHello =
                 (ownIsHost && message.kind == "hello" &&
@@ -757,6 +865,7 @@ object WatchTogetherSession {
                         message.kind == "leave"))
         }
         if (replyHello) sendHello()
+        if (acceptedHostChanged) ensureClockPingLoop()
         pongToSend?.let { send(it) }
     }
 
@@ -790,6 +899,17 @@ object WatchTogetherSession {
                 playing = message.playing &&
                     !(ownIsHost && message.kind == "state" &&
                         localBuffering),
+                // Term only on hello/handover and only after
+                // an election (term 1 stays off the wire so
+                // old clients still verify the original host).
+                hostTerm = when {
+                    message.kind == "handover" && ownIsHost ->
+                        (guard?.currentHostTerm ?: 1L) + 1L
+                    message.kind == "hello" && ownIsHost &&
+                        (guard?.currentHostTerm ?: 1L) > 1L ->
+                        guard?.currentHostTerm ?: 0L
+                    else -> 0L
+                },
             )
             }
             val target = client
@@ -884,9 +1004,10 @@ object WatchTogetherSession {
         if (client != null) {
             runCatching {
                 if (ownIsHost) {
-                    val successor = guard?.electSuccessor(
-                        _state.value.members.keys - memberId,
-                    )
+                    val successor = guard
+                        ?.electSuccessorAmongKnown(
+                            _state.value.members.keys - memberId,
+                        )
                     if (successor != null) {
                         send(
                             WatchTogether.Message(
@@ -918,6 +1039,9 @@ object WatchTogetherSession {
             }
         }
         guard = null
+        electionJob?.cancel()
+        electionJob = null
+        expectedHostFingerprint = ""
         ownIsHost = false
         ownMemberName = ""
         clockPingJob?.cancel()
@@ -936,4 +1060,7 @@ object WatchTogetherSession {
     }
 
     val active: Boolean get() = client != null && _state.value.code.isNotBlank()
+
+    /** Handover grace before a host-leave election. */
+    const val ELECTION_GRACE_MS = 3_000L
 }

@@ -67,7 +67,20 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
                 memberName = "Host",
                 isHost = true,
                 identity = wtIdentity,
-                positionMs = refs.player.currentPosition.coerceAtLeast(0L),
+                // positionMs = position AT executeAt: a host
+                // paused for buffering resumes from here in
+                // 1.5s; a playing host will be 1.5s further.
+                // (v1.2.399: guests landed 1.5s ahead of a
+                // buffering-paused host.)
+                positionMs = if (scheduledResume) {
+                    WatchTogether.scheduledResumePositionMs(
+                        refs.player.currentPosition,
+                        refs.player.isPlaying,
+                        1_500L,
+                    )
+                } else {
+                    refs.player.currentPosition.coerceAtLeast(0L)
+                },
                 playing = refs.player.isPlaying || scheduledResume,
                 executeAtHostMs = if (scheduledResume) now + 1_500L else now,
                 scheduledPauseAtHostMs =
@@ -112,8 +125,13 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
     var wtAcceptedOffsetMs by remember(refs.request.url) {
         mutableLongStateOf(0L)
     }
-    var wtSwitchAttempted by remember {
-        mutableStateOf<Set<String>>(emptySet())
+    var wtSwitchAttempts by remember {
+        mutableStateOf<Map<String, WatchTogether.SwitchAttempt>>(
+            emptyMap(),
+        )
+    }
+    var wtLastResumeAt by remember(refs.request.url) {
+        mutableLongStateOf(0L)
     }
     LaunchedEffect(refs.wtSession.lastHostState?.seq) {
         val host = refs.wtSession.lastHostState ?: return@LaunchedEffect
@@ -139,13 +157,13 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
             WatchTogether.guestSwitchDecision(
                 guest = wtIdentity,
                 host = host.identity,
-                attemptedIdentityKeys = wtSwitchAttempted,
+                attempts = wtSwitchAttempts,
+                nowMs = nowLocal,
             )
         ) {
             WatchTogether.GuestSwitch.SWITCH -> {
                 val identity = host.identity ?: return@LaunchedEffect
                 val key = WatchTogether.identityKey(identity)
-                wtSwitchAttempted = wtSwitchAttempted + key
                 refs.gestureHint = "Host moved — switching to match…"
                 refs.player.pause()
                 val switched = runCatching {
@@ -164,8 +182,27 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
                 ) {
                     refs.onPlayRequest(switched)
                 } else if (switched == null) {
+                    // Record only real failures (a stale switch
+                    // superseded by a newer host move must not
+                    // burn the identity); retry is bounded and
+                    // spaced in guestSwitchDecision.
+                    val prev = wtSwitchAttempts[key]
+                    wtSwitchAttempts = wtSwitchAttempts + (
+                        key to WatchTogether.SwitchAttempt(
+                            failures = (prev?.failures ?: 0) + 1,
+                            lastFailureAtMs =
+                                System.currentTimeMillis(),
+                        )
+                        )
                     refs.gestureHint = "Host moved to another title/episode " +
-                        "that couldn't be matched safely in your catalog"
+                        "that couldn't be matched safely in your catalog" +
+                        if ((prev?.failures ?: 0) + 1 <
+                            WatchTogether.SWITCH_MAX_FAILURES
+                        ) {
+                            " — retrying shortly"
+                        } else {
+                            ""
+                        }
                 }
                 return@LaunchedEffect
             }
@@ -199,6 +236,14 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
                 guestPlaying = refs.player.isPlaying,
                 hostPositionMs = adjustedHostPosition,
                 hostPlaying = host.playing,
+                guestBuffering = refs.isBuffering,
+                roomPausedForBuffering =
+                    refs.wtSession.roomPausedForBuffering,
+                msSinceResume = if (wtLastResumeAt > 0L) {
+                    System.currentTimeMillis() - wtLastResumeAt
+                } else {
+                    Long.MAX_VALUE
+                },
             )
         ) {
             WatchTogether.SyncAction.PAUSE -> refs.player.pause()
@@ -223,6 +268,7 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
                 }
             }
             WatchTogether.SyncAction.SCHEDULED_RESUME -> {
+                wtLastResumeAt = System.currentTimeMillis()
                 // Pre-buffer paused at the future host position, then
                 // start together at the scheduled moment.
                 refs.player.pause()
@@ -286,22 +332,43 @@ fun PlayerWatchTogetherSync(refs: PlayerRefs) {
         // playWhenReady, not isPlaying: a buffering host is
         // not "playing" yet must still pause the room and
         // scheduled-resume it; an intentionally paused host
-        // (playWhenReady false) is never force-resumed when a
-        // member finishes buffering.
-        if (refs.wtSession.roomPausedForBuffering &&
-            refs.player.playWhenReady
+        // (playWhenReady false, never armed) is never
+        // force-resumed. Armed survives a member
+        // rebuffering inside the 1.5s resume window
+        // (v1.2.399: clearing it before the delay left the
+        // room paused forever).
+        when (
+            WatchTogether.hostBufferAction(
+                roomPausedForBuffering =
+                    refs.wtSession.roomPausedForBuffering,
+                playWhenReady = refs.player.playWhenReady,
+                armed = wtHostPausedForBuffer,
+            )
         ) {
-            wtHostPausedForBuffer = true
-            refs.player.pause()
-            refs.gestureHint = "Watch Together: paused, a member is buffering"
-            wtBroadcastState()
-        } else if (!refs.wtSession.roomPausedForBuffering &&
-            wtHostPausedForBuffer
-        ) {
-            wtHostPausedForBuffer = false
-            wtBroadcastState(scheduledResume = true)
-            delay(1_500)
-            refs.player.play()
+            WatchTogether.HostBufferAction.PAUSE_ROOM -> {
+                wtHostPausedForBuffer = true
+                refs.player.pause()
+                refs.gestureHint =
+                    "Watch Together: paused, a member is buffering"
+                wtBroadcastState()
+            }
+            WatchTogether.HostBufferAction.STAY_ARMED ->
+                wtBroadcastState()
+            WatchTogether.HostBufferAction.SCHEDULE_RESUME -> {
+                wtBroadcastState(scheduledResume = true)
+                delay(1_500)
+                // Re-check after the delay: a rebuffer during
+                // the window cancels this effect and the
+                // STAY_ARMED branch keeps the resume owed.
+                if (!WatchTogetherSession.state.value
+                        .roomPausedForBuffering &&
+                    wtHostPausedForBuffer
+                ) {
+                    wtHostPausedForBuffer = false
+                    refs.player.play()
+                }
+            }
+            WatchTogether.HostBufferAction.NONE -> Unit
         }
     }
 }
@@ -324,6 +391,8 @@ fun PlayerWatchTogetherSheetHost(refs: PlayerRefs) {
                     AnnotatedString(
                         WatchTogether.inviteText(
                             code, refs.request.title,
+                            WatchTogetherSession
+                                .inviteHostFingerprint(),
                         ),
                     ),
                 )

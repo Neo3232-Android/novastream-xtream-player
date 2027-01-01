@@ -87,6 +87,7 @@ fun WatchTogetherSheet(
 ) {
     val session by WatchTogetherSession.state.collectAsStateWithLifecycle()
     var joinCode by remember { mutableStateOf("") }
+    var joinHostFingerprint by remember { mutableStateOf("") }
     var chatText by remember { mutableStateOf("") }
     var copied by remember(session.code) { mutableStateOf(false) }
     // Scheduled pause chosen before the room exists; applied
@@ -212,14 +213,23 @@ fun WatchTogetherSheet(
                 Spacer(Modifier.height(18.dp))
                 WtDarkButton(L10n.t("Paste code"), enabled = true) {
                     val pasted = clipboard.getText()?.text.orEmpty()
-                    WatchTogether.parseInvite(pasted)?.let {
-                        joinCode = it
-                    } ?: run { joinCode = pasted.trim().uppercase() }
+                    WatchTogether.parseInviteDetails(pasted)?.let {
+                        joinCode = it.code
+                        joinHostFingerprint = it.hostFingerprint
+                    } ?: run {
+                        joinCode = pasted.trim().uppercase()
+                        joinHostFingerprint = ""
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = joinCode,
-                    onValueChange = { joinCode = it.uppercase() },
+                    onValueChange = {
+                        joinCode = it.uppercase()
+                        // Hand-edited code no longer carries
+                        // the invite's host fingerprint.
+                        joinHostFingerprint = ""
+                    },
                     placeholder = {
                         Text(L10n.t("Enter room code"),
                             modifier = Modifier.fillMaxWidth(),
@@ -265,6 +275,8 @@ fun WatchTogetherSheet(
                         code = joinCode.trim(),
                         isHost = false,
                         memberName = "Guest",
+                        expectedHostFingerprint =
+                            joinHostFingerprint,
                     )
                 }
                 Spacer(Modifier.height(18.dp))
@@ -411,6 +423,8 @@ fun WatchTogetherSheet(
                             WatchTogether.inviteText(
                                 session.code,
                                 session.hostIdentity?.title.orEmpty(),
+                                WatchTogetherSession
+                                    .inviteHostFingerprint(),
                             ),
                         )
                     }

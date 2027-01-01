@@ -989,21 +989,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * room; the guest streams from their own account.
      */
     fun joinWatchTogetherInvite(text: String): String? {
-        val code = WatchTogether.parseInvite(text) ?: return null
+        val invite = WatchTogether.parseInviteDetails(text)
+            ?: return null
         com.neo.novastream.data.WatchTogetherSession.start(
-            code = code,
+            code = invite.code,
             isHost = false,
             memberName = _state.value.activeViewer?.name
                 ?: _state.value.activeProfile?.name ?: "Guest",
+            expectedHostFingerprint = invite.hostFingerprint,
         )
-        return code
+        return invite.code
     }
 
     /** Shareable invite text for [code] (audit C share). */
     fun watchTogetherInviteText(
         code: String,
         title: String = "",
-    ): String = WatchTogether.inviteText(code, title)
+    ): String = WatchTogether.inviteText(
+        code, title,
+        com.neo.novastream.data.WatchTogetherSession
+            .inviteHostFingerprint(),
+    )
 
     // ---- Batch D: metered Data-saver gate ----
     private fun netSnapshot(): NetSnapshot =

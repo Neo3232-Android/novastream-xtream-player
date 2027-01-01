@@ -129,6 +129,56 @@
    "visible_result": "admitted/deferred/cancelled/bypassed/urgent + screen + multipliers shown",
    "failure_result": "bypass silent / counters missing",
    "behaviour_test": "bypassCounterAndDiagnosticsLine"
+  },
+  {
+   "id": "phase4-wt-host-fingerprint",
+   "user_action": "Join room from host invite link while another member claims host first",
+   "screen_path": "Home/player Watch Together join > player",
+   "code_entry": "WatchTogetherRoomGuard expectedHostFingerprint / parseInviteDetails",
+   "data_source": "invite link h= fingerprint",
+   "visible_result": "real host pinned, first-claim attacker dropped, hostVerified",
+   "failure_result": "attacker pinned as host",
+   "behaviour_test": "inviteFingerprintPinsRealHostNotFirstClaim"
+  },
+  {
+   "id": "phase4-wt-election-converge",
+   "user_action": "Host leaves / dies with brother in room",
+   "screen_path": "Player Watch Together",
+   "code_entry": "scheduleElectionLocked + guard hostTerm claim convergence",
+   "data_source": "handover / elected successor hello term>=2",
+   "visible_result": "one host after grace; split successors converge, loser steps down",
+   "failure_result": "two hosts, guests follow different play/pause",
+   "behaviour_test": "electionSplitConvergesOnOneHost"
+  },
+  {
+   "id": "phase4-wt-buffering-resume-position",
+   "user_action": "Guest buffers, then ready; room resumes",
+   "screen_path": "Player Watch Together",
+   "code_entry": "scheduledResumePositionMs + projectedHostPosition",
+   "data_source": "host paused position + executeAt",
+   "visible_result": "guest resumes at host position together (~0.5s), not 1.5s ahead",
+   "failure_result": "guest plays 1.5s ahead of host",
+   "behaviour_test": "bufferingResumeGuestNotAheadOfHost"
+  },
+  {
+   "id": "phase4-wt-buffering-no-seek-loop",
+   "user_action": "Guest rebuffers during resume",
+   "screen_path": "Player Watch Together",
+   "code_entry": "syncDecision buffering/grace + hostBufferAction armed",
+   "data_source": "bufferingMembers / roomPausedForBuffering",
+   "visible_result": "room holds paused, no seek loop, resume still fires when ready",
+   "failure_result": "pause/seek/play loop or room stuck paused",
+   "behaviour_test": "bufferingNeverSeekLoopsAndResumeStaysArmed"
+  },
+  {
+   "id": "phase4-wt-switch-retry",
+   "user_action": "Host moves episode, guest catalog match fails once",
+   "screen_path": "Player Watch Together guest",
+   "code_entry": "guestSwitchDecision attempts + PlayerWatchTogetherSync",
+   "data_source": "host identity + SwitchAttempt failures",
+   "visible_result": "spaced bounded retry switches when match appears; stops after 3",
+   "failure_result": "guest paused on wrong title forever after one failure",
+   "behaviour_test": "failedSwitchRetriesBoundedAndSpaced"
   }
  ],
  "bypass_allowlist": [

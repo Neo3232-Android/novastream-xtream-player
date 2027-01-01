@@ -115,6 +115,12 @@ object WatchTogether {
         val pingId: Long = 0L,
         val clientSentAtMs: Long = 0L,
         val hostReceivedAtMs: Long = 0L,
+        // Host term (v1.2.399 election split fix): 0 = the
+        // original host (term 1, omitted on the wire so old
+        // clients still verify); >=2 only on a post-election
+        // host hello / handover, so guests who elected a
+        // different successor can converge on one host.
+        val hostTerm: Long = 0L,
     )
 
     data class Candidate(val item: StreamItem, val score: Double)
@@ -199,12 +205,42 @@ object WatchTogether {
     fun formatCode(code: String): String =
         normalizeCode(code).chunked(4).joinToString("-")
 
-    /** Deep link a friend can tap/paste to join [code]. */
-    fun inviteLink(code: String): String =
-        "streamora://watch?code=" + formatCode(code)
+    /**
+     * Fingerprint of a host signing key (first 128 bits of
+     * SHA-256 of the Base64 X.509 key, hex). Carried in the
+     * invite link so a guest pins the REAL host instead of
+     * whoever claims host first in the room (v1.2.399
+     * first-claim fix). It identifies the host key only; it
+     * is not a credential and cannot sign anything.
+     */
+    fun hostFingerprint(senderKey: String): String {
+        if (senderKey.isBlank()) return ""
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(senderKey.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+            .take(32)
+    }
+
+    fun isHostFingerprint(text: String): Boolean =
+        text.length == 32 && text.all { it in "0123456789abcdef" }
+
+    /** Deep link a friend can tap/paste to join [code]. When
+     *  [hostFingerprint] is present the guest will only pin a
+     *  host whose signing key matches it. */
+    fun inviteLink(code: String, hostFingerprint: String = ""): String =
+        "streamora://watch?code=" + formatCode(code) +
+            if (isHostFingerprint(hostFingerprint)) {
+                "&h=" + hostFingerprint
+            } else {
+                ""
+            }
 
     /** Shareable invite text; [title] is display-only. */
-    fun inviteText(code: String, title: String = ""): String {
+    fun inviteText(
+        code: String,
+        title: String = "",
+        hostFingerprint: String = "",
+    ): String {
         val cleanTitle = cleanText(title, MAX_TITLE_CHARS)
         val what = if (cleanTitle.isBlank()) {
             "Watch together on Streamora"
@@ -212,7 +248,7 @@ object WatchTogether {
             "Watch \"$cleanTitle\" together on Streamora"
         }
         return what + "\nRoom code: " + formatCode(code) +
-            "\n" + inviteLink(code)
+            "\n" + inviteLink(code, hostFingerprint)
     }
 
     /**
@@ -220,7 +256,18 @@ object WatchTogether {
      * deep link, or a bare code. Returns the grouped code or
      * null; legacy 8-char codes never parse (legacy drop).
      */
-    fun parseInvite(text: String): String? {
+    data class Invite(
+        val code: String,
+        // "" when the invite carries no host fingerprint
+        // (bare code typed/pasted): guest then falls back to
+        // first-claim pinning and the room is unverified.
+        val hostFingerprint: String = "",
+    )
+
+    fun parseInvite(text: String): String? =
+        parseInviteDetails(text)?.code
+
+    fun parseInviteDetails(text: String): Invite? {
         if (text.length > 4_096) return null
         val fromParam = Regex(
             "[?&]code=([A-Za-z0-9-]+)",
@@ -232,8 +279,12 @@ object WatchTogether {
             ).find(text)?.value,
             Regex("[A-Za-z0-9]{12}").find(text)?.value,
         )
-        return candidates.firstOrNull { isJoinableRoomCode(it) }
-            ?.let { formatCode(it) }
+        val code = candidates.firstOrNull {
+            isJoinableRoomCode(it)
+        } ?: return null
+        val fingerprint = Regex("[?&]h=([0-9a-f]{32})")
+            .find(text)?.groupValues?.get(1).orEmpty()
+        return Invite(formatCode(code), fingerprint)
     }
 
     /**
@@ -409,6 +460,12 @@ object WatchTogether {
         }
         if (message.senderKey.length > 160 ||
             message.signature.length > 160
+        ) {
+            return false
+        }
+        if (message.hostTerm !in 0L..1_000_000L) return false
+        if (message.hostTerm > 0L &&
+            message.kind != "hello" && message.kind != "handover"
         ) {
             return false
         }
@@ -590,6 +647,13 @@ object WatchTogether {
             message.scheduledPauseAtHostMs.coerceIn(
                 sentAt, sentAt + MAX_SCHEDULED_PAUSE_MS,
             )
+        } else {
+            0L
+        },
+        hostTerm = if (message.kind == "hello" ||
+            message.kind == "handover"
+        ) {
+            message.hostTerm.coerceIn(0L, 1_000_000L)
         } else {
             0L
         },
@@ -787,22 +851,96 @@ object WatchTogether {
      * position the host will be at when the scheduled resume fires,
      * pre-buffers paused, then plays — no playback-speed changes ever.
      */
+    /** Drift budget: hard-seek only beyond ~0.5s. */
+    const val DRIFT_BUDGET_MS = 500L
+
+    /** After a buffering resume, small drift settles on its
+     *  own; only a large miss seeks inside this window, so
+     *  resume -> seek -> rebuffer -> pause cannot loop. */
+    const val RESUME_GRACE_MS = 4_000L
+    const val RESUME_GRACE_SEEK_MS = 2_000L
+
     fun syncDecision(
         guestPositionMs: Long,
         guestPlaying: Boolean,
         hostPositionMs: Long,
         hostPlaying: Boolean,
+        guestBuffering: Boolean = false,
+        roomPausedForBuffering: Boolean = false,
+        msSinceResume: Long = Long.MAX_VALUE,
     ): SyncAction {
+        // Buffering pause/seek loop fix (v1.2.399): while
+        // anyone buffers the guest only ever holds/pauses.
+        // Previously a host state that still said playing
+        // (sent before the host learned of the buffering)
+        // made a paused buffering guest SCHEDULED_RESUME —
+        // pause + seek + play every 2s state — which kept
+        // restarting its buffer. Resume comes only from the
+        // host's scheduled-resume state once the room is
+        // ready again.
+        if (guestBuffering || roomPausedForBuffering) {
+            return if (guestPlaying) {
+                SyncAction.PAUSE
+            } else {
+                SyncAction.NONE
+            }
+        }
         if (!hostPlaying) {
             return if (guestPlaying) SyncAction.PAUSE else SyncAction.NONE
         }
         val drift = kotlin.math.abs(guestPositionMs - hostPositionMs)
         return when {
             !guestPlaying -> SyncAction.SCHEDULED_RESUME
-            drift > 500L -> SyncAction.HARD_SEEK
+            drift > DRIFT_BUDGET_MS &&
+                (msSinceResume >= RESUME_GRACE_MS ||
+                    drift > RESUME_GRACE_SEEK_MS) ->
+                SyncAction.HARD_SEEK
             else -> SyncAction.NONE
         }
     }
+
+    enum class HostBufferAction {
+        NONE, PAUSE_ROOM, STAY_ARMED, SCHEDULE_RESUME,
+    }
+
+    /**
+     * Host side of pause-on-buffer (v1.2.399). [armed] means
+     * the host paused the room for buffering and owes it a
+     * scheduled resume. The old wiring cleared the flag
+     * before the 1.5s resume delay, so a member rebuffering
+     * inside that window (playWhenReady already false from
+     * the room pause) left the room paused forever. Armed
+     * now survives rebuffering until play is issued.
+     */
+    fun hostBufferAction(
+        roomPausedForBuffering: Boolean,
+        playWhenReady: Boolean,
+        armed: Boolean,
+    ): HostBufferAction = when {
+        roomPausedForBuffering && playWhenReady ->
+            HostBufferAction.PAUSE_ROOM
+        roomPausedForBuffering && armed ->
+            HostBufferAction.STAY_ARMED
+        !roomPausedForBuffering && armed ->
+            HostBufferAction.SCHEDULE_RESUME
+        else -> HostBufferAction.NONE
+    }
+
+    /**
+     * Position the host will be at [executeAtMs] for a
+     * scheduled resume broadcast now: a playing host keeps
+     * playing until execute, a host paused for buffering
+     * stays at its paused position until execute. State
+     * positionMs always means "position at executeAt", so
+     * guests neither land 1.5s ahead (paused host) nor
+     * behind (playing host).
+     */
+    fun scheduledResumePositionMs(
+        currentPositionMs: Long,
+        hostPlaying: Boolean,
+        delayMs: Long,
+    ): Long = currentPositionMs.coerceAtLeast(0L) +
+        if (hostPlaying) delayMs.coerceAtLeast(0L) else 0L
 
     /**
      * Stable identity of what the host is watching, for guest
@@ -845,24 +983,57 @@ object WatchTogether {
 
     enum class GuestSwitch { NONE, SWITCH, ALREADY_TRIED }
 
+    /** One failed switch attempt; retries are bounded and
+     *  spaced so a catalog that finishes loading (or a
+     *  transient resolve failure) can still match, without
+     *  re-resolving on every 2s host state. */
+    data class SwitchAttempt(
+        val failures: Int,
+        val lastFailureAtMs: Long,
+    )
+
+    const val SWITCH_MAX_FAILURES = 3
+    const val SWITCH_RETRY_MS = 20_000L
+
     /**
-     * Guest auto-switch decision for a host state. SWITCH only
-     * when the host is on a different title/episode and this exact
-     * identity has not been attempted yet (a failed/ambiguous
-     * match must not re-resolve every 2s; the guest is told once).
+     * Guest auto-switch decision for a host state. SWITCH
+     * when the host is on a different title/episode and
+     * this identity has not failed [SWITCH_MAX_FAILURES]
+     * times, with [SWITCH_RETRY_MS] between failures
+     * (v1.2.399: one transient failure used to burn the
+     * identity for the whole session, leaving the guest
+     * paused on the wrong title forever).
      */
     fun guestSwitchDecision(
         guest: Identity,
         host: Identity?,
-        attemptedIdentityKeys: Set<String>,
+        attempts: Map<String, SwitchAttempt>,
+        nowMs: Long,
     ): GuestSwitch {
         if (host == null || sameTitle(guest, host)) return GuestSwitch.NONE
-        return if (identityKey(host) in attemptedIdentityKeys) {
-            GuestSwitch.ALREADY_TRIED
-        } else {
+        val attempt = attempts[identityKey(host)]
+            ?: return GuestSwitch.SWITCH
+        return if (attempt.failures < SWITCH_MAX_FAILURES &&
+            nowMs - attempt.lastFailureAtMs >= SWITCH_RETRY_MS
+        ) {
             GuestSwitch.SWITCH
+        } else {
+            GuestSwitch.ALREADY_TRIED
         }
     }
+
+    /** Legacy set form: an attempted identity never retries. */
+    fun guestSwitchDecision(
+        guest: Identity,
+        host: Identity?,
+        attemptedIdentityKeys: Set<String>,
+    ): GuestSwitch = guestSwitchDecision(
+        guest, host,
+        attemptedIdentityKeys.associateWith {
+            SwitchAttempt(SWITCH_MAX_FAILURES, 0L)
+        },
+        nowMs = Long.MAX_VALUE / 2,
+    )
 
     /**
      * Where the host will be at [nowLocalMs], given its state was
@@ -879,7 +1050,12 @@ object WatchTogether {
         nowLocalMs: Long,
     ): Long {
         if (!hostPlaying) return hostPositionMs.coerceAtLeast(0L)
-        val elapsed = (nowLocalMs - executeAtLocalMs).coerceIn(0L, 5_000L)
+        // positionMs is the position AT executeAt: before a
+        // scheduled resume fires the host is still behind it
+        // (v1.2.399 — clamping elapsed at 0 made every guest
+        // read the host 1.5s ahead and seek there).
+        val elapsed = (nowLocalMs - executeAtLocalMs)
+            .coerceIn(-5_000L, 5_000L)
         return (hostPositionMs + elapsed).coerceAtLeast(0L)
     }
 

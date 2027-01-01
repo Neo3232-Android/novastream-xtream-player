@@ -63,11 +63,22 @@ class WatchTogetherRoomGuard(
     private val selfMemberId: String,
     private val roomCode: String,
     private val maxMembers: Int = WatchTogether.MAX_MEMBERS,
+    // Host key fingerprint from the invite link (v1.2.399).
+    // When present, only that key may establish as host —
+    // first-claim by anyone else in the room is dropped.
+    // Empty (bare code typed in) keeps legacy first-claim
+    // pinning, reported unverified via [hostChainVerified].
+    private val expectedHostFingerprint: String = "",
 ) {
     data class Accepted(
         val message: WatchTogether.Message,
         val isNewMember: Boolean,
         val establishedHost: Boolean,
+        // A post-election host claim converged this room on
+        // a (possibly different) host; session must resync
+        // role/clock. [steppedDown] = we were host and lost.
+        val hostChanged: Boolean = false,
+        val steppedDown: Boolean = false,
     )
 
     private enum class Role { UNKNOWN, GUEST, HOST }
@@ -85,13 +96,49 @@ class WatchTogetherRoomGuard(
     var selfIsHost: Boolean = selfIsHost
         private set
 
+    // Election term: 1 = original host. Every handover /
+    // election bumps it, so two guests who elected
+    // different successors (split) converge: the higher
+    // term wins, same term breaks by election hash.
+    var currentHostTerm: Long = 1L
+        private set
+    private var lastHostMessageAtMs: Long = 0L
+    private var hostDeparted: Boolean = false
+
+    /** True when the pinned host chain started from the
+     *  invite fingerprint (or we are the host). Bare-code
+     *  first-claim rooms stay unverified. */
+    var hostChainVerified: Boolean = selfIsHost
+        private set
+
     /** Promote self after a signed handover / host-leave election. */
     @Synchronized
-    fun becomeHost() {
+    fun becomeHost(term: Long = currentHostTerm + 1L) {
         selfIsHost = true
         pinnedHostMemberId = selfMemberId
         roles[selfMemberId] = Role.HOST
+        currentHostTerm = maxOf(currentHostTerm, term)
+        hostDeparted = false
     }
+
+    private fun electionHash(id: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$roomCode|$id".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /** Members this device has actually pinned (signed) —
+     *  the only safe election pool. Electing from the UI
+     *  member map could name someone another guest never
+     *  pinned, splitting the room (v1.2.399). */
+    @Synchronized
+    fun knownMemberIds(): Set<String> = pins.keys + selfMemberId
+
+    @Synchronized
+    fun electSuccessorAmongKnown(
+        candidates: Collection<String>,
+    ): String? = electSuccessor(
+        candidates.filter { it == selfMemberId || it in pins },
+    )
 
     /** Deterministic successor (audit1 #25 mitigation):
      *  smallest SHA-256(roomCode|candidate) — a self-chosen
@@ -99,11 +146,8 @@ class WatchTogetherRoomGuard(
      *  election; winning requires grinding against the room
      *  code. Full host-claim redesign is a protocol decision. */
     fun electSuccessor(candidates: Collection<String>): String? =
-        candidates.filter { it.isNotBlank() }.minByOrNull { id ->
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest("$roomCode|$id".toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
-        }
+        candidates.filter { it.isNotBlank() }
+            .minByOrNull { electionHash(it) }
 
     /** Re-pin host after handover/election (known signed guest). */
     @Synchronized
@@ -112,6 +156,8 @@ class WatchTogetherRoomGuard(
         if (pins[memberId].isNullOrEmpty()) return false
         pinnedHostMemberId = memberId
         roles[memberId] = Role.HOST
+        currentHostTerm += 1L
+        hostDeparted = false
         return true
     }
 
@@ -125,6 +171,10 @@ class WatchTogetherRoomGuard(
     @Synchronized
     fun forget(memberId: String) {
         if (memberId == pinnedHostMemberId) {
+            // Pin retained (nobody re-claims as the old host)
+            // but the room may now accept an elected
+            // successor's higher-term claim.
+            hostDeparted = true
             limiters.remove(memberId)
             return
         }
@@ -187,7 +237,47 @@ class WatchTogetherRoomGuard(
         val hostClaim = raw.isHost &&
             (raw.kind == "hello" || raw.kind == "state")
         var establishingHost = false
-        if (selfIsHost) {
+        var hostChanged = false
+        var steppedDown = false
+        // Post-election host claim (v1.2.399 split fix): a
+        // known pinned guest elected elsewhere announces
+        // itself with a higher term (old host departed or
+        // silent >=15s — a live host cannot be deposed), or
+        // the same post-election term with a winning
+        // election hash (two successors elected in a split;
+        // the loser steps down). Without this, guests who
+        // elected differently dropped each other's host
+        // forever and the room stayed split.
+        val effectiveTerm = if (raw.hostTerm > 0L) {
+            raw.hostTerm
+        } else {
+            1L
+        }
+        val currentHostId = if (selfIsHost) {
+            selfMemberId
+        } else {
+            pinnedHostMemberId
+        }
+        val claimConverges = hostClaim &&
+            raw.kind == "hello" &&
+            currentHostId != null &&
+            raw.memberId != currentHostId &&
+            pins[raw.memberId] == raw.senderKey &&
+            roles[raw.memberId] == Role.GUEST &&
+            (
+                (effectiveTerm > currentHostTerm && !selfIsHost &&
+                    (hostDeparted ||
+                        nowMs - lastHostMessageAtMs >=
+                        HOST_CLAIM_SILENCE_MS)) ||
+                    (effectiveTerm == currentHostTerm &&
+                        currentHostTerm > 1L &&
+                        electionHash(raw.memberId) <
+                        electionHash(currentHostId))
+                )
+        if (claimConverges) {
+            hostChanged = true
+            steppedDown = selfIsHost
+        } else if (selfIsHost) {
             // Nobody else is host in our room; state is ours alone.
             if (raw.kind == "state" || hostClaim) return null
         } else if (raw.kind == "state" || hostClaim) {
@@ -198,6 +288,15 @@ class WatchTogetherRoomGuard(
                 // A member already seen as a guest cannot promote
                 // themselves; the host's first message claims host.
                 if (roles[raw.memberId] == Role.GUEST) return null
+                // Invite fingerprint: only the real host's key
+                // may establish; a faster first-claim by any
+                // other room member is dropped, not pinned.
+                if (expectedHostFingerprint.isNotEmpty() &&
+                    WatchTogether.hostFingerprint(raw.senderKey) !=
+                    expectedHostFingerprint
+                ) {
+                    return null
+                }
                 establishingHost = true
             } else if (raw.memberId != pinned) {
                 return null
@@ -242,6 +341,22 @@ class WatchTogetherRoomGuard(
         if (establishingHost) {
             pinnedHostMemberId = raw.memberId
             roles[raw.memberId] = Role.HOST
+            currentHostTerm = maxOf(currentHostTerm, effectiveTerm)
+            hostChainVerified =
+                expectedHostFingerprint.isNotEmpty()
+            lastHostMessageAtMs = nowMs
+            hostDeparted = false
+        } else if (hostChanged) {
+            val oldHost = currentHostId
+            if (oldHost != null && oldHost != selfMemberId) {
+                roles[oldHost] = Role.GUEST
+            }
+            selfIsHost = false
+            pinnedHostMemberId = raw.memberId
+            roles[raw.memberId] = Role.HOST
+            currentHostTerm = effectiveTerm
+            lastHostMessageAtMs = nowMs
+            hostDeparted = false
         } else if (!raw.isHost && roles[raw.memberId] != Role.HOST) {
             // Any accepted non-host message marks a guest, so a
             // chat-first member cannot later claim host.
@@ -250,12 +365,22 @@ class WatchTogetherRoomGuard(
         if (raw.kind == "handover") {
             // Old host steps down; successor (maybe self) is host.
             roles[raw.memberId] = Role.GUEST
+            val newTerm = maxOf(
+                currentHostTerm + 1L, effectiveTerm,
+            )
             if (raw.successorMemberId == selfMemberId) {
-                becomeHost()
+                becomeHost(newTerm)
             } else {
                 pinnedHostMemberId = raw.successorMemberId
                 roles[raw.successorMemberId] = Role.HOST
+                currentHostTerm = newTerm
             }
+            hostDeparted = false
+            lastHostMessageAtMs = nowMs
+        }
+        if (!selfIsHost && raw.memberId == pinnedHostMemberId) {
+            lastHostMessageAtMs = nowMs
+            if (raw.kind != "leave") hostDeparted = false
         }
         if (raw.seq > 0) lastSeq[raw.memberId] = raw.seq
         val cleanName = WatchTogether.cleanText(
@@ -353,6 +478,15 @@ class WatchTogetherRoomGuard(
                 ""
             },
         )
-        return Accepted(normalized, isNewMember, establishingHost)
+        return Accepted(
+            normalized, isNewMember, establishingHost,
+            hostChanged = hostChanged, steppedDown = steppedDown,
+        )
+    }
+
+    companion object {
+        /** Host state arrives every 2s; 15s of silence plus
+         *  a higher term is an election, not a coup. */
+        const val HOST_CLAIM_SILENCE_MS = 15_000L
     }
 }

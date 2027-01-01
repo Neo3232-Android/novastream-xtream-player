@@ -196,8 +196,11 @@ class BacklogBTest {
                 10_000L, true, 0L, 600_000L,
             ),
         )
+        // positionMs is the position AT executeAt (v1.2.399):
+        // 4s before a scheduled resume the host is still
+        // 4s behind that point, not already there.
         assertEquals(
-            10_000L,
+            6_000L,
             WatchTogether.projectedHostPosition(
                 10_000L, true, 5_000L, 1_000L,
             ),
