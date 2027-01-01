@@ -1050,6 +1050,28 @@ internal object FeaturedPageCache {
     }
 }
 
+/**
+ * Featured auto-advance decision (batch1-featured-pause):
+ * advance ONLY while Home Featured is the visible surface
+ * (active = featuredActive && See All closed, set by
+ * HomeScreen), the app is RESUMED, more than one title is
+ * featured, the user is not scrolling, and data-saver /
+ * animation settings allow it. Pure so the pause behaviour
+ * is unit-tested on this exact decision, not a proxy.
+ */
+internal object FeaturedPauseDecision {
+    fun shouldAutoAdvance(
+        active: Boolean,
+        resumed: Boolean,
+        itemCount: Int,
+        scrolling: Boolean,
+        dataSaverEnabled: Boolean,
+        bouncyEnabled: Boolean,
+    ): Boolean =
+        active && resumed && itemCount > 1 && !scrolling &&
+            !dataSaverEnabled && bouncyEnabled
+}
+
 /** Home hero carousel with auto-advance, gradient scrim and dots. */
 /** Idle Featured dot: one shared brush, no per-dot allocation. */
 private val heroDotIdleBrush: Brush = Brush.horizontalGradient(
@@ -1258,9 +1280,14 @@ fun HeroCarousel(
             pagerState.currentPage to
                 pagerState.isScrollInProgress
         }.collectLatest { (_, scrolling) ->
-            if (active && resumed && items.size > 1 &&
-                !scrolling &&
-                !DataSaverPrefs.enabled && AnimationPrefs.bouncy
+            if (FeaturedPauseDecision.shouldAutoAdvance(
+                    active = active,
+                    resumed = resumed,
+                    itemCount = items.size,
+                    scrolling = scrolling,
+                    dataSaverEnabled = DataSaverPrefs.enabled,
+                    bouncyEnabled = AnimationPrefs.bouncy,
+                )
             ) {
                 kotlinx.coroutines.delay(8_000)
                 // Never auto-advance into a Home fling

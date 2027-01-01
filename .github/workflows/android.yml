@@ -61,6 +61,22 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # Wiring Proof Gate (Mohammed 2027-01-01, hardened):
+      # changed main files need a claim/exemption, claims need
+      # receiver-verified call sites + token-matched behaviour
+      # tests, background entries need line-scoped allowlist.
+      # Self-tests prove each hole fails. Blocking, no Gradle.
+      - name: Wiring Proof Gate (blocking)
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 tools/test_wiring_gate.py
+          if [ -n "$EVENT_BEFORE" ] && \
+             git cat-file -e "$EVENT_BEFORE" 2>/dev/null; then
+            python3 tools/wiring_proof_gate.py . --base "$EVENT_BEFORE"
+          else
+            python3 tools/wiring_proof_gate.py .
+          fi
       - name: Run preflight
         env:
           EVENT_BEFORE: ${{ github.event.before }}

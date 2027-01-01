@@ -14,6 +14,21 @@ object DataUiBridge : UiDataBridge {
                 countDeferred = false,
             )
 
+    // Lease bounding the real precompute chunk work; the
+    // synchronous check above stays for UI queries.
+    // Watchdog covers the single-thread solve queue ahead
+    // of the chunk, not just the chunk itself.
+    override fun tryAcquireColourLease(): AutoCloseable? =
+        if (!PerformanceEngine.Flags.colourPrecompute) {
+            null
+        } else {
+            PerformanceEngine.tryAcquireLease(
+                PerformanceEngine.Lane.COLOUR,
+                label = "colour-precompute",
+                watchdogMs = 60_000L,
+            )
+        }
+
     override fun ratingCacheKey(item: StreamItem): String =
         ImdbRatings.cacheKey(item)
 
@@ -174,5 +189,22 @@ object DataUiBridge : UiDataBridge {
         PerformanceEngine.admit(
             PerformanceEngine.Lane.PREFETCH,
             countDeferred = false,
+        )
+
+    // Lease bounding one art-prefetch chunk's enqueue
+    // work; the synchronous check above stays for UI
+    // queries. Refused = chunk deferred by the caller.
+    override fun tryAcquireArtPrefetchLease():
+        AutoCloseable? =
+        PerformanceEngine.tryAcquireLease(
+            PerformanceEngine.Lane.PREFETCH,
+            label = "art-prefetch-chunk",
+        )
+
+    // Signal wait (admission version), no 150ms poll;
+    // the tier runner bounds it with its tier budget.
+    override suspend fun awaitArtPrefetchAdmission() =
+        PerformanceEngine.awaitAdmission(
+            PerformanceEngine.Lane.PREFETCH,
         )
 }

@@ -666,21 +666,24 @@ fun Modifier.ambientEffect(
                 val key = "${cardWDp.roundToInt()}x${cardHDp.roundToInt()}" +
                     "-$rtl-${spec.safeColors.map { it.toArgb() }}"
                 if (cache.key != key) {
-                    // Effects lane admission (v1.2.381): the
-                    // expensive fallback bitmap generation is
-                    // the only gated part; the shader path
-                    // (GT 6) and the painted design never
-                    // change, and admission ignores scroll so
-                    // the glow can never dim mid-fling. A
-                    // refused generation retries next draw
-                    // (key stays unset) once the breaker closes.
+                    // Effects lane lease (v1.2.381, engine
+                    // routing batch): the expensive fallback
+                    // bitmap generation is the only gated
+                    // part, bounded by an EFFECTS lease; the
+                    // shader path (GT 6) and the painted
+                    // design never change, and the lease
+                    // ignores scroll so the glow can never
+                    // dim mid-fling. A refused generation
+                    // retries next draw (key stays unset)
+                    // once the breaker closes.
                     val engine =
                         com.neo.novastream.data.PerformanceEngine
-                    if (engine.admit(
-                            com.neo.novastream.data.PerformanceEngine.Lane.EFFECTS,
-                            ignoreScroll = true,
-                        )
-                    ) {
+                    val lease = engine.tryAcquireLease(
+                        com.neo.novastream.data.PerformanceEngine.Lane.EFFECTS,
+                        ignoreScroll = true,
+                        label = "ambient-fallback",
+                    )
+                    if (lease != null) {
                         val generated = runCatching {
                             cache.phaseA = ambientFallbackBitmap(
                                 spec, cardWDp, cardHDp, 0f, rtl,
@@ -691,9 +694,8 @@ fun Modifier.ambientEffect(
                             cache.blob =
                                 ambientBlobBitmap(spec.safeColors[1])
                         }
-                        engine.noteOutcome(
-                            com.neo.novastream.data.PerformanceEngine.Lane.EFFECTS,
-                            generated.isSuccess,
+                        lease.close(
+                            success = generated.isSuccess,
                         )
                         if (generated.isSuccess) cache.key = key
                     }

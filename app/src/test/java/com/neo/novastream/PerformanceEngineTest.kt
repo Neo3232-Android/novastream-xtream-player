@@ -11,6 +11,7 @@ import com.neo.novastream.data.TitleCardStyle
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -648,4 +649,385 @@ class PerformanceEngineTest {
             ),
         )
     }
+
+    // ---- Core hardening: leases / learning / bypass /
+    // signal wakeup / cooperative drain ----
+
+    @Test
+    fun leaseBoundsConcurrencyAndRecordsOutcome() {
+        val lane = PerformanceEngine.Lane.PREFETCH // max 2
+        val first = PerformanceEngine.tryAcquireLease(
+            lane, label = "art",
+        )
+        val second = PerformanceEngine.tryAcquireLease(lane)
+        assertTrue(first != null && second != null)
+        // Third concurrent holder is refused: admit-only
+        // lanes used to run this work unbounded.
+        assertEquals(
+            null, PerformanceEngine.tryAcquireLease(lane),
+        )
+        var diag = PerformanceEngine.diagnostics().getValue(lane)
+        assertEquals(2, diag.inFlight)
+        assertEquals(2, diag.activeLeases)
+        assertEquals(2L, diag.admitted)
+        assertTrue(diag.rejectedBackpressure >= 1)
+        first!!.close(success = true)
+        // Slot freed: a new lease fits again.
+        val third = PerformanceEngine.tryAcquireLease(lane)
+        assertTrue(third != null)
+        second!!.close(success = true)
+        third!!.close(success = true)
+        // Double close is ignored, not double-counted.
+        third.close(success = true)
+        diag = PerformanceEngine.diagnostics().getValue(lane)
+        assertEquals(0, diag.inFlight)
+        assertEquals(3L, diag.succeeded)
+    }
+
+    @Test
+    fun leaseFailureOpensBreakerAndWatchdogIsRecorded() =
+        runBlocking {
+            val lane = PerformanceEngine.Lane.COLOUR
+            repeat(PerformanceEngine.BREAKER_FAILURE_THRESHOLD) {
+                val lease = PerformanceEngine.tryAcquireLease(lane)
+                assertTrue(lease != null)
+                lease!!.close(success = false)
+            }
+            assertEquals(
+                null, PerformanceEngine.tryAcquireLease(lane),
+            )
+            assertFalse(PerformanceEngine.admit(lane))
+            assertEquals(
+                1L,
+                PerformanceEngine.diagnostics()
+                    .getValue(lane).breakerOpens,
+            )
+            // Watchdog-exceeded close records a timeout,
+            // not a success, even when work finished.
+            val slow = PerformanceEngine.tryAcquireLease(
+                PerformanceEngine.Lane.EFFECTS, watchdogMs = 1L,
+            )!!
+            delay(30)
+            assertTrue(slow.watchdogExceeded)
+            slow.close(success = true)
+            val effects = PerformanceEngine.diagnostics()
+                .getValue(PerformanceEngine.Lane.EFFECTS)
+            assertEquals(1L, effects.watchdogTimeouts)
+            assertEquals(0L, effects.succeeded)
+        }
+
+    @Test
+    fun leaseRespectsPlayerBudgetButUrgentExempt() {
+        PerformanceEngine.setScreenBudget(
+            PerformanceEngine.ScreenBudget.PLAYER,
+        )
+        assertEquals(
+            null,
+            PerformanceEngine.tryAcquireLease(
+                PerformanceEngine.Lane.SYNC,
+            ),
+        )
+        val urgent = PerformanceEngine.tryAcquireLease(
+            PerformanceEngine.Lane.URGENT,
+        )
+        assertTrue(urgent != null)
+        urgent!!.close(success = true)
+        val recording = PerformanceEngine.tryAcquireLease(
+            PerformanceEngine.Lane.RECORDING,
+        )
+        assertTrue(recording != null)
+        recording!!.close(success = true)
+    }
+
+    @Test
+    fun learnedAllowsAndFloorConcurrency() {
+        // Floor: 2 * 0.7 is really 1 concurrent, not 2.
+        assertEquals(
+            1,
+            PerformanceEngine.effectiveConcurrency(
+                PerformanceEngine.Lane.PREFETCH, 0.7,
+            ),
+        )
+        assertEquals(
+            2,
+            PerformanceEngine.effectiveConcurrency(
+                PerformanceEngine.Lane.PREFETCH, 1.0,
+            ),
+        )
+        val home = PerformanceEngine.ScreenBudget.HOME
+        val settings = PerformanceEngine.ScreenBudget.SETTINGS
+        // Above threshold: no learned deferral.
+        assertTrue(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.COLOUR, home, 0.7,
+            ),
+        )
+        // Below threshold on a strict screen: heavy lanes
+        // defer, light lanes + effects still run.
+        assertFalse(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.COLOUR, home, 0.49,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.SYNC, home, 0.49,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.PREFETCH, home, 0.49,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.EFFECTS, home, 0.49,
+            ),
+        )
+        // Idle screens drain learned work (never stranded),
+        // urgent/recording always exempt.
+        assertTrue(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.COLOUR, settings, 0.49,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.learnedAllows(
+                PerformanceEngine.Lane.URGENT, home, 0.25,
+            ),
+        )
+        // And admit() actually applies it.
+        PerformanceEngine.installLearningStore(
+            load = {
+                mapOf(
+                    PerformanceEngine.Lane.COLOUR to 0.49,
+                    PerformanceEngine.Lane.PREFETCH to 0.49,
+                )
+            },
+            save = {},
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.COLOUR,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        PerformanceEngine.setScreenBudget(settings)
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.COLOUR,
+            ),
+        )
+    }
+
+    @Test
+    fun learningPersistenceRoundtripViaFakeStore() {
+        var saved: Map<PerformanceEngine.Lane, Double> =
+            emptyMap()
+        var saves = 0
+        PerformanceEngine.installLearningStore(
+            load = { emptyMap() },
+            save = { saved = it; saves++ },
+        )
+        // Clean window at multiplier 1.0 changes nothing:
+        // no save (change-throttled, never per frame).
+        repeat(PerformanceEngine.JANK_WINDOW_FRAMES) {
+            PerformanceEngine.noteJankFrame(
+                isJank = false,
+                states = mapOf("screen" to "home"),
+            )
+        }
+        assertEquals(0, saves)
+        // Janky window learns down and persists once.
+        repeat(PerformanceEngine.JANK_WINDOW_FRAMES) { i ->
+            PerformanceEngine.noteJankFrame(
+                isJank = i < 30,
+                states = mapOf("screen" to "home"),
+            )
+        }
+        assertEquals(1, saves)
+        assertEquals(
+            0.7,
+            saved.getValue(PerformanceEngine.Lane.PREFETCH),
+            0.0001,
+        )
+        // Process-death roundtrip: a fresh engine state
+        // reloads the learned multipliers instead of 1.0.
+        PerformanceEngine.resetForTest()
+        PerformanceEngine.installLearningStore(
+            load = { saved },
+            save = {},
+        )
+        assertEquals(
+            0.7,
+            PerformanceEngine.laneMultiplier(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+            0.0001,
+        )
+    }
+
+    @Test
+    fun bypassRegistrationAndHeartbeatAudit() {
+        val unrouted = PerformanceEngine.registerBackgroundWork(
+            PerformanceEngine.Lane.CATALOG,
+            routed = false, label = "legacy-index",
+        )
+        var diag = PerformanceEngine.diagnostics()
+            .getValue(PerformanceEngine.Lane.CATALOG)
+        assertEquals(1L, diag.bypassed)
+        assertEquals(1, diag.activeUnrouted)
+        unrouted.close()
+        diag = PerformanceEngine.diagnostics()
+            .getValue(PerformanceEngine.Lane.CATALOG)
+        assertEquals(0, diag.activeUnrouted)
+        assertEquals(1L, diag.bypassed) // cumulative
+
+        // Declared routed but never attaches a lease: the
+        // heartbeat audit flags it after the grace window.
+        val now = System.currentTimeMillis()
+        val routed = PerformanceEngine.registerBackgroundWork(
+            PerformanceEngine.Lane.SYNC,
+            routed = true, label = "sync-pass", nowMs = now,
+        )
+        assertEquals(
+            0,
+            PerformanceEngine.heartbeatAudit(nowMs = now)
+                .getValue(PerformanceEngine.Lane.SYNC),
+        )
+        assertEquals(
+            1,
+            PerformanceEngine.heartbeatAudit(
+                nowMs = now +
+                    PerformanceEngine.HEARTBEAT_GRACE_MS + 1,
+            ).getValue(PerformanceEngine.Lane.SYNC),
+        )
+        val lease = PerformanceEngine.tryAcquireLease(
+            PerformanceEngine.Lane.SYNC, label = "sync-pass",
+        )!!
+        routed.attach(lease)
+        assertEquals(
+            0,
+            PerformanceEngine.heartbeatAudit(
+                nowMs = now +
+                    PerformanceEngine.HEARTBEAT_GRACE_MS + 1,
+            ).getValue(PerformanceEngine.Lane.SYNC),
+        )
+        lease.close(success = true)
+        routed.close()
+    }
+
+    @Test
+    fun awaitAdmissionWakesOnSignalNotPolling() = runBlocking {
+        PerformanceEngine.beginCritical()
+        val job = async {
+            PerformanceEngine.awaitAdmission(
+                PerformanceEngine.Lane.PREFETCH,
+            )
+            true
+        }
+        delay(150)
+        assertFalse(job.isCompleted)
+        // One signal (critical end) releases the waiter;
+        // no fixed-delay poll interval is involved.
+        PerformanceEngine.endCritical()
+        assertTrue(withTimeout(5_000) { job.await() })
+    }
+
+    @Test
+    fun checkpointYieldsWhenDegradedThenResumes() =
+        runBlocking {
+            val lane = PerformanceEngine.Lane.PREFETCH
+            val lease = PerformanceEngine.tryAcquireLease(
+                lane, label = "ratings",
+            )!!
+            assertFalse(PerformanceEngine.shouldYield(lane))
+            repeat(PerformanceEngine.JANK_WINDOW_FRAMES) { i ->
+                PerformanceEngine.noteJankFrame(
+                    isJank = i < 30,
+                    states = mapOf("screen" to "home"),
+                )
+            }
+            assertTrue(PerformanceEngine.isDegraded())
+            assertTrue(PerformanceEngine.shouldYield(lane))
+            // In-flight work is marked draining.
+            assertTrue(
+                PerformanceEngine.diagnostics()
+                    .getValue(lane).draining >= 1,
+            )
+            val job = async {
+                PerformanceEngine.checkpoint(lane, lease)
+                true
+            }
+            delay(150)
+            assertFalse(job.isCompleted)
+            // Settings idle drains light lanes even while
+            // degraded; the budget signal wakes checkpoint.
+            PerformanceEngine.setScreenBudget(
+                PerformanceEngine.ScreenBudget.SETTINGS,
+            )
+            assertTrue(withTimeout(5_000) { job.await() })
+            lease.close(success = true)
+        }
+
+    @Test
+    fun checkpointThrowsWhenBreakerOpenAndEffectsScrollExempt() =
+        runBlocking {
+            repeat(PerformanceEngine.BREAKER_FAILURE_THRESHOLD) {
+                PerformanceEngine.noteOutcome(
+                    PerformanceEngine.Lane.EFFECTS,
+                    success = false,
+                )
+            }
+            var threw = false
+            try {
+                PerformanceEngine.checkpoint(
+                    PerformanceEngine.Lane.EFFECTS,
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                threw = true
+            }
+            assertTrue(threw)
+            // EFFECTS keeps its scroll exemption at
+            // checkpoints; PREFETCH yields while scrolling.
+            PerformanceEngine.resetForTest()
+            BackgroundWorkGate.onScrollingChanged(true)
+            try {
+                assertFalse(
+                    PerformanceEngine.shouldYield(
+                        PerformanceEngine.Lane.EFFECTS,
+                    ),
+                )
+                assertTrue(
+                    PerformanceEngine.shouldYield(
+                        PerformanceEngine.Lane.PREFETCH,
+                    ),
+                )
+                // Urgent/recording never yield.
+                assertFalse(
+                    PerformanceEngine.shouldYield(
+                        PerformanceEngine.Lane.URGENT,
+                    ),
+                )
+                assertFalse(
+                    PerformanceEngine.shouldYield(
+                        PerformanceEngine.Lane.RECORDING,
+                    ),
+                )
+            } finally {
+                BackgroundWorkGate.onScrollingChanged(false)
+                // Restore gate settle state: scroll-stop starts
+                // a 2.5s settle window that would otherwise
+                // leak into later tests' canRunNow asserts.
+                val field = BackgroundWorkGate.javaClass
+                    .getDeclaredField("lastScrollActivityMs")
+                field.isAccessible = true
+                (field.get(BackgroundWorkGate) as
+                    java.util.concurrent.atomic.AtomicLong).set(0L)
+            }
+        }
 }

@@ -1,5 +1,7 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.WatchTogetherClient
+
 import com.neo.novastream.data.MqttPublishQueue
 import com.neo.novastream.data.WatchTogether
 import org.junit.Assert.assertEquals
@@ -54,4 +56,44 @@ class WatchTogetherReconnectTest {
             queue.drain(t0 + 120_000L).map { it[0].toInt() },
         )
     }
+
+    @Test
+    fun reconnectYieldDecisionNeverStrandsJoinedSession() {
+        // Not joined: no attempt at all.
+        assertEquals(
+            WatchTogetherClient.ReconnectDecision.STOPPED,
+            WatchTogetherClient.reconnectDecision(
+                joined = false, shouldYield = false,
+            ),
+        )
+        assertEquals(
+            WatchTogetherClient.ReconnectDecision.STOPPED,
+            WatchTogetherClient.reconnectDecision(
+                joined = false, shouldYield = true,
+            ),
+        )
+        // Joined, budget clear: proceed routed.
+        assertEquals(
+            WatchTogetherClient.ReconnectDecision
+                .PROCEED_ROUTED,
+            WatchTogetherClient.reconnectDecision(
+                joined = true, shouldYield = false,
+            ),
+        )
+        // Joined, budget closed (e.g. playback): bounded
+        // yield then urgent reconnect — never an unbounded
+        // checkpoint that strands the room.
+        assertEquals(
+            WatchTogetherClient.ReconnectDecision
+                .YIELD_BOUNDED_THEN_URGENT,
+            WatchTogetherClient.reconnectDecision(
+                joined = true, shouldYield = true,
+            ),
+        )
+        assertTrue(
+            WatchTogetherClient.RECONNECT_YIELD_BOUND_MS in
+                1L..2_000L,
+        )
+    }
+
 }

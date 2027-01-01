@@ -8,7 +8,16 @@
    "data_source": "Home row items",
    "visible_result": "Rings once, Dune remakes both",
    "failure_result": "duplicate or missing remake card",
-   "behaviour_test": "seeAllKeepsRemakesWithDifferentEvidence"
+   "behaviour_test": "seeAllKeepsRemakesWithDifferentEvidence",
+   "test_file": "app/src/test/java/com/neo/novastream/V395SeeAllOpaqueSeedTest.kt",
+   "test_must_reference": [
+    "CatalogQuery.dedupeSeeAll"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "data/src/main/java/com/neo/novastream/data/CatalogQuery.kt"
+   ]
   },
   {
    "id": "batch1-seed-exclusion",
@@ -18,17 +27,33 @@
    "data_source": "taste seeds + catalog pool",
    "visible_result": "seed title absent from Because rows",
    "failure_result": "Rings inside Because-you-liked Rings",
-   "behaviour_test": "homeDiscoveryExcludesSeedProviderCopies"
+   "behaviour_test": "homeDiscoveryExcludesSeedProviderCopies",
+   "test_file": "app/src/test/java/com/neo/novastream/V395SeeAllOpaqueSeedTest.kt",
+   "test_must_reference": [
+    "Discovery.homeDiscovery"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "data/src/main/java/com/neo/novastream/data/Discovery.kt"
+   ]
   },
   {
    "id": "batch1-featured-pause",
    "user_action": "Open See All, wait 8s, close",
    "screen_path": "Home Featured behind See All",
-   "code_entry": "HeroCarousel",
+   "code_entry": "FeaturedPauseDecision.shouldAutoAdvance",
    "data_source": "featuredActive && seeAll==null",
    "visible_result": "Featured same title on return, no advance behind",
    "failure_result": "Featured changed / See All jank",
-   "behaviour_test": "visibleTitleKeyKeepsRealWords"
+   "behaviour_test": "featuredPauseDecisionBlocksAdvanceBehindSeeAll",
+   "test_file": "app/src/test/java/com/neo/novastream/AuditBatch1Test.kt",
+   "test_must_reference": [
+    "FeaturedPauseDecision.shouldAutoAdvance"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt"
+   ]
   },
   {
    "id": "batch2-bare-xtream-cast-guard",
@@ -38,7 +63,14 @@
    "data_source": "activePlaybackUrl",
    "visible_result": "relay route, or Send-anyway consent warning when no relay; login never sent direct silently",
    "failure_result": "bare credential URL sent direct to TV without warning",
-   "behaviour_test": "castGuardRoutesBareXtreamThroughRelayOrConsent"
+   "behaviour_test": "castGuardRoutesBareXtreamThroughRelayOrConsent",
+   "test_file": "app/src/test/java/com/neo/novastream/Batch2CastSafetyTest.kt",
+   "test_must_reference": [
+    "CastCredentialGuard.isCredentialBearing"
+   ],
+   "files": [
+    "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt"
+   ]
   },
   {
    "id": "batch2-bare-xtream-sync-artwork",
@@ -48,17 +80,32 @@
    "data_source": "row.icon / exported URL",
    "visible_result": "credential artwork dropped from sync record; exported URL masked /***/***/id.ts",
    "failure_result": "server login persisted in synced artwork or backup",
-   "behaviour_test": "bridgeSyncArtworkRejectsBareXtream"
+   "behaviour_test": "bridgeSyncArtworkRejectsBareXtream",
+   "test_file": "app/src/test/java/com/neo/novastream/Batch2CastSafetyTest.kt",
+   "test_must_reference": [
+    "BridgeSync.sanitizeArtUrl"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/BridgeSync.kt"
+   ]
   },
   {
    "id": "batch2-dlna-relay-registry",
    "user_action": "Cast to DLNA TV, TV makes many requests (probe/stream/seek)",
    "screen_path": "Player > Cast dialog > DLNA TV playing",
-   "code_entry": "DlnaRelay.registerActive",
+   "code_entry": "DlnaRelay.RelayCallRegistry",
    "data_source": "TV upstream calls",
    "visible_result": "playing stream never cancelled by later TV requests; completed calls leave registry",
    "failure_result": "TV stream dies after ~4 requests when oldest tracked call is cancelled",
-   "behaviour_test": "relayRegistryNeverEvictsPlayingStream"
+   "behaviour_test": "relayRegistryNeverEvictsPlayingStream",
+   "test_file": "app/src/test/java/com/neo/novastream/Batch2CastSafetyTest.kt",
+   "test_must_reference": [
+    "DlnaRelay.RelayCallRegistry",
+    "registry.register"
+   ],
+   "files": [
+    "feature/player/src/main/java/com/neo/novastream/player/DlnaRelay.kt"
+   ]
   },
   {
    "id": "batch2-cast-start-position-paused",
@@ -68,7 +115,14 @@
    "data_source": "player.currentPosition/playbackState/isPlaying",
    "visible_result": "TV starts at actual seeked-back spot; failed cast leaves paused title paused on phone",
    "failure_result": "TV jumps to stale furthest spot; paused title starts playing after failed cast",
-   "behaviour_test": "castStartUsesActualPositionNotStaleFurthest"
+   "behaviour_test": "castStartUsesActualPositionNotStaleFurthest",
+   "test_file": "app/src/test/java/com/neo/novastream/Batch2CastSafetyTest.kt",
+   "test_must_reference": [
+    "CastStartDecision.startPositionMs"
+   ],
+   "files": [
+    "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt"
+   ]
   },
   {
    "id": "phase3-jank-spike-defers",
@@ -78,7 +132,17 @@
    "data_source": "JankStats frame window",
    "visible_result": "background lanes defer, urgent/recording proceed, multipliers shrink",
    "failure_result": "background work lands in scroll frames",
-   "behaviour_test": "jankSpikeDefersNonUrgentAndLearnsDown"
+   "behaviour_test": "jankSpikeDefersNonUrgentAndLearnsDown",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.admit"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/DataUiBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt"
+   ]
   },
   {
    "id": "phase3-player-sync-budget",
@@ -88,7 +152,14 @@
    "data_source": "navigation playRequest + scheduled sync",
    "visible_result": "sync/trailer/metadata defer in player; explicit Sync now urgent-counted",
    "failure_result": "sync competes with playback",
-   "behaviour_test": "playerBudgetDefersSyncButUrgentExempt"
+   "behaviour_test": "playerBudgetDefersSyncButUrgentExempt",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.setScreenBudget"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt"
+   ]
   },
   {
    "id": "phase3-scroll-art-colour",
@@ -98,7 +169,14 @@
    "data_source": "ScrollGate scrolling state",
    "visible_result": "art/colour defer mid-fling, Featured effect never dims",
    "failure_result": "prefetch/colour jank or glow dims",
-   "behaviour_test": "scrollDefersArtAndColourButNotEffects"
+   "behaviour_test": "scrollDefersArtAndColourButNotEffects",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.budgetAllows"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt"
+   ]
   },
   {
    "id": "phase3-seeall-strict",
@@ -108,7 +186,20 @@
    "data_source": "seeAll navigation state",
    "visible_result": "discovery/catalog/colour wait behind grid; grid ratings/art + effect admitted",
    "failure_result": "Home work janks See All or Featured pauses wrongly",
-   "behaviour_test": "seeAllStrictDefersDiscoveryAllowsPrefetchAndEffects"
+   "behaviour_test": "seeAllStrictDefersDiscoveryAllowsPrefetchAndEffects",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.admit",
+    "PerformanceEngine.setScreenBudget"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+    "data/src/main/java/com/neo/novastream/data/DataUiBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "data/src/main/java/com/neo/novastream/data/Store.kt"
+   ]
   },
   {
    "id": "phase3-learning-clamp",
@@ -118,7 +209,14 @@
    "data_source": "measured jank windows",
    "visible_result": "multiplier clamps 0.25..1.0, recovers slowly, concurrency never zero",
    "failure_result": "lane strands or never shrinks",
-   "behaviour_test": "learningClampAndRecovery"
+   "behaviour_test": "learningClampAndRecovery",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.learnDown"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt"
+   ]
   },
   {
    "id": "phase3-bypass-diagnostics",
@@ -128,7 +226,15 @@
    "data_source": "lane counters",
    "visible_result": "admitted/deferred/cancelled/bypassed/urgent + screen + multipliers shown",
    "failure_result": "bypass silent / counters missing",
-   "behaviour_test": "bypassCounterAndDiagnosticsLine"
+   "behaviour_test": "bypassCounterAndDiagnosticsLine",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.diagnosticsLine"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/Diagnostics.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt"
+   ]
   },
   {
    "id": "phase4-wt-host-fingerprint",
@@ -138,17 +244,35 @@
    "data_source": "invite link h= fingerprint",
    "visible_result": "real host pinned, first-claim attacker dropped, hostVerified",
    "failure_result": "attacker pinned as host",
-   "behaviour_test": "inviteFingerprintPinsRealHostNotFirstClaim"
+   "behaviour_test": "inviteFingerprintPinsRealHostNotFirstClaim",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherPhase4Test.kt",
+   "test_must_reference": [
+    "WatchTogether.parseInviteDetails"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "data/src/main/java/com/neo/novastream/data/WatchTogether.kt",
+    "feature/player/src/main/java/com/neo/novastream/player/WatchTogetherSheet.kt"
+   ]
   },
   {
    "id": "phase4-wt-election-converge",
    "user_action": "Host leaves / dies with brother in room",
    "screen_path": "Player Watch Together",
-   "code_entry": "scheduleElectionLocked",
+   "code_entry": "WatchTogetherSession.scheduleElectionLocked",
    "data_source": "handover / elected successor hello term>=2",
    "visible_result": "one host after grace; split successors converge, loser steps down",
    "failure_result": "two hosts, guests follow different play/pause",
-   "behaviour_test": "electionSplitConvergesOnOneHost"
+   "behaviour_test": "electionSplitConvergesOnOneHost",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherPhase4Test.kt",
+   "test_must_reference": [
+    "WatchTogetherRoomGuard",
+    "guard.accept"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/WatchTogetherGuard.kt",
+    "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt"
+   ]
   },
   {
    "id": "phase4-wt-buffering-resume-position",
@@ -158,7 +282,15 @@
    "data_source": "host paused position + executeAt",
    "visible_result": "guest resumes at host position together (~0.5s), not 1.5s ahead",
    "failure_result": "guest plays 1.5s ahead of host",
-   "behaviour_test": "bufferingResumeGuestNotAheadOfHost"
+   "behaviour_test": "bufferingResumeGuestNotAheadOfHost",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherPhase4Test.kt",
+   "test_must_reference": [
+    "WatchTogether.scheduledResumePositionMs"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/WatchTogether.kt",
+    "feature/player/src/main/java/com/neo/novastream/player/PlayerWatchTogetherSync.kt"
+   ]
   },
   {
    "id": "phase4-wt-buffering-no-seek-loop",
@@ -168,7 +300,15 @@
    "data_source": "bufferingMembers / roomPausedForBuffering",
    "visible_result": "room holds paused, no seek loop, resume still fires when ready",
    "failure_result": "pause/seek/play loop or room stuck paused",
-   "behaviour_test": "bufferingNeverSeekLoopsAndResumeStaysArmed"
+   "behaviour_test": "bufferingNeverSeekLoopsAndResumeStaysArmed",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherPhase4Test.kt",
+   "test_must_reference": [
+    "WatchTogether.hostBufferAction"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/WatchTogether.kt",
+    "feature/player/src/main/java/com/neo/novastream/player/PlayerWatchTogetherSync.kt"
+   ]
   },
   {
    "id": "phase4-wt-switch-retry",
@@ -178,7 +318,15 @@
    "data_source": "host identity + SwitchAttempt failures",
    "visible_result": "spaced bounded retry switches when match appears; stops after 3",
    "failure_result": "guest paused on wrong title forever after one failure",
-   "behaviour_test": "failedSwitchRetriesBoundedAndSpaced"
+   "behaviour_test": "failedSwitchRetriesBoundedAndSpaced",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherPhase4Test.kt",
+   "test_must_reference": [
+    "WatchTogether.guestSwitchDecision"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/WatchTogether.kt",
+    "feature/player/src/main/java/com/neo/novastream/player/PlayerWatchTogetherSync.kt"
+   ]
   },
   {
    "id": "phase5-download-finalize-atomic",
@@ -188,57 +336,105 @@
    "data_source": ".part + previous complete file",
    "visible_result": "previous complete file still plays; retry offered",
    "failure_result": "previous complete deleted by failed finalize",
-   "behaviour_test": "finalizeBackupRenameFailurePreservesPreviousComplete"
+   "behaviour_test": "finalizeBackupRenameFailurePreservesPreviousComplete",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "SegmentedDownloader.finalizePartFile"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/MediaDownload.kt"
+   ]
   },
   {
    "id": "phase5-download-remove-awaits-writer",
    "user_action": "Remove a single active download",
    "screen_path": "Downloads > remove",
-   "code_entry": "AppViewModel.removeDownload",
+   "code_entry": "DownloadRemoval.cancelWriterThenDelete",
    "data_source": "active writer job",
    "visible_result": "entry and all files gone, nothing recreated",
    "failure_result": "writer recreates .part after deletion",
-   "behaviour_test": "ownedNamesCoverFallbackBackupAndStaging"
+   "behaviour_test": "downloadRemoveAwaitsWriterBeforeDeletingFiles",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "DownloadRemoval.cancelWriterThenDelete"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+    "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt"
+   ]
   },
   {
    "id": "phase5-download-delete-all-variants",
    "user_action": "Delete a download that used the backup server",
    "screen_path": "Downloads > delete / Clean up",
-   "code_entry": "DownloadStorage.ownedFileNames",
+   "code_entry": "DownloadStorage.planOrphans",
    "data_source": "app-folder files",
    "visible_result": ".fb.part/.fb.part.meta/.old/.new removed with entry",
    "failure_result": "fallback part and .old leak as orphans",
-   "behaviour_test": "orphanPlanKeepsOwnedVariantsAndSweepsUnowned"
+   "behaviour_test": "orphanPlanKeepsOwnedVariantsAndSweepsUnowned",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "DownloadStorage.planOrphans"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+    "data/src/main/java/com/neo/novastream/data/DownloadStorage.kt"
+   ]
   },
   {
    "id": "phase5-no-downloadmanager-credential-fallback",
    "user_action": "Download while foreground service cannot start",
    "screen_path": "Detail > Download",
-   "code_entry": "AppViewModelDownloads.startDownload",
+   "code_entry": "DownloadStorage.legacyDownloadComplete",
    "data_source": "credential stream URL + headers",
    "visible_result": "download fails visibly for retry; URL/headers never handed to system DownloadManager",
    "failure_result": "credentials persisted by system service; HTML page saved as movie",
-   "behaviour_test": "legacyDownloadCompleteRequiresProofNotTrust"
+   "behaviour_test": "legacyDownloadCompleteRequiresProofNotTrust",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "DownloadStorage.legacyDownloadComplete"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+    "data/src/main/java/com/neo/novastream/data/DownloadStorage.kt"
+   ]
   },
   {
    "id": "phase5-sync-poisoned-record",
    "user_action": "Sync a vault containing one malformed/credential record",
    "screen_path": "Settings > Sync",
-   "code_entry": "BridgeCrypto.decodeStateSalvaging",
+   "code_entry": "BridgeSync.applyMerged",
    "data_source": "vault records",
    "visible_result": "all healthy records apply; poison record dropped",
    "failure_result": "one record blocks every sync forever",
-   "behaviour_test": "poisonedRecordDoesNotBlockApply"
+   "behaviour_test": "poisonedRecordDoesNotBlockApply",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "BridgeSync.applyMerged"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/BridgeSync.kt",
+    "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt"
+   ]
   },
   {
    "id": "phase5-sync-apply-atomic-vault-switch",
    "user_action": "Switch/join a new vault while a sync is applying",
    "screen_path": "Settings > Sync",
-   "code_entry": "SyncViewModel.startSync",
+   "code_entry": "BridgeSync.rollbackApplied",
    "data_source": "generation + merged shadow",
    "visible_result": "new vault untouched by old shadow; failed apply rolls back",
    "failure_result": "old vault shadow contaminates new vault",
-   "behaviour_test": "rollbackAppliedRestoresPreviousAndKeepsLiveEdits"
+   "behaviour_test": "rollbackAppliedRestoresPreviousAndKeepsLiveEdits",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase5DownloadsSyncTest.kt",
+   "test_must_reference": [
+    "BridgeSync.rollbackApplied"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/BridgeSync.kt"
+   ]
   },
   {
    "id": "phase6-player-recovery-seek-zero",
@@ -248,7 +444,15 @@
    "data_source": "currentPosition + pendingSeekTargetMs + hasPlayedThisTitle",
    "visible_result": "recovery restarts at 0 where the user seeked",
    "failure_result": "recovery jumps back to the stale original resume spot",
-   "behaviour_test": "recoveryAfterSeekBackToZeroResumesAtZeroNotStaleSpot"
+   "behaviour_test": "recoveryAfterSeekBackToZeroResumesAtZeroNotStaleSpot",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "PlaybackRecovery.recoveryResumeMs"
+   ],
+   "files": [
+    "feature/player/src/main/java/com/neo/novastream/player/PlaybackRecovery.kt",
+    "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt"
+   ]
   },
   {
    "id": "phase6-updater-single-stream-content-range",
@@ -258,7 +462,14 @@
    "data_source": "206 Content-Range header vs .part length + apkSize",
    "visible_result": "only a proven continuation appends; a lying 206 restarts clean",
    "failure_result": "spliced corrupt APK fails digest after full download",
-   "behaviour_test": "singleStreamResumeRejectsMismatchedRangeAndRestarts"
+   "behaviour_test": "singleStreamResumeRejectsMismatchedRangeAndRestarts",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "Updater.downloadSingleForTest"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/Updater.kt"
+   ]
   },
   {
    "id": "phase6-updater-transient-check-keeps-update",
@@ -268,7 +479,15 @@
    "data_source": "FetchOutcome.failed + releases seen",
    "visible_result": "known update badge survives a transient failed check",
    "failure_result": "update vanishes until the next successful check",
-   "behaviour_test": "transientCheckNeverClearsKnownUpdate"
+   "behaviour_test": "transientCheckNeverClearsKnownUpdate",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "UpdaterFlow.clearsKnownUpdate"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+    "app/src/main/java/com/neo/novastream/ui/UpdaterFlow.kt"
+   ]
   },
   {
    "id": "phase6-updater-manifest-validation",
@@ -278,7 +497,14 @@
    "data_source": "apkDigest (sha256 64-hex) + apkSize > 0",
    "visible_result": "only verifiable manifest entries become updates",
    "failure_result": "non-hex digest / missing size offered, download can never verify",
-   "behaviour_test": "manifestRejectsNonHexDigestAndMissingSize"
+   "behaviour_test": "manifestRejectsNonHexDigestAndMissingSize",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "Updater.parseManifest"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/Updater.kt"
+   ]
   },
   {
    "id": "phase6-rating-cache-canonical-id",
@@ -288,7 +514,21 @@
    "data_source": "item.canonicalId (kind-consistent) else title+year",
    "visible_result": "each film shows its own IMDb/TMDB rating and genres",
    "failure_result": "both films share one rating/miss from the title+year key",
-   "behaviour_test": "sameTitleSameYearDifferentFilmsNeverShareRating"
+   "behaviour_test": "sameTitleSameYearDifferentFilmsNeverShareRating",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "ImdbRatings.cacheKey"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+    "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+    "data/src/main/java/com/neo/novastream/data/DataUiBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/ImdbRating.kt",
+    "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+    "data/src/main/java/com/neo/novastream/data/TmdbRating.kt",
+    "feature/detail/src/main/java/com/neo/novastream/ui/DetailHelpers.kt"
+   ]
   },
   {
    "id": "phase6-tmdb-backup-expiry",
@@ -298,7 +538,14 @@
    "data_source": "cached hit day stamp segment",
    "visible_result": "backup rating refreshes after 30 days like IMDb; known rating never erased by a miss refresh",
    "failure_result": "TMDB backup frozen forever / erased leaving no rating",
-   "behaviour_test": "tmdbBackupExpiresAfterThirtyDaysLikeImdb"
+   "behaviour_test": "tmdbBackupExpiresAfterThirtyDaysLikeImdb",
+   "test_file": "app/src/test/java/com/neo/novastream/Phase6PlayerUpdaterRatingsTest.kt",
+   "test_must_reference": [
+    "TmdbRatings.retryDue"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/TmdbRating.kt"
+   ]
   },
   {
    "id": "cloudflare-update-mirror",
@@ -308,7 +555,15 @@
    "data_source": "GitHub manifest -> streamora-edge /update.json -> GitHub API",
    "visible_result": "known update found from mirror; API only if mirror fails",
    "failure_result": "update missed or mirror injects bad APK URL",
-   "behaviour_test": "cloudflareMirrorSecondGithubApiLast"
+   "behaviour_test": "cloudflareMirrorSecondGithubApiLast",
+   "test_file": "app/src/test/java/com/neo/novastream/UpdaterTest.kt",
+   "test_must_reference": [
+    "Updater.fetchReleasesOutcome"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+    "data/src/main/java/com/neo/novastream/data/Updater.kt"
+   ]
   },
   {
    "id": "cloudflare-edge-metadata",
@@ -318,153 +573,2149 @@
    "data_source": "allowlisted Wikidata/Wikipedia/TVmaze public GETs",
    "visible_result": "edge-cached metadata, direct fallback on edge failure",
    "failure_result": "credential/provider URL sent to Cloudflare or metadata breaks when edge down",
-   "behaviour_test": "cloudflareEdgeMetadataFallsBackDirect"
+   "behaviour_test": "cloudflareEdgeMetadataFallsBackDirect",
+   "test_file": "app/src/test/java/com/neo/novastream/EdgeMetadataTest.kt",
+   "test_must_reference": [
+    "EdgeMetadata.getBody"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/EdgeMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/FranchiseMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/PersonPhoto.kt"
+   ]
+  },
+  {
+   "id": "perf-lease-bounds-admit-only",
+   "user_action": "Scroll Home/Browse with art/colour/ratings loading",
+   "screen_path": "Home/Browse background lanes",
+   "code_entry": "PerformanceEngine.tryAcquireLease",
+   "data_source": "lane semaphore+budget+breaker",
+   "visible_result": "admit-only work bounded, outcomes recorded",
+   "failure_result": "unbounded herd once admitted",
+   "behaviour_test": "leaseBoundsConcurrencyAndRecordsOutcome",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.tryAcquireLease"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "data/src/main/java/com/neo/novastream/data/DataUiBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+    "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+    "core/src/main/java/com/neo/novastream/data/UiDataBridge.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
+    "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+    "app/src/main/java/com/neo/novastream/ui/effects/AmbientEffect.kt"
+   ]
+  },
+  {
+   "id": "perf-learning-persists-and-bites",
+   "user_action": "Use app, jank, restart app",
+   "screen_path": "All screens background admission",
+   "code_entry": "PerformanceEngine.initLearningPersistence",
+   "data_source": "SharedPreferences multipliers",
+   "visible_result": "learned limits survive restart and defer heavy lanes",
+   "failure_result": "learning resets / no-op",
+   "behaviour_test": "learningPersistenceRoundtripViaFakeStore",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.installLearningStore"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt"
+   ]
+  },
+  {
+   "id": "perf-bypass-heartbeat",
+   "user_action": "Open Settings diagnostics",
+   "screen_path": "Settings > Diagnostics engine line",
+   "code_entry": "PerformanceEngine.expectRouted",
+   "data_source": "in-flight registry",
+   "visible_result": "unrouted/unregistered work counted, bypassed honest",
+   "failure_result": "bypassed=0 tautology",
+   "behaviour_test": "bypassRegistrationAndHeartbeatAudit",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.registerBackgroundWork",
+    "PerformanceEngine.heartbeatAudit"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt"
+   ]
+  },
+  {
+   "id": "perf-signal-wakeup-no-polling",
+   "user_action": "Scroll then stop; background work resumes",
+   "screen_path": "Home/Browse background queues",
+   "code_entry": "PerformanceEngine.notifyAdmissionChanged",
+   "data_source": "admission StateFlow signal",
+   "visible_result": "waiters wake on signal, no fixed polling",
+   "failure_result": "polling loops at edges",
+   "behaviour_test": "awaitAdmissionWakesOnSignalNotPolling",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.awaitAdmission"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"
+   ]
+  },
+  {
+   "id": "perf-checkpoint-drain",
+   "user_action": "Jank/player starts while background chunk running",
+   "screen_path": "Player/scroll over background work",
+   "code_entry": "PerformanceEngine.checkpoint",
+   "data_source": "degraded/player/scroll budgets",
+   "visible_result": "in-flight non-urgent yields at checkpoints, resumes after",
+   "failure_result": "in-flight runs to completion into jank",
+   "behaviour_test": "checkpointYieldsWhenDegradedThenResumes",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.checkpoint"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+    "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+    "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt"
+   ]
+  },
+  {
+   "id": "perf-home-discovery-budgeted",
+   "user_action": "Open Home, fling while rows compute",
+   "screen_path": "Home discovery rows",
+   "code_entry": "PerformanceEngine.run",
+   "data_source": "persisted Home snapshot + catalog",
+   "visible_result": "persisted rows paint, fresh compute on DISCOVERY lane",
+   "failure_result": "URGENT exempt compute lands in fling",
+   "behaviour_test": "homeDiscoveryRunsOnDiscoveryLaneNeverUrgent",
+   "test_file": "app/src/test/java/com/neo/novastream/HomePerfTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.Lane.DISCOVERY"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt"
+   ]
+  },
+  {
+   "id": "perf-wt-reconnect-yield",
+   "user_action": "Watch Together reconnects during playback/scroll",
+   "screen_path": "Player > Watch Together",
+   "code_entry": "PerformanceEngine.checkpoint",
+   "data_source": "session reconnect backoff",
+   "visible_result": "reconnect yields to budgets, joined session never stranded",
+   "failure_result": "reconnect herd / stranded session",
+   "behaviour_test": "reconnectYieldDecisionNeverStrandsJoinedSession",
+   "test_file": "app/src/test/java/com/neo/novastream/WatchTogetherReconnectTest.kt",
+   "test_must_reference": [
+    "WatchTogetherClient"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt"
+   ]
   }
  ],
  "bypass_allowlist": [
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "reason": "ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit"
+   "line_pattern": "\\)\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "\\.awaitIdleStrict\\(staggerMs\\ =\\ 300L\\)",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "\\?:\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "async\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "async\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "catalogJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "continuePersistJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "derivedJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "effectiveSmart\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "else\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "indexJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "kotlinx\\.coroutines\\.CoroutineScope\\(",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ artPlan\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ badgeMerge\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ baseline\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ decoded\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ deferred\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ derivedDeferred\\ =\\ async\\(homeLane\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ indexDeferred\\ =\\ async\\(homeLane\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ job\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ marked\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ plan\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ rec\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ search\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ title\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "val\\ versions\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveActiveViewers\\(map\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveActiveViewers\\(toSave\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveFavGroups\\(groups\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveFavorites\\(full\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveViewerProfiles\\(toSave\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveWatched\\(full\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.setActiveProfile\\(id\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.setLastLiveKey\\(nextKey\\)\\ \\}",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\(",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBackup.kt",
+   "line_pattern": "\\):\\ Result<BackupPreview>\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBackup.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+   "line_pattern": "val\\ \\(ok,\\ upgradedHash\\)\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+   "line_pattern": "val\\ hash\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+   "line_pattern": "val\\ installerPresent\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveProfiles\\(profilesWithIds\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelBridge.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveViewerProfiles\\(viewersWithIds\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
-   "reason": "detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane"
+   "line_pattern": "launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "personPhotosFlushJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "personPhotosSaveJob\\ =\\ viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "seriesCacheSaveJob\\ =\\ viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ backup\\ =\\ viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ created\\ =\\ viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ job\\ =\\ viewModelScope\\.launch\\(",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ matched\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ merged\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ primaryDeferred\\ =\\ viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ primary\\ =\\ viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ result\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "val\\ twinDeferred\\ =\\ viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.async\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ episodePrefetchWorker\\(\\)\\ \\}",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.launch\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{\\ metadataRepository\\.saveTrailerCache\\(trailerCache\\)\\ \\}",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
-   "reason": "user-requested downloads and their persistence; ConnectionBudget governs provider slots"
+   "line_pattern": "suspend\\ fun\\ AppViewModel\\.cleanUpOrphans\\(\\):\\ Long\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+   "line_pattern": "viewModelScope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "val\\ candidates\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ downloadsRepository\\.saveEntries\\(next\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveFavorites\\(full\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveHiddenCategories\\(next\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveReminders\\(next\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveSearchHistory\\(next\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelPlayback.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveWatched\\(full\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "val\\ \\(ok,\\ upgradedHash\\)\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "val\\ hash\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveFavGroups\\(full\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveProfiles\\(current\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ store\\.saveTasteSignals\\(full\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelSettings.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "updateDownloadJob\\ =\\ viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "val\\ message\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ checkForUpdates\\(manual\\ =\\ true\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "viewModelScope\\.launch\\ \\{\\ delay\\(1500\\);\\ checkForUpdates\\(manual\\ =\\ false\\)\\ \\}",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: existing user-action entry reviewed 2027-01-02; explicit user action only, route background passes via PerformanceEngine (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/BrowseScreen.kt",
+   "line_pattern": "val\\ counts\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/BrowseScreen.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/DetailEpisodesProfiles.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "m3uFileLauncher\\.launch\\(arrayOf\\(\\ \\ \\ \\ \\ \\)\\)",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DetailEpisodesProfiles.kt",
+   "line_pattern": "runCatching\\ \\{\\ qrLauncher\\.launch\\(intent\\)\\ \\}",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DetailEpisodesProfiles.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DetailEpisodesProfiles.kt",
+   "line_pattern": "val\\ outcome\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "downloadsScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+   "line_pattern": "exportDownloadLauncher\\.launch\\(entry\\.fileName\\)",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+   "line_pattern": "val\\ playable\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+   "line_pattern": "val\\ polled\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/FeatureScreens.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "homeScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/ItemDetailScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "detailScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/ItemDetailScreen.kt",
+   "line_pattern": "notifPermission\\.launch\\(",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/ItemDetailScreen.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/MultiViewScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
-   "reason": "recording capture/exact alarms exempt, observe-only admission counted"
+   "line_pattern": "CoroutineScope\\(",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "line_pattern": "CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)\\.launch\\ \\{",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "line_pattern": "\\)\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "line_pattern": "\\)\\.launch\\ \\{",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "line_pattern": "job\\ =\\ scope\\.launch\\(",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(scopeJob\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "alarm: recording capture/exact alarms exempt, observe-only admission counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/RecordingUi.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "playback: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/Screens.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "backgroundScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+   "line_pattern": "private\\ val\\ backgroundScope\\ =\\ kotlinx\\.coroutines\\.CoroutineScope\\(",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+   "line_pattern": "scope\\ =\\ kotlinx\\.coroutines\\.CoroutineScope\\(",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+   "line_pattern": "async\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+   "line_pattern": "value\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "pinScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "line_pattern": "runCatching\\ \\{\\ voiceLauncher\\.launch\\(intent\\)\\ \\}\\.onFailure\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "line_pattern": "val\\ live\\ =\\ async\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "line_pattern": "val\\ series\\ =\\ async\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "line_pattern": "val\\ vod\\ =\\ async\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "line_pattern": "value\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsCatalog.kt",
+   "line_pattern": "refs\\.settingsScope\\.launch\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsData.kt",
+   "line_pattern": "refs\\.diagnosticsLauncher\\.launch\\(",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsData.kt",
+   "line_pattern": "refs\\.exportLauncher\\.launch\\(\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsData.kt",
+   "line_pattern": "refs\\.importLauncher\\.launch\\(",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsData.kt",
+   "line_pattern": "refs\\.settingsScope\\.launch\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsDialogs.kt",
+   "line_pattern": "refs\\.exportEncryptedLauncher\\.launch\\(",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsDialogs.kt",
+   "line_pattern": "refs\\.settingsScope\\.launch\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsDownloads.kt",
+   "line_pattern": "onClick\\ =\\ \\{\\ refs\\.downloadFolderLauncher\\.launch\\(null\\)\\ \\},",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsDownloads.kt",
+   "line_pattern": "refs\\.settingsScope\\.launch\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsPlayback.kt",
+   "line_pattern": "refs\\.backgroundAudioPermission\\.launch\\(",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "bridgeDebugLauncher\\.launch\\(",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "licensesText\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "settingsScope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "val\\ name\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "val\\ text\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "val\\ text\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/StalkerUi.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/StalkerUi.kt",
+   "line_pattern": "val\\ body\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/effects/AmbientEffect.kt",
-   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: Compose rememberCoroutineScope for user actions/visible UI, not background queues (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
-   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+   "line_pattern": "async\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+   "line_pattern": "worker\\ =\\ scope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/BrowseSnapshot.kt",
-   "reason": "browse snapshot verify routed via DISCOVERY lane in BrowseResultCache"
+   "line_pattern": "private\\ val\\ scope:\\ CoroutineScope\\ =\\ CoroutineScope\\(",
+   "reason": "routed-lane: browse snapshot verify routed via DISCOVERY lane in BrowseResultCache (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/BrowseSnapshot.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "routed-lane: browse snapshot verify routed via DISCOVERY lane in BrowseResultCache (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/CanonicalId.kt",
+   "line_pattern": "\\.newFixedThreadPool\\(threads\\)",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/CastIndexDb.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/ChannelLogo.kt",
-   "reason": "channel logo visible resolve, small cached fetch"
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "visible-ui: channel logo visible resolve, small cached fetch (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ChannelLogo.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "visible-ui: channel logo visible resolve, small cached fetch (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ChannelLogo.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "visible-ui: channel logo visible resolve, small cached fetch (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/DebouncedPersist.kt",
-   "reason": "tiny debounced persistence writes, no catalog-scale work"
+   "line_pattern": "val\\ launched\\ =\\ scope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: tiny debounced persistence writes, no catalog-scale work (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Featured.kt",
+   "line_pattern": "suspend\\ fun\\ fetchPopular\\(\\):\\ List<PopularTitle>\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Featured.kt",
+   "line_pattern": "val\\ body\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/FranchiseMetadata.kt",
+   "line_pattern": "val\\ members\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
-   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+   "line_pattern": "CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "scope\\.async\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "val\\ cast\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "val\\ cinemeta\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "val\\ episodes\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "line_pattern": "val\\ tmdb\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/MediaDownload.kt",
-   "reason": "user-requested downloads and their persistence; ConnectionBudget governs provider slots"
+   "line_pattern": "async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/MediaDownload.kt",
+   "line_pattern": "job\\ =\\ scope\\.launch\\(start\\ =\\ CoroutineStart\\.LAZY\\)\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/MediaDownload.kt",
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(scopeJob\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/MediaDownload.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "user-tapped: user-requested downloads and their persistence; ConnectionBudget governs provider slots (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/PersonBio.kt",
+   "line_pattern": "val\\ bio\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/PersonPhoto.kt",
+   "line_pattern": "suspend\\ fun\\ fetchPhoto\\(name:\\ String\\):\\ PhotoResult\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/PersonPhoto.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/PlaybackMediaCache.kt",
+   "line_pattern": "kotlinx\\.coroutines\\.withContext\\(kotlinx\\.coroutines\\.Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
-   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+   "line_pattern": "BackgroundWorkGate\\.awaitIdleStrict\\(staggerMs\\ =\\ 1_400L\\)",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+   "line_pattern": "async\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+   "line_pattern": "worker\\ =\\ scope\\.launch\\ \\{\\ drain\\(\\)\\ \\}",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/ReminderReceiver.kt",
-   "reason": "reminder alarm receiver/scheduler, exact-time exempt"
+   "line_pattern": "CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)\\.launch\\ \\{",
+   "reason": "alarm: reminder alarm receiver/scheduler, exact-time exempt (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/ReminderScheduler.kt",
-   "reason": "reminder alarm receiver/scheduler, exact-time exempt"
+   "line_pattern": "CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)\\.launch\\ \\{",
+   "reason": "alarm: reminder alarm receiver/scheduler, exact-time exempt (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/SkipSegments.kt",
+   "line_pattern": "val\\ found\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
-   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+   "line_pattern": "MIRROR_SCOPE\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "\\):\\ Boolean\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "\\):\\ BrowseSnapshot\\?\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "\\):\\ List<StreamItem>\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "pending\\ =\\ processScope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "private\\ val\\ MIRROR_SCOPE\\ =\\ CoroutineScope\\(",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "private\\ val\\ processScope\\ =\\ CoroutineScope\\(",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "processScope\\.launch\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "processScope\\.launch\\ \\{\\ migrateCredentialUrls\\(\\)\\ \\}",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "suspend\\ fun\\ loadCatalogCache\\(profileId:\\ String\\):\\ Catalog\\?\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{\\ saveSqliteCache\\(key,\\ capped\\)\\ \\}",
+   "reason": "routed-lane: queue scope hosts work admitted through PerformanceEngine lanes/gate (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/SubtitleSearch.kt",
+   "line_pattern": "\\):\\ File\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/SubtitleSearch.kt",
+   "line_pattern": "\\):\\ List<Result>\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
-   "reason": "trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent"
+   "line_pattern": "CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "\\):\\ List<TrailerCandidate>\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "\\}\\ \\+\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "else\\ async\\(Dispatchers\\.IO\\)\\ \\{\\ probe\\(audioUrl\\)\\ \\}",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "if\\ \\(!withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "searchScope\\.async\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "searchScope\\.async\\ \\{\\ resolveStreamInternal\\(it\\)\\ \\}",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "val\\ serverMeta\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "val\\ video\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{\\ probe\\(attempt\\.videoUrl\\)\\ \\}",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Updater.kt",
+   "line_pattern": "\\):\\ FetchOutcome\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Updater.kt",
+   "line_pattern": "\\):\\ File\\?\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Updater.kt",
+   "line_pattern": "async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Updater.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
-   "reason": "live Watch Together session traffic, user-joined"
+   "line_pattern": "cloudflareHeartbeatJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "cloudflareReconnectJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "cloudflareStableJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "mqttPingJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "mqttReconnectJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "mqttStableJob\\ =\\ scope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
-   "reason": "live Watch Together session traffic, user-joined"
+   "line_pattern": "Thread\\(runnable,\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)\\.apply\\ \\{\\ isDaemon\\ =\\ true\\ \\}",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "bufferingTimeoutJob\\ =\\ sessionScope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "clockPingJob\\ =\\ sessionScope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "electionJob\\ =\\ sessionScope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "java\\.util\\.concurrent\\.Executors\\.newSingleThreadExecutor\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "kotlinx\\.coroutines\\.CoroutineScope\\(",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "memberExpiryJob\\ =\\ sessionScope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "line_pattern": "sessionScope\\.launch\\ \\{",
+   "reason": "user-tapped: live Watch Together session traffic, user-joined (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "\\):\\ T\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{\\ JsonUtil\\.parseOrNull\\(text\\)\\ \\}",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{\\ parser\\(root\\)\\ \\}",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "return\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ accountDeferred\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ liveCatsDeferred\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ partial\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ root\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{\\ JsonUtil\\.parseOrNull\\(text\\)\\ \\}",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ seriesCatsDeferred\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ seriesDeferred\\ =\\ async\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ text\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{\\ tmp\\.readText\\(Charsets\\.UTF_8\\)\\ \\}",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ tmp\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ vodCatsDeferred\\ =\\ async\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "val\\ vodDeferred\\ =\\ async\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/XtreamApi.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "routed-lane: existing entry reviewed 2027-01-02; queue/scope hosts PerformanceEngine-admitted work or small persistence, re-review by expiry (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt",
+   "line_pattern": "Executors\\.newSingleThreadExecutor\\ \\{\\ runnable\\ \\->",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt",
+   "line_pattern": "Thread\\(runnable,\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)\\.apply\\ \\{\\ isDaemon\\ =\\ true\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt",
+   "line_pattern": "import\\ java\\.util\\.concurrent\\.ExecutorService",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/CastSupport.kt",
+   "line_pattern": "val\\ executor:\\ ExecutorService\\ =",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/Dlna.kt",
+   "line_pattern": "\\):\\ String\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/Dlna.kt",
+   "line_pattern": "async\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/Dlna.kt",
+   "line_pattern": "val\\ clip\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/Dlna.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/Dlna.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.IO\\)\\ \\{\\ probe\\.awaitFetch\\(\\)\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaCastService.kt",
-   "reason": "playback/cast path exempt, never governed by background budgets"
+   "line_pattern": "private\\ val\\ scope\\ =\\ CoroutineScope\\(SupervisorJob\\(\\)\\ \\+\\ Dispatchers\\.IO\\)",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaCastService.kt",
+   "line_pattern": "scope\\.launch\\ \\{",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaRelay.kt",
+   "line_pattern": "Thread\\(\\{\\ acceptLoop\\(socket\\)\\ \\},\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaRelay.kt",
+   "line_pattern": "Thread\\(runnable,\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)\\.apply\\ \\{\\ isDaemon\\ =\\ true\\ \\}",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaRelay.kt",
+   "line_pattern": "import\\ java\\.util\\.concurrent\\.ThreadPoolExecutor",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaRelay.kt",
+   "line_pattern": "private\\ val\\ executor\\ =\\ ThreadPoolExecutor\\(",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/LivePanels.kt",
+   "line_pattern": "value\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerCastDialog.kt",
+   "line_pattern": "refs\\.playerScope\\.launch\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerMoreSheet.kt",
+   "line_pattern": "refs\\.subtitleLauncher\\.launch\\(arrayOf\\(\\ \\ \\ \\ \\ \\)\\)",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt",
-   "reason": "playback/cast path exempt, never governed by background budgets"
+   "line_pattern": "kotlinx\\.coroutines\\.withContext\\(kotlinx\\.coroutines\\.Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt",
+   "line_pattern": "pendingSeekJob\\ =\\ playerScope\\.launch\\ \\{",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt",
+   "line_pattern": "playerScope\\.launch\\ \\{",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt",
+   "line_pattern": "playerScope\\.launch\\ \\{\\ delay\\(1_500\\);\\ if\\ \\(player\\.playbackState\\ ==\\ Player\\.STATE_READY\\)\\ onRecordHistory\\(\\)\\ \\}",
+   "reason": "playback: playback/cast path exempt, never governed by background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerSubtitleUi.kt",
+   "line_pattern": "refs\\.playerScope\\.launch\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/ScrubThumbnails.kt",
+   "line_pattern": "val\\ bitmap\\ =\\ withContext\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "playback: existing playback/cast entry reviewed 2027-01-02; playback path exempt from background budgets (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
-   "reason": "scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted"
+   "line_pattern": "host\\.scope\\.launch\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "scheduleJob\\ =\\ host\\.scope\\.launch\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "selfJob\\ =\\ host\\.scope\\.launch\\(Dispatchers\\.IO\\)\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "val\\ applied\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "val\\ currentPrepared\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "val\\ fingerprint\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "line_pattern": "val\\ prepared\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
+   "reason": "user-tapped: scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/ComponentsBackdrop.kt",
+   "line_pattern": "val\\ bmp\\ =\\ kotlinx\\.coroutines\\.withContext\\(kotlinx\\.coroutines\\.Dispatchers\\.Default\\)\\ \\{",
+   "reason": "visible-ui: existing visible-UI/user-action scope entry reviewed 2027-01-02; not a background queue (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
-   "reason": "visible poster/badge resolves, urgent visible path"
+   "line_pattern": "colorScope\\.launch\\ \\{",
+   "reason": "visible-ui: visible poster/badge resolves, urgent visible path (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
    "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
-   "reason": "colour compute gated by COLOUR admission via DataUiBridge"
+   "line_pattern": "Executors\\.newSingleThreadExecutor\\ \\{\\ runnable\\ \\->",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
-   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt#gate-wait",
-   "reason": "awaitIdle checks PerformanceEngine.admit(PREFETCH) in same loop"
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "line_pattern": "Thread\\(\\{",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   },
   {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt#gate-wait",
-   "reason": "awaitBackgroundIdle checks PerformanceEngine.admit(CATALOG) in same loop"
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "line_pattern": "Thread\\(runnable,\\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\ \\)\\.apply\\ \\{",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "line_pattern": "private\\ val\\ solveScope\\ =\\ CoroutineScope\\(",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "line_pattern": "solveScope\\.launch\\ \\{",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "line_pattern": "solveScope\\.launch\\ \\{\\ persistPool\\(key,\\ palette\\)\\ \\}",
+   "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
   }
- ]
+ ],
+ "coverage_exempt": []
 }

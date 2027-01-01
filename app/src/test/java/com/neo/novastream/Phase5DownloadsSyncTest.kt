@@ -1,5 +1,7 @@
 package com.neo.novastream
 
+import com.neo.novastream.ui.DownloadRouting
+
 import com.neo.novastream.data.AppSettings
 import com.neo.novastream.data.BridgeCrypto
 import com.neo.novastream.data.BridgeLocalState
@@ -15,6 +17,9 @@ import com.neo.novastream.data.ProfileType
 import com.neo.novastream.data.SegmentedDownloader
 import com.neo.novastream.data.ViewerMaturity
 import com.neo.novastream.data.ViewerProfile
+import com.neo.novastream.ui.DownloadRemoval
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.nio.file.Files
 import kotlinx.serialization.json.JsonArray
@@ -122,6 +127,40 @@ class Phase5DownloadsSyncTest {
     }
 
     // ---- Downloads: owned variants / orphans ----
+
+    @Test
+    fun downloadRemoveAwaitsWriterBeforeDeletingFiles() {
+        // Exact removal sequencing: delete must not run
+        // until the writer has fully unwound, otherwise a
+        // segment recreates its .part after deletion.
+        val order = mutableListOf<String>()
+        var writerDone = false
+        runBlocking {
+            DownloadRemoval.cancelWriterThenDelete(
+                cancelAndAwaitWriter = {
+                    order += "writer-cancel-start"
+                    delay(50)
+                    writerDone = true
+                    order += "writer-done"
+                },
+                deleteFiles = {
+                    assertTrue(
+                        "files deleted before writer awaited",
+                        writerDone,
+                    )
+                    order += "delete-files"
+                },
+            )
+        }
+        assertEquals(
+            listOf(
+                "writer-cancel-start",
+                "writer-done",
+                "delete-files",
+            ),
+            order,
+        )
+    }
 
     @Test
     fun ownedNamesCoverFallbackBackupAndStaging() {
@@ -431,4 +470,35 @@ class Phase5DownloadsSyncTest {
         )
         assertEquals("Before", rolled.globalSettings.themePack)
     }
+
+    @Test
+    fun downloadRoutingUserTapUrgentBackgroundDefers() {
+        // User-tapped start: urgent exemption, never
+        // delayed by admission.
+        assertEquals(
+            DownloadRouting.StartDecision.URGENT_USER_TAP,
+            DownloadRouting.startDecision(userTapped = true),
+        )
+        // Auto-resume / subtitle background: admission +
+        // lease path, and a refused lease defers the work
+        // intact instead of running unbounded.
+        assertEquals(
+            DownloadRouting.StartDecision
+                .BACKGROUND_ADMISSION,
+            DownloadRouting.startDecision(userTapped = false),
+        )
+        assertEquals(
+            DownloadRouting.BackgroundDecision.RUN,
+            DownloadRouting.backgroundDecision(
+                leaseAcquired = true,
+            ),
+        )
+        assertEquals(
+            DownloadRouting.BackgroundDecision.DEFER,
+            DownloadRouting.backgroundDecision(
+                leaseAcquired = false,
+            ),
+        )
+    }
+
 }

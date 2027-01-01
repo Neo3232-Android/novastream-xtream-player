@@ -123,6 +123,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -137,6 +138,42 @@ import java.util.UUID
 
 // Downloads domain (structure batch): verbatim move from
 // AppViewModel as extension functions; zero behaviour change.
+
+/**
+ * Download routing (engine routing batch). Lane choice:
+ * PREFETCH, not SYNC — auto-resume and subtitle bundling
+ * are background fetches competing with posters/ratings
+ * for bandwidth (the prefetch class), while SYNC is
+ * scheduled state sync. A user-tapped start is an explicit
+ * urgent exemption (counted via noteUrgent, registered
+ * routed, never delayed); background entry points wait
+ * for PREFETCH admission and hold a lease, and a refused
+ * lease defers the work intact instead of running
+ * unbounded. Pure for tests.
+ */
+internal object DownloadRouting {
+    enum class StartDecision {
+        URGENT_USER_TAP, BACKGROUND_ADMISSION,
+    }
+
+    enum class BackgroundDecision { RUN, DEFER }
+
+    fun startDecision(userTapped: Boolean): StartDecision =
+        if (userTapped) {
+            StartDecision.URGENT_USER_TAP
+        } else {
+            StartDecision.BACKGROUND_ADMISSION
+        }
+
+    fun backgroundDecision(
+        leaseAcquired: Boolean,
+    ): BackgroundDecision =
+        if (leaseAcquired) {
+            BackgroundDecision.RUN
+        } else {
+            BackgroundDecision.DEFER
+        }
+}
 
 fun AppViewModel.downloadSeason(requests: List<PlayRequest>, packId: String = "pack-${System.currentTimeMillis()}"): Int {
     var started = 0
@@ -201,6 +238,10 @@ fun AppViewModel.retryDownload(
 
 internal suspend fun AppViewModel.retryDownloadSuspend(
     entry: DownloadEntry,
+    // False only from maybeAutoResumeDownloads, which
+    // already waited for PREFETCH admission and holds a
+    // lease; every other caller is a user tap.
+    userTapped: Boolean = true,
 ): Boolean {
         val item = _state.value.itemIndex[
             "${entry.type}_${entry.itemId}"
@@ -229,7 +270,10 @@ internal suspend fun AppViewModel.retryDownloadSuspend(
             else -> null
         }
         return request != null &&
-            startDownload(request, reuseEntry = entry)
+            startDownload(
+                request, reuseEntry = entry,
+                userTapped = userTapped,
+            )
 }
 
 /**
@@ -262,24 +306,97 @@ internal fun AppViewModel.maybeAutoResumeDownloads() {
     autoResumeRunning = true
     viewModelScope.launch {
         try {
-            for (entry in entries) {
-                pendingAutoResumeIds =
-                    pendingAutoResumeIds - entry.downloadId
-                updateDownloads {
-                    DownloadsViewModel.markPaused(
-                        it, entry.downloadId, false,
-                    )
+            for ((index, entry) in entries.withIndex()) {
+                // Engine routing: background resume waits
+                // for PREFETCH admission and holds a lease
+                // per entry (checkpoint between entries);
+                // a refused lease defers this and the
+                // remaining entries intact — their ids stay
+                // pending for the next publish trigger —
+                // instead of resuming unbounded mid-scroll/
+                // playback. User-tapped resume never waits
+                // (retryDownload path).
+                if (index > 0) {
+                    val admitted = try {
+                        withTimeoutOrNull(10_000L) {
+                            com.neo.novastream.data
+                                .PerformanceEngine.checkpoint(
+                                    com.neo.novastream.data
+                                        .PerformanceEngine
+                                        .Lane.PREFETCH,
+                                )
+                            true
+                        }
+                    } catch (e: CancellationException) {
+                        if (!currentCoroutineContext()
+                                .isActive
+                        ) {
+                            throw e
+                        }
+                        null
+                    }
+                    if (admitted != true) break
                 }
-                downloadsRepository.resume(entry.downloadId)
-                val started = retryDownloadSuspend(
-                    entry.copy(paused = false),
-                )
-                if (!started) {
+                com.neo.novastream.data.PerformanceEngine
+                    .awaitAdmission(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.PREFETCH,
+                    )
+                val registration =
+                    com.neo.novastream.data.PerformanceEngine
+                        .expectRouted(
+                            com.neo.novastream.data
+                                .PerformanceEngine
+                                .Lane.PREFETCH,
+                            label = "download-auto-resume",
+                        )
+                // Watchdog covers the series-detail
+                // re-resolve network fetch.
+                val lease = com.neo.novastream.data
+                    .PerformanceEngine.tryAcquireLease(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.PREFETCH,
+                        label = "download-auto-resume",
+                        watchdogMs = 120_000L,
+                    )
+                if (DownloadRouting.backgroundDecision(
+                        leaseAcquired = lease != null,
+                    ) == DownloadRouting
+                        .BackgroundDecision.DEFER
+                ) {
+                    registration.close()
+                    break
+                }
+                registration.attach(lease!!)
+                try {
+                    pendingAutoResumeIds =
+                        pendingAutoResumeIds - entry.downloadId
                     updateDownloads {
                         DownloadsViewModel.markPaused(
-                            it, entry.downloadId, true,
+                            it, entry.downloadId, false,
                         )
                     }
+                    downloadsRepository.resume(entry.downloadId)
+                    val started = retryDownloadSuspend(
+                        entry.copy(paused = false),
+                        userTapped = false,
+                    )
+                    // Success = the resume work completed;
+                    // a title gone from the catalog is not
+                    // lane sickness for the breaker.
+                    lease.close(success = true)
+                    if (!started) {
+                        updateDownloads {
+                            DownloadsViewModel.markPaused(
+                                it, entry.downloadId, true,
+                            )
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    lease.closeCancelled()
+                    throw e
+                } finally {
+                    registration.close()
                 }
             }
         } finally {
@@ -300,6 +417,11 @@ fun AppViewModel.retryDownloadSubtitle(
     entry: DownloadEntry,
     onResult: (Boolean) -> Unit = {},
 ) {
+    // User-tapped: urgent exemption counted, never delayed.
+    com.neo.novastream.data.PerformanceEngine.noteUrgent(
+        com.neo.novastream.data.PerformanceEngine
+            .Lane.PREFETCH,
+    )
     viewModelScope.launch(Dispatchers.IO) {
         val ok = bundleSubtitleForEntry(entry)
         withContext(Dispatchers.Main) { onResult(ok) }
@@ -353,9 +475,74 @@ internal fun AppViewModel.maybeRetryMissingDownloadSubtitles() {
     subtitleRetryStarted = true
     if (entries.isEmpty()) return
     viewModelScope.launch(Dispatchers.IO) {
-        for (entry in entries) {
+        for ((index, entry) in entries.withIndex()) {
             if (watchingNow) break
-            runCatching { bundleSubtitleForEntry(entry) }
+            // Engine routing: background subtitle search
+            // waits for PREFETCH admission and holds a
+            // lease per entry (checkpoint between
+            // entries); a refused lease defers the rest
+            // and re-arms the pass for the next trigger
+            // instead of searching unbounded.
+            if (index > 0) {
+                val admitted = try {
+                    withTimeoutOrNull(10_000L) {
+                        com.neo.novastream.data
+                            .PerformanceEngine.checkpoint(
+                                com.neo.novastream.data
+                                    .PerformanceEngine
+                                    .Lane.PREFETCH,
+                            )
+                        true
+                    }
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) {
+                        throw e
+                    }
+                    null
+                }
+                if (admitted != true) {
+                    subtitleRetryStarted = false
+                    break
+                }
+            }
+            com.neo.novastream.data.PerformanceEngine
+                .awaitAdmission(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                )
+            val registration = com.neo.novastream.data
+                .PerformanceEngine.expectRouted(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                    label = "download-subtitle-retry",
+                )
+            val lease = com.neo.novastream.data
+                .PerformanceEngine.tryAcquireLease(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                    label = "download-subtitle-retry",
+                    watchdogMs = 120_000L,
+                )
+            if (DownloadRouting.backgroundDecision(
+                    leaseAcquired = lease != null,
+                ) == DownloadRouting.BackgroundDecision.DEFER
+            ) {
+                registration.close()
+                subtitleRetryStarted = false
+                break
+            }
+            registration.attach(lease!!)
+            try {
+                // Success = the search completed; "no
+                // subtitle found" is not lane sickness.
+                runCatching { bundleSubtitleForEntry(entry) }
+                lease.close(success = true)
+            } catch (e: CancellationException) {
+                lease.closeCancelled()
+                throw e
+            } finally {
+                registration.close()
+            }
             delay(250)
         }
     }
@@ -366,6 +553,10 @@ internal fun AppViewModel.startDownload(
     reuseEntry: DownloadEntry?,
     packId: String = "",
     queueOrder: Long = 0L,
+    // False only from auto-resume (already admission-
+    // gated + leased by the caller); every other entry
+    // is a user tap and is never delayed.
+    userTapped: Boolean = true,
 ): Boolean {
     val url = request.url
     if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) {
@@ -449,14 +640,60 @@ internal fun AppViewModel.startDownload(
             downloadsRepository.saveEntries(updated)
         }
     }
-    if (MediaDownloadService.start(
-            context, ownId, request.url, request.title, fileName,
-            _state.value.settings.effectiveUserAgent(),
-            headers = request.httpHeaders,
-            fallbackUrl = request.fallbackUrl,
-            maxConnections = downloadMaxConnections(),
-        )
-    ) {
+    // Engine routing: a user-tapped start is an explicit
+    // urgent exemption — counted via noteUrgent,
+    // registered routed, and bounded by a PREFETCH lease
+    // around the synchronous service start when a slot is
+    // free. It is NEVER delayed or refused: no admission
+    // wait, and a refused lease still starts immediately.
+    // (The download itself then runs in the foreground
+    // service under its own gate, outside this lease.)
+    val serviceStarted = run {
+        val urgent = DownloadRouting.startDecision(
+            userTapped,
+        ) == DownloadRouting.StartDecision.URGENT_USER_TAP
+        val registration = if (urgent) {
+            com.neo.novastream.data.PerformanceEngine
+                .noteUrgent(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                )
+            com.neo.novastream.data.PerformanceEngine
+                .expectRouted(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                    label = "download-start",
+                )
+        } else {
+            null
+        }
+        val lease = if (urgent) {
+            com.neo.novastream.data.PerformanceEngine
+                .tryAcquireLease(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.PREFETCH,
+                    label = "download-start",
+                )
+        } else {
+            null
+        }
+        if (lease != null) registration?.attach(lease)
+        try {
+            val started = MediaDownloadService.start(
+                context, ownId, request.url, request.title,
+                fileName,
+                _state.value.settings.effectiveUserAgent(),
+                headers = request.httpHeaders,
+                fallbackUrl = request.fallbackUrl,
+                maxConnections = downloadMaxConnections(),
+            )
+            lease?.close(success = started)
+            started
+        } finally {
+            registration?.close()
+        }
+    }
+    if (serviceStarted) {
         if (reuseEntry != null) {
             // A manual retry/resume clears the persisted
             // paused/stopped marker for this entry.
@@ -503,18 +740,58 @@ internal fun AppViewModel.startDownload(
 internal fun AppViewModel.bundleDownloadSubtitle(downloadId: Long, request: PlayRequest) {
     val language = _state.value.settings.downloadSubtitleLanguage.ifBlank { return }
     viewModelScope.launch(Dispatchers.IO) {
-        val episode = request.episodes.getOrNull(request.episodeIndex)
-        val item = _state.value.itemIndex["${request.type}_${request.itemId}"]
-        val imdbId = item?.let { runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull() }
-        val title = request.seriesName.ifBlank { request.title.substringBefore(" —") }
-        fetchAndStoreDownloadSubtitle(
-            downloadId = downloadId,
-            title = title,
-            language = language,
-            imdbId = imdbId,
-            season = episode?.season,
-            episode = episode?.episodeNum,
-        )
+        // Engine routing: the download start was the user
+        // tap (urgent, already running); this subtitle
+        // search is background work — PREFETCH admission
+        // + lease before it runs. A refused lease skips
+        // the bundle; the startup retry pass and manual
+        // per-entry retry still cover it.
+        com.neo.novastream.data.PerformanceEngine
+            .awaitAdmission(
+                com.neo.novastream.data.PerformanceEngine
+                    .Lane.PREFETCH,
+            )
+        val registration = com.neo.novastream.data
+            .PerformanceEngine.expectRouted(
+                com.neo.novastream.data.PerformanceEngine
+                    .Lane.PREFETCH,
+                label = "download-subtitle-bundle",
+            )
+        val lease = com.neo.novastream.data.PerformanceEngine
+            .tryAcquireLease(
+                com.neo.novastream.data.PerformanceEngine
+                    .Lane.PREFETCH,
+                label = "download-subtitle-bundle",
+                watchdogMs = 120_000L,
+            )
+        if (DownloadRouting.backgroundDecision(
+                leaseAcquired = lease != null,
+            ) == DownloadRouting.BackgroundDecision.DEFER
+        ) {
+            registration.close()
+            return@launch
+        }
+        registration.attach(lease!!)
+        try {
+            val episode = request.episodes.getOrNull(request.episodeIndex)
+            val item = _state.value.itemIndex["${request.type}_${request.itemId}"]
+            val imdbId = item?.let { runCatching { ImdbRatings.ensureImdbId(it) }.getOrNull() }
+            val title = request.seriesName.ifBlank { request.title.substringBefore(" —") }
+            fetchAndStoreDownloadSubtitle(
+                downloadId = downloadId,
+                title = title,
+                language = language,
+                imdbId = imdbId,
+                season = episode?.season,
+                episode = episode?.episodeNum,
+            )
+            lease.close(success = true)
+        } catch (e: CancellationException) {
+            lease.closeCancelled()
+            throw e
+        } finally {
+            registration.close()
+        }
     }
 }
 
@@ -912,6 +1189,25 @@ fun AppViewModel.downloadPlayRequest(
         localEpisodeDownloadIds = pool.zip(episodes).associate { (pair, ep) -> ep.id to pair.first.downloadId },
         canonicalId = entry.canonicalId, releaseYear = entry.releaseYear,
     )
+}
+
+/**
+ * Download-removal sequencing (phase5-download-remove-
+ * awaits-writer): the writer is cancelled AND awaited to
+ * completion BEFORE any file is deleted, so a segment can
+ * never recreate its .part after deletion. Pure sequencing
+ * so the ordering is unit-tested on this exact path;
+ * AppViewModel.cancelAndDeleteDownloadFiles is the caller
+ * every removal path funnels through.
+ */
+internal object DownloadRemoval {
+    suspend fun cancelWriterThenDelete(
+        cancelAndAwaitWriter: suspend () -> Unit,
+        deleteFiles: () -> Unit,
+    ) {
+        cancelAndAwaitWriter()
+        deleteFiles()
+    }
 }
 
 fun AppViewModel.removeDownload(entry: DownloadEntry) {

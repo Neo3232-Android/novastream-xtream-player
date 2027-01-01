@@ -1,5 +1,7 @@
 package com.neo.novastream
 
+import com.neo.novastream.ui.CatalogRouting
+
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.CatalogQuery
@@ -587,6 +589,52 @@ class CatalogQueryTest {
         assertFalse(fast.contains("4"))
         assertFalse(fast.contains("5"))
     }
+
+    @Test
+    fun catalogRoutingManualAndFirstLoadUrgentAutoAwaits() {
+        // Manual tap / profile edit: urgent, never gated,
+        // cache or not.
+        assertEquals(
+            CatalogRouting.Decision.URGENT_MANUAL,
+            CatalogRouting.decide(
+                manualRefresh = true, profileEdited = false,
+                autoRefresh = false, hasCache = true,
+            ),
+        )
+        assertEquals(
+            CatalogRouting.Decision.URGENT_MANUAL,
+            CatalogRouting.decide(
+                manualRefresh = false, profileEdited = true,
+                autoRefresh = false, hasCache = false,
+            ),
+        )
+        // First load with nothing painting: the loading
+        // screen itself, never admission-gated.
+        assertEquals(
+            CatalogRouting.Decision.URGENT_FIRST_LOAD,
+            CatalogRouting.decide(
+                manualRefresh = false, profileEdited = false,
+                autoRefresh = true, hasCache = false,
+            ),
+        )
+        // Automatic/background with a usable cache
+        // painting: waits for CATALOG admission.
+        assertEquals(
+            CatalogRouting.Decision.AWAIT_ADMISSION,
+            CatalogRouting.decide(
+                manualRefresh = false, profileEdited = false,
+                autoRefresh = true, hasCache = true,
+            ),
+        )
+        assertEquals(
+            CatalogRouting.Decision.AWAIT_ADMISSION,
+            CatalogRouting.decide(
+                manualRefresh = false, profileEdited = false,
+                autoRefresh = false, hasCache = true,
+            ),
+        )
+    }
+
 }
 
 // v1.2.384: reviewed, values unchanged.

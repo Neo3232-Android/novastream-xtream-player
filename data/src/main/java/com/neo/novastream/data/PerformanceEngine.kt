@@ -1,15 +1,19 @@
 package com.neo.novastream.data
 
+import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Performance Engine coordinator (v1.2.380, Mohammed approved):
@@ -62,7 +66,38 @@ object PerformanceEngine {
         private set
 
     fun setScreenBudget(budget: ScreenBudget) {
-        screenBudget = budget
+        if (screenBudget != budget) {
+            screenBudget = budget
+            notifyAdmissionChanged()
+        }
+    }
+
+    // ---- Admission signal (core hardening) ----
+    // Waiters (awaitAdmission / run / checkpoint) suspend on
+    // this version instead of polling with fixed delays.
+    // Every input that can flip an admission decision bumps
+    // it: screen budget, critical sections, degradation and
+    // learning changes, environment, scroll edges, breaker
+    // open/close, and a lease slot freeing. The only timed
+    // wake left is degraded-cooldown expiry, which no event
+    // announces.
+    private val admissionVersion = MutableStateFlow(0L)
+
+    fun notifyAdmissionChanged() {
+        admissionVersion.value += 1
+    }
+
+    /** Suspend until the next admission change, or until
+     *  [timeoutMs] (degraded expiry) passes. No polling. */
+    private suspend fun awaitAdmissionChange(timeoutMs: Long?) {
+        val seen = admissionVersion.value
+        if (timeoutMs == null) {
+            admissionVersion.first { it != seen }
+        } else {
+            withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+                admissionVersion.first { it != seen }
+            }
+        }
     }
 
     fun screenBudgetFor(screen: String): ScreenBudget =
@@ -94,10 +129,15 @@ object PerformanceEngine {
         meteredNetwork: Boolean = this.meteredNetwork,
         batterySaver: Boolean = this.batterySaver,
     ) {
+        val changed = this.thermalSevere != thermalSevere ||
+            this.lowMemory != lowMemory ||
+            this.meteredNetwork != meteredNetwork ||
+            this.batterySaver != batterySaver
         this.thermalSevere = thermalSevere
         this.lowMemory = lowMemory
         this.meteredNetwork = meteredNetwork
         this.batterySaver = batterySaver
+        if (changed) notifyAdmissionChanged()
     }
 
     private fun isHeavy(lane: Lane): Boolean = lane in setOf(
@@ -183,10 +223,14 @@ object PerformanceEngine {
     fun learnRecover(current: Double): Double =
         (current + 0.05).coerceIn(MULTIPLIER_MIN, MULTIPLIER_MAX)
 
+    /** Floor, not ceil: a learned 0.7 on a 2-wide lane is
+     *  really 1 concurrent (ceil made learning a no-op for
+     *  every lane until the multiplier hit the floor). The
+     *  maxOf(1, ...) clamp still prevents stranding. */
     fun effectiveConcurrency(lane: Lane, multiplier: Double): Int =
         maxOf(
             1,
-            kotlin.math.ceil(
+            kotlin.math.floor(
                 lane.maxConcurrent *
                     multiplier.coerceIn(
                         MULTIPLIER_MIN, MULTIPLIER_MAX,
@@ -196,6 +240,121 @@ object PerformanceEngine {
 
     fun laneMultiplier(lane: Lane): Double =
         state(lane).multiplier
+
+    /** Below this multiplier a lane has learned that this
+     *  device janks under it: admission itself tightens,
+     *  not just concurrency (one learn-down is 0.7 and only
+     *  narrows concurrency; a second spike reaches 0.49 and
+     *  starts deferring). */
+    const val LEARNED_STRICT_THRESHOLD = 0.6
+
+    /**
+     * Pure learned-deferral policy (behaviour-tested):
+     * when [multiplier] < [LEARNED_STRICT_THRESHOLD],
+     * non-urgent admission on strict screens (Home/SeeAll/
+     * Browse/Player) is degraded-style light-lane only
+     * (PREFETCH/METADATA, plus EFFECTS whose visible-glow
+     * scroll exemption is preserved); idle screens
+     * (Settings/Other) still drain every lane so learned
+     * work is deferred, never stranded. URGENT/RECORDING
+     * are always exempt.
+     */
+    fun learnedAllows(
+        lane: Lane,
+        screen: ScreenBudget,
+        multiplier: Double,
+    ): Boolean {
+        if (lane == Lane.URGENT || lane == Lane.RECORDING) {
+            return true
+        }
+        if (multiplier >= LEARNED_STRICT_THRESHOLD) return true
+        if (screen == ScreenBudget.SETTINGS ||
+            screen == ScreenBudget.OTHER
+        ) {
+            return true
+        }
+        return lane == Lane.PREFETCH ||
+            lane == Lane.METADATA ||
+            lane == Lane.EFFECTS
+    }
+
+    // ---- Learning persistence ----
+    // Multipliers used to reset to 1.0 on every process
+    // death, so the engine re-learned the same jank lesson
+    // every launch. The store is injected (data-layer hook)
+    // so tests use a fake and the app wires SharedPreferences
+    // via [initLearningPersistence].
+    @Volatile
+    private var learningSave: ((Map<Lane, Double>) -> Unit)? = null
+
+    /**
+     * Install the learning store: [load] is read once now
+     * and applied (clamped); [save] is called with the full
+     * multiplier map only when a learn step actually changes
+     * a value (change-throttled, never per frame).
+     */
+    fun installLearningStore(
+        load: () -> Map<Lane, Double>,
+        save: (Map<Lane, Double>) -> Unit,
+    ) {
+        learningSave = save
+        val loaded = runCatching { load() }.getOrDefault(emptyMap())
+        var changed = false
+        for ((lane, multiplier) in loaded) {
+            if (lane == Lane.URGENT || lane == Lane.RECORDING) {
+                continue
+            }
+            val clamped = multiplier.coerceIn(
+                MULTIPLIER_MIN, MULTIPLIER_MAX,
+            )
+            val st = state(lane)
+            if (st.multiplier != clamped) {
+                st.multiplier = clamped
+                changed = true
+            }
+        }
+        if (changed) notifyAdmissionChanged()
+    }
+
+    /** SharedPreferences wiring, same pattern as
+     *  Updater.initPersistence. WIRING NEEDED (outside this
+     *  file's scope): one call next to
+     *  `Updater.initPersistence(getApplication())` in
+     *  AppViewModel, i.e.
+     *  `PerformanceEngine.initLearningPersistence(getApplication())`.
+     *  Until then multipliers still learn in-process only. */
+    fun initLearningPersistence(context: Context) {
+        val sp = context.getSharedPreferences(
+            "perf_engine_learning", Context.MODE_PRIVATE,
+        )
+        installLearningStore(
+            load = {
+                Lane.entries.associateWith { lane ->
+                    sp.getFloat(
+                        lane.name, MULTIPLIER_MAX.toFloat(),
+                    ).toDouble()
+                }
+            },
+            save = { multipliers ->
+                val editor = sp.edit()
+                for ((lane, multiplier) in multipliers) {
+                    editor.putFloat(lane.name, multiplier.toFloat())
+                }
+                editor.apply()
+            },
+        )
+    }
+
+    /** Persist after a learn step; no-op when nothing
+     *  changed or no store is installed. */
+    private fun persistLearningIfChanged(changed: Boolean) {
+        if (!changed) return
+        val save = learningSave ?: return
+        val snapshot = Lane.entries
+            .filter { it != Lane.URGENT && it != Lane.RECORDING }
+            .associateWith { state(it).multiplier }
+        runCatching { save(snapshot) }
+    }
 
     /** Kill switches; defaults preserve current behaviour. */
     object Flags {
@@ -222,12 +381,14 @@ object PerformanceEngine {
 
     fun beginCritical() {
         criticalDepth.incrementAndGet()
+        notifyAdmissionChanged()
     }
 
     fun endCritical() {
         if (criticalDepth.updateAndGet { if (it > 0) it - 1 else 0 } == 0) {
             BackgroundWorkGate.onPosterActivity()
         }
+        notifyAdmissionChanged()
     }
 
     fun isCritical(): Boolean = criticalDepth.get() > 0
@@ -262,6 +423,17 @@ object PerformanceEngine {
         val bypassed: Long = 0,
         val urgent: Long = 0,
         val multiplier: Double = 1.0,
+        /** Leases currently held in this lane. */
+        val activeLeases: Int = 0,
+        /** In-flight non-urgent work that should yield now
+         *  (degraded/player/scroll/critical/learned). */
+        val draining: Int = 0,
+        /** Background work currently registered as unrouted. */
+        val activeUnrouted: Int = 0,
+        /** Heartbeat discrepancy: in-flight work with no
+         *  admitted lease, plus routed registrations held
+         *  past the grace window without attaching a lease. */
+        val unregisteredInFlight: Int = 0,
     )
 
     private class LaneState(val lane: Lane) {
@@ -298,26 +470,330 @@ object PerformanceEngine {
         halfOpenProbeInFlight: Boolean,
     ): Boolean = nowMs >= openUntilMs && !halfOpenProbeInFlight
 
+    // ---- In-flight registry + leases (core hardening) ----
+    // admit() alone was check-only: a lane could pass the
+    // check and then run unbounded, uncounted work. A Lease
+    // is the bounded form: semaphore + learned effective
+    // concurrency + breaker + budget are all acquired up
+    // front, the work is registered (labelled) while it
+    // runs, and close() records the outcome. run() is built
+    // on leases; routed callers that manage their own
+    // coroutine should hold a lease for the work's lifetime.
+    private class InFlightEntry(
+        val id: Long,
+        val lane: Lane,
+        val label: String,
+        val startedMs: Long,
+    ) {
+        val draining = AtomicBoolean(false)
+    }
+
+    private val inFlightRegistry =
+        ConcurrentHashMap<Long, InFlightEntry>()
+    private val nextInFlightId = AtomicLong(0)
+
+    private fun isExempt(lane: Lane): Boolean =
+        lane == Lane.URGENT || lane == Lane.RECORDING
+
     /**
-     * Non-blocking admission check (frame-budget aware):
-     * false when the lane breaker is open or, for non-urgent
-     * lanes, while scrolling/playback owns the frame budget.
+     * A held lane slot. [close] with the outcome records
+     * success/failure into the breaker and diagnostics;
+     * closing after [watchdogMs] records a watchdog timeout
+     * (and a breaker failure) instead, matching run().
+     * Idempotent: extra closes are ignored. The no-arg
+     * [AutoCloseable.close] records success.
+     */
+    class Lease internal constructor(
+        val lane: Lane,
+        val label: String,
+        val watchdogMs: Long,
+        internal val entryId: Long,
+        internal val halfOpenProbe: Boolean,
+        private val startedMs: Long,
+    ) : AutoCloseable {
+        private val closed = AtomicBoolean(false)
+
+        /** True once the held work has outlived its watchdog
+         *  budget; close() then records a watchdog timeout. */
+        val watchdogExceeded: Boolean
+            get() = System.currentTimeMillis() - startedMs >
+                watchdogMs
+
+        fun close(success: Boolean) {
+            if (!closed.compareAndSet(false, true)) return
+            PerformanceEngine.releaseLease(
+                this,
+                if (success) LeaseOutcome.SUCCESS
+                else LeaseOutcome.FAILURE,
+            )
+        }
+
+        /** Cancellation outcome: counted, never a breaker
+         *  failure (same as run() cancellation). */
+        fun closeCancelled() {
+            if (!closed.compareAndSet(false, true)) return
+            PerformanceEngine.releaseLease(
+                this, LeaseOutcome.CANCELLED,
+            )
+        }
+
+        /** run() watchdog path: exact timeout accounting
+         *  even if the clock has not quite passed the bound. */
+        internal fun closeWatchdog() {
+            if (!closed.compareAndSet(false, true)) return
+            PerformanceEngine.releaseLease(
+                this, LeaseOutcome.WATCHDOG,
+            )
+        }
+
+        override fun close() = close(success = true)
+    }
+
+    private enum class LeaseReject { BUDGET, BREAKER, BACKPRESSURE }
+
+    /**
+     * Try to acquire a bounded lease for [lane]: budget
+     * (incl. learned deferral) + breaker + learned effective
+     * concurrency + semaphore, recording admitted/in-flight.
+     * Returns null when refused (deferred/backpressure/
+     * breaker counters record why). [ignoreScroll] is the
+     * visible-effects exemption only. URGENT/RECORDING keep
+     * their budget exemption but still take a bounded slot.
+     */
+    fun tryAcquireLease(
+        lane: Lane,
+        ignoreScroll: Boolean = false,
+        label: String = "",
+        watchdogMs: Long = lane.watchdogMs,
+    ): Lease? = acquireLease(
+        lane, ignoreScroll, label, watchdogMs,
+        budgetAlreadyChecked = false,
+    ).first
+
+    private fun acquireLease(
+        lane: Lane,
+        ignoreScroll: Boolean,
+        label: String,
+        watchdogMs: Long,
+        budgetAlreadyChecked: Boolean,
+    ): Pair<Lease?, LeaseReject?> {
+        val st = state(lane)
+        val now = System.currentTimeMillis()
+        if (!budgetAlreadyChecked &&
+            !admit(lane, nowMs = now, ignoreScroll = ignoreScroll)
+        ) {
+            val breakerOpen = st.breakerOpenUntilMs > now
+            return null to if (breakerOpen) {
+                LeaseReject.BREAKER
+            } else {
+                LeaseReject.BUDGET
+            }
+        }
+        val halfOpen = st.breakerOpenUntilMs in 1..now
+        if (!breakerAllows(
+                now, st.breakerOpenUntilMs,
+                st.halfOpenProbeInFlight && halfOpen,
+            )
+        ) {
+            st.rejectedBreakerOpen.incrementAndGet()
+            return null to LeaseReject.BREAKER
+        }
+        if (st.inFlight.get() >=
+            effectiveConcurrency(lane, st.multiplier)
+        ) {
+            // Learned budget shrank this lane (jank history).
+            st.rejectedBackpressure.incrementAndGet()
+            return null to LeaseReject.BACKPRESSURE
+        }
+        if (!st.semaphore.tryAcquire()) {
+            st.rejectedBackpressure.incrementAndGet()
+            return null to LeaseReject.BACKPRESSURE
+        }
+        if (halfOpen) st.halfOpenProbeInFlight = true
+        if (lane == Lane.URGENT) noteUrgent(lane)
+        st.admitted.incrementAndGet()
+        st.inFlight.incrementAndGet()
+        val id = nextInFlightId.incrementAndGet()
+        inFlightRegistry[id] = InFlightEntry(
+            id = id, lane = lane,
+            label = label.take(48), startedMs = now,
+        )
+        return Lease(
+            lane = lane, label = label.take(48),
+            watchdogMs = watchdogMs, entryId = id,
+            halfOpenProbe = halfOpen, startedMs = now,
+        ) to null
+    }
+
+    internal enum class LeaseOutcome {
+        SUCCESS, FAILURE, CANCELLED, WATCHDOG,
+    }
+
+    private fun releaseLease(lease: Lease, outcome: LeaseOutcome) {
+        val st = state(lease.lane)
+        when {
+            outcome == LeaseOutcome.CANCELLED ->
+                st.cancelled.incrementAndGet()
+            outcome == LeaseOutcome.WATCHDOG ||
+                lease.watchdogExceeded -> {
+                st.watchdogTimeouts.incrementAndGet()
+                recordFailure(st)
+            }
+            outcome == LeaseOutcome.SUCCESS -> {
+                st.succeeded.incrementAndGet()
+                st.consecutiveFailures.set(0)
+                if (st.breakerOpenUntilMs != 0L) {
+                    st.breakerOpenUntilMs = 0L
+                    notifyAdmissionChanged()
+                }
+            }
+            else -> {
+                st.failed.incrementAndGet()
+                recordFailure(st)
+            }
+        }
+        inFlightRegistry.remove(lease.entryId)
+        st.inFlight.decrementAndGet()
+        if (lease.halfOpenProbe) st.halfOpenProbeInFlight = false
+        st.semaphore.release()
+        // A slot freed: checkpoint/await waiters may proceed.
+        notifyAdmissionChanged()
+    }
+
+    // ---- Bypass registration + heartbeat audit ----
+    // bypassed used to be tautological: it only moved if a
+    // caller confessed via noteBypass. Routed background
+    // entry points now register (expectRouted) and attach
+    // their lease; work registered unrouted counts as
+    // bypassed immediately, and the heartbeat audit flags
+    // routed registrations that never attach a lease and
+    // in-flight work with no admitted lease behind it.
+    const val HEARTBEAT_GRACE_MS = 5_000L
+
+    class BackgroundWorkRegistration internal constructor(
+        val lane: Lane,
+        val routed: Boolean,
+        val label: String,
+        internal val id: Long,
+        internal val createdMs: Long,
+    ) : AutoCloseable {
+        private val closed = AtomicBoolean(false)
+        @Volatile internal var leaseEntryId: Long = -1L
+
+        /** Link the lease this routed work acquired; clears
+         *  it from the heartbeat discrepancy. */
+        fun attach(lease: Lease) {
+            leaseEntryId = lease.entryId
+        }
+
+        override fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            PerformanceEngine.registrations.remove(id)
+        }
+    }
+
+    private val registrations =
+        ConcurrentHashMap<Long, BackgroundWorkRegistration>()
+    private val nextRegistrationId = AtomicLong(0)
+
+    /**
+     * Register a background-work entry point. [routed]=true
+     * declares the work goes through admission/a lease
+     * (attach it); [routed]=false counts one bypass in
+     * diagnostics immediately and stays visible as active
+     * unrouted work until closed. Close when the work ends.
+     */
+    fun registerBackgroundWork(
+        lane: Lane,
+        routed: Boolean,
+        label: String = "",
+        nowMs: Long = System.currentTimeMillis(),
+    ): BackgroundWorkRegistration {
+        val registration = BackgroundWorkRegistration(
+            lane = lane, routed = routed,
+            label = label.take(48),
+            id = nextRegistrationId.incrementAndGet(),
+            createdMs = nowMs,
+        )
+        registrations[registration.id] = registration
+        if (!routed) state(lane).bypassed.incrementAndGet()
+        return registration
+    }
+
+    /** Routed-entry shorthand for [registerBackgroundWork]. */
+    fun expectRouted(
+        lane: Lane,
+        label: String = "",
+    ): BackgroundWorkRegistration =
+        registerBackgroundWork(lane, routed = true, label = label)
+
+    /**
+     * Heartbeat audit: per lane, work that is in flight
+     * without an admitted lease behind it, plus routed
+     * registrations older than [HEARTBEAT_GRACE_MS] that
+     * never attached a lease (declared routed, ran anyway).
+     * Zero on a fully routed app; the wiring gate scans for
+     * unregistered entry patterns statically, this catches
+     * them at runtime.
+     */
+    fun heartbeatAudit(
+        nowMs: Long = System.currentTimeMillis(),
+    ): Map<Lane, Int> = Lane.entries.associateWith { lane ->
+        val st = state(lane)
+        val leased = inFlightRegistry.values.count {
+            it.lane == lane
+        }
+        val unleasedInFlight =
+            maxOf(0, st.inFlight.get() - leased)
+        val staleRouted = registrations.values.count { reg ->
+            reg.lane == lane && reg.routed &&
+                reg.leaseEntryId < 0L &&
+                nowMs - reg.createdMs > HEARTBEAT_GRACE_MS
+        }
+        unleasedInFlight + staleRouted
+    }
+
+    /**
+     * Non-blocking admission CHECK ONLY (frame-budget
+     * aware): it reserves nothing and bounds nothing — a
+     * caller that then runs work must hold a [Lease] via
+     * [tryAcquireLease] (or use [run]) for the work to be
+     * bounded and counted. False when the lane breaker is
+     * open, the learned multiplier defers the lane, or, for
+     * non-urgent lanes, while scrolling/playback owns the
+     * frame budget.
      */
     fun admit(
         lane: Lane,
         nowMs: Long = System.currentTimeMillis(),
         ignoreScroll: Boolean = false,
         countDeferred: Boolean = true,
+    ): Boolean = admitInternal(
+        lane, nowMs, ignoreScroll, countDeferred,
+        countBreakerReject = true,
+    )
+
+    private fun admitInternal(
+        lane: Lane,
+        nowMs: Long,
+        ignoreScroll: Boolean,
+        countDeferred: Boolean,
+        countBreakerReject: Boolean,
     ): Boolean {
         val st = state(lane)
         if (!breakerAllows(nowMs, st.breakerOpenUntilMs, false)) {
-            st.rejectedBreakerOpen.incrementAndGet()
+            if (countBreakerReject) {
+                st.rejectedBreakerOpen.incrementAndGet()
+            }
             return false
         }
         // One door (Phase 3): every background lane passes
         // the screen budget. ignoreScroll is the visible-
         // effects exemption only (glow never dims mid-fling);
         // it still obeys player/critical/thermal budgets.
+        // Learned deferral (core hardening): a lane whose
+        // multiplier was learned down defers on strict
+        // screens even outside a degraded cooldown.
         val allowed = budgetAllows(
             lane = lane,
             screen = screenBudget,
@@ -330,7 +806,7 @@ object PerformanceEngine {
             lowMemory = lowMemory,
             meteredNetwork = meteredNetwork,
             batterySaver = batterySaver,
-        )
+        ) && learnedAllows(lane, screenBudget, st.multiplier)
         if (!allowed && countDeferred) {
             st.deferred.incrementAndGet()
         }
@@ -344,9 +820,10 @@ object PerformanceEngine {
     }
 
     /** A legacy path that ran background work without
-     *  admission. Nothing in the app calls this; it exists
-     *  so any future bypass is visible in diagnostics
-     *  instead of silent, and the wiring gate fails on
+     *  admission. Kept for compatibility; new entry points
+     *  use [registerBackgroundWork]/[expectRouted] so bypass
+     *  is detected by registration + heartbeat audit, not
+     *  only by confession, and the wiring gate scans for
      *  unrouted background entry patterns. */
     fun noteBypass(lane: Lane) {
         state(lane).bypassed.incrementAndGet()
@@ -356,33 +833,102 @@ object PerformanceEngine {
      * Suspend until [lane] is admitted AND the scroll/
      * poster gate is idle+settled (stagger spreads lane
      * release). This is the one door routed background
-     * paths wait at; signal-driven via the gate, with a
-     * bounded recheck for time-based budget expiry
-     * (degraded cooldown) that no signal announces.
+     * paths wait at. Signal-driven: waiters wake on
+     * [notifyAdmissionChanged] (screen/critical/degraded/
+     * environment/scroll/breaker/lease changes); the only
+     * timed wake is degraded-cooldown expiry. No polling.
+     * Note admission alone bounds nothing — hold a [Lease]
+     * (or use [run]) around the work itself.
      */
     suspend fun awaitAdmission(
         lane: Lane,
         staggerMs: Long = 0L,
     ) {
+        // Breaker open: return at once (no gate wait) so the
+        // caller takes its fallback path immediately.
+        if (!waitForAdmission(lane).first) return
+        BackgroundWorkGate.awaitIdleStrict(staggerMs = staggerMs)
+    }
+
+    /** Signal wait shared by awaitAdmission/run.
+     *  Returns (admitted, wasDeferred): admitted=false when
+     *  the breaker is open (caller takes its fallback/
+     *  rejection path instead of waiting out the cooldown). */
+    private suspend fun waitForAdmission(
+        lane: Lane,
+    ): Pair<Boolean, Boolean> {
         var counted = false
         while (!admit(lane, countDeferred = !counted)) {
             counted = true
             if (state(lane).breakerOpenUntilMs >
                 System.currentTimeMillis()
             ) {
-                // Breaker open: caller proceeds to its own
-                // bounded/fallback path instead of waiting
-                // out the whole cooldown here.
-                return
+                return false to true
             }
-            BackgroundWorkGate.awaitIdleStrict(
-                staggerMs = staggerMs,
-            )
-            delay(
-                degradedRemainingMs().coerceIn(100L, 1_000L),
+            val degradedMs = degradedRemainingMs()
+            awaitAdmissionChange(
+                timeoutMs = if (degradedMs > 0) degradedMs
+                else null,
             )
         }
-        BackgroundWorkGate.awaitIdleStrict(staggerMs = staggerMs)
+        return true to counted
+    }
+
+    // ---- Cooperative in-flight drain (core hardening) ----
+    // Admission only gated work STARTING; work already in
+    // flight kept running through a degradation. Long
+    // routed work now checkpoints between chunks: it yields
+    // (suspends, holding its lease) while the frame budget
+    // is owned by scroll/player/critical/degraded/learned
+    // deferral, and aborts if its lane breaker opens.
+
+    /**
+     * Cooperative checkpoint query: true when in-flight
+     * [lane] work should yield now. URGENT/RECORDING never
+     * yield; EFFECTS keeps its scroll exemption (glow never
+     * dims mid-fling) but yields to player/critical/
+     * degraded like every non-urgent lane.
+     */
+    fun shouldYield(lane: Lane): Boolean {
+        if (isExempt(lane)) return false
+        return !admitInternal(
+            lane, System.currentTimeMillis(),
+            ignoreScroll = false, countDeferred = false,
+            countBreakerReject = false,
+        )
+    }
+
+    /**
+     * Suspend until [lane] is admitted again; returns
+     * immediately when [shouldYield] is false. Throws
+     * [CancellationException] if the lane breaker is open
+     * (the lane is sick; the chunk must not continue).
+     * Pass the held [lease] so diagnostics shows this work
+     * as draining while it waits.
+     */
+    suspend fun checkpoint(lane: Lane, lease: Lease? = null) {
+        if (isExempt(lane)) return
+        val entry = lease?.let { inFlightRegistry[it.entryId] }
+        try {
+            while (shouldYield(lane)) {
+                if (state(lane).breakerOpenUntilMs >
+                    System.currentTimeMillis()
+                ) {
+                    throw CancellationException(
+                        "PerformanceEngine lane ${lane.name} " +
+                            "breaker open at checkpoint",
+                    )
+                }
+                entry?.draining?.set(true)
+                val degradedMs = degradedRemainingMs()
+                awaitAdmissionChange(
+                    timeoutMs = if (degradedMs > 0) degradedMs
+                    else null,
+                )
+            }
+        } finally {
+            entry?.draining?.set(false)
+        }
     }
 
     /**
@@ -405,7 +951,10 @@ object PerformanceEngine {
         if (success) {
             st.succeeded.incrementAndGet()
             st.consecutiveFailures.set(0)
-            st.breakerOpenUntilMs = 0L
+            if (st.breakerOpenUntilMs != 0L) {
+                st.breakerOpenUntilMs = 0L
+                notifyAdmissionChanged()
+            }
         } else {
             st.failed.incrementAndGet()
             recordFailure(st)
@@ -442,53 +991,39 @@ object PerformanceEngine {
     suspend fun <T> run(
         lane: Lane,
         watchdogMs: Long = lane.watchdogMs,
+        label: String = "",
         block: suspend () -> T,
     ): Outcome<T> {
-        val st = state(lane)
         // Frame budget enforcement (v1.2.385): non-urgent
         // lanes defer until scroll/poster/critical/degraded
-        // clears instead of starting into a fling. The
+        // clears instead of starting into a fling. Signal-
+        // driven wait (core hardening), no polling; the
         // watchdog below only bounds the work itself.
-        if (lane == Lane.URGENT) noteUrgent(lane)
-        if (lane != Lane.URGENT && lane != Lane.RECORDING) {
-            var countedDeferred = false
-            while (!admit(lane, countDeferred = !countedDeferred)) {
-                countedDeferred = true
-                if (state(lane).breakerOpenUntilMs >
-                    System.currentTimeMillis()
-                ) {
-                    break
-                }
+        if (!isExempt(lane)) {
+            val (admitted, wasDeferred) = waitForAdmission(lane)
+            // Preserve the old release shape: only work that
+            // actually deferred also waits for scroll/poster
+            // settle; immediately-admitted work starts now,
+            // and breaker-open rejects without a gate wait.
+            if (admitted && wasDeferred) {
                 BackgroundWorkGate.awaitIdleStrict()
-                // Floor delay: admission can refuse for
-                // reasons the gate does not wait on
-                // (breaker/flag); never busy-spin.
-                delay(
-                    degradedRemainingMs()
-                        .coerceIn(50L, 1_000L),
-                )
             }
         }
-        val now = System.currentTimeMillis()
-        val halfOpen = st.breakerOpenUntilMs in 1..now
-        if (!breakerAllows(now, st.breakerOpenUntilMs, st.halfOpenProbeInFlight && halfOpen)) {
-            st.rejectedBreakerOpen.incrementAndGet()
-            return Outcome.RejectedBreakerOpen
+        // Bounded slot via the same lease path routed
+        // callers use: breaker + learned concurrency +
+        // semaphore + in-flight registry, one implementation.
+        val (lease, reject) = acquireLease(
+            lane, ignoreScroll = false, label = label,
+            watchdogMs = watchdogMs,
+            budgetAlreadyChecked = true,
+        )
+        if (lease == null) {
+            return if (reject == LeaseReject.BREAKER) {
+                Outcome.RejectedBreakerOpen
+            } else {
+                Outcome.RejectedBackpressure
+            }
         }
-        if (st.inFlight.get() >=
-            effectiveConcurrency(lane, st.multiplier)
-        ) {
-            // Learned budget shrank this lane (jank history).
-            st.rejectedBackpressure.incrementAndGet()
-            return Outcome.RejectedBackpressure
-        }
-        if (!st.semaphore.tryAcquire()) {
-            st.rejectedBackpressure.incrementAndGet()
-            return Outcome.RejectedBackpressure
-        }
-        if (halfOpen) st.halfOpenProbeInFlight = true
-        st.admitted.incrementAndGet()
-        st.inFlight.incrementAndGet()
         // Perfetto trace section per lane (state-tagged by
         // lane name; visible in GT 6 traces, zero cost when
         // no trace is recording).
@@ -497,26 +1032,19 @@ object PerformanceEngine {
         }
         try {
             val value = withTimeout(watchdogMs) { block() }
-            st.succeeded.incrementAndGet()
-            st.consecutiveFailures.set(0)
-            st.breakerOpenUntilMs = 0L
+            lease.close(success = true)
             return Outcome.Completed(value)
         } catch (e: TimeoutCancellationException) {
-            st.watchdogTimeouts.incrementAndGet()
-            recordFailure(st)
+            lease.closeWatchdog()
             return Outcome.WatchdogTimeout
         } catch (e: CancellationException) {
-            st.cancelled.incrementAndGet()
+            lease.closeCancelled()
             throw e
         } catch (e: Throwable) {
-            st.failed.incrementAndGet()
-            recordFailure(st)
+            lease.close(success = false)
             return Outcome.Failed(e)
         } finally {
             runCatching { android.os.Trace.endSection() }
-            st.inFlight.decrementAndGet()
-            st.halfOpenProbeInFlight = false
-            st.semaphore.release()
         }
     }
 
@@ -528,12 +1056,19 @@ object PerformanceEngine {
             st.breakerOpenUntilMs =
                 System.currentTimeMillis() + BREAKER_COOLDOWN_MS
             st.breakerOpens.incrementAndGet()
+            // Wake checkpoint waiters so they abort, and
+            // admission waiters so they take the fallback.
+            notifyAdmissionChanged()
         }
     }
 
-    fun diagnostics(): Map<Lane, LaneDiagnostics> =
-        Lane.entries.associateWith { lane ->
+    fun diagnostics(): Map<Lane, LaneDiagnostics> {
+        val heartbeat = heartbeatAudit()
+        return Lane.entries.associateWith { lane ->
             val st = state(lane)
+            val entries = inFlightRegistry.values.filter {
+                it.lane == lane
+            }
             LaneDiagnostics(
                 admitted = st.admitted.get(),
                 rejectedBackpressure = st.rejectedBackpressure.get(),
@@ -548,8 +1083,27 @@ object PerformanceEngine {
                 bypassed = st.bypassed.get(),
                 urgent = st.urgent.get(),
                 multiplier = st.multiplier,
+                activeLeases = entries.size,
+                draining = if (isExempt(lane)) 0 else {
+                    val yielding = shouldYield(lane)
+                    if (!yielding && !isDegraded()) {
+                        // Degradation marks expire with the
+                        // cooldown; clear stale marks so a
+                        // recovered lane does not report
+                        // draining forever.
+                        entries.forEach { it.draining.set(false) }
+                    }
+                    entries.count {
+                        it.draining.get() || yielding
+                    }
+                },
+                activeUnrouted = registrations.values.count {
+                    it.lane == lane && !it.routed
+                },
+                unregisteredInFlight = heartbeat[lane] ?: 0,
             )
         }
+    }
 
     /** One-line diagnostics export (no titles/credentials). */
     fun diagnosticsLine(): String =
@@ -578,6 +1132,10 @@ object PerformanceEngine {
             "deferred=${d.sumOf { it.deferred }} " +
             "cancelled=${d.sumOf { it.cancelled }} " +
             "bypassed=${d.sumOf { it.bypassed }} " +
+            "unrouted=${d.sumOf { it.activeUnrouted }} " +
+            "unregistered=${d.sumOf { it.unregisteredInFlight }} " +
+            "leases=${d.sumOf { it.activeLeases }} " +
+            "draining=${d.sumOf { it.draining }} " +
             "urgent=${d.sumOf { it.urgent }} " +
             "screen=${screenBudget.name.lowercase()} " +
             "thermal=$thermalSevere lowMem=$lowMemory " +
@@ -608,7 +1166,11 @@ object PerformanceEngine {
         if (screenBudget != ScreenBudget.PLAYER &&
             screenBudget != ScreenBudget.SEE_ALL
         ) {
-            screenBudget = screenBudgetFor(screen)
+            val next = screenBudgetFor(screen)
+            if (next != screenBudget) {
+                screenBudget = next
+                notifyAdmissionChanged()
+            }
         }
         runCatching {
             jankStateSink?.invoke(
@@ -619,6 +1181,9 @@ object PerformanceEngine {
     }
 
     fun noteScrollState(scrolling: Boolean) {
+        // Scroll edges flip admission; wake signal waiters
+        // (called by BackgroundWorkGate.onScrollingChanged).
+        notifyAdmissionChanged()
         runCatching {
             jankStateSink?.invoke(
                 "scrolling", scrolling.toString(),
@@ -642,29 +1207,45 @@ object PerformanceEngine {
             val janky = windowJanky.get()
             windowFrames.set(0)
             windowJanky.set(0)
+            var learnChanged = false
             if (shouldDegrade(frames, janky)) {
                 degradedUntilMs = System.currentTimeMillis() +
                     DEGRADED_COOLDOWN_MS
                 // Learning: shrink every non-urgent lane.
                 for (lane in Lane.entries) {
-                    if (lane == Lane.URGENT ||
-                        lane == Lane.RECORDING
-                    ) {
-                        continue
-                    }
+                    if (isExempt(lane)) continue
                     val st = state(lane)
-                    st.multiplier = learnDown(st.multiplier)
+                    val next = learnDown(st.multiplier)
+                    if (next != st.multiplier) {
+                        st.multiplier = next
+                        learnChanged = true
+                    }
                 }
+                // In-flight non-urgent work is now draining:
+                // its next checkpoint yields until admission
+                // returns (diagnostics counts it meanwhile).
+                for (entry in inFlightRegistry.values) {
+                    if (!isExempt(entry.lane)) {
+                        entry.draining.set(true)
+                    }
+                }
+                notifyAdmissionChanged()
             } else {
                 // Clean window: recover slowly toward 1.0.
                 for (lane in Lane.entries) {
                     val st = state(lane)
                     if (st.multiplier < MULTIPLIER_MAX) {
-                        st.multiplier =
-                            learnRecover(st.multiplier)
+                        val next = learnRecover(st.multiplier)
+                        if (next != st.multiplier) {
+                            st.multiplier = next
+                            learnChanged = true
+                        }
                     }
                 }
+                if (learnChanged) notifyAdmissionChanged()
             }
+            // Persist only on an actual learn change.
+            persistLearningIfChanged(learnChanged)
         }
         if (!isJank) return
         jankFrames.incrementAndGet()
@@ -740,6 +1321,10 @@ object PerformanceEngine {
     /** Test-only reset. */
     fun resetForTest() {
         lanes.clear()
+        inFlightRegistry.clear()
+        registrations.clear()
+        learningSave = null
+        notifyAdmissionChanged()
         jankFrames.set(0)
         jankTotalFrames.set(0)
         jankWhileScrolling.set(0)

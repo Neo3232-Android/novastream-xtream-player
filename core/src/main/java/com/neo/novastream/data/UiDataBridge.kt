@@ -85,6 +85,19 @@ interface UiDataBridge {
      *  breaker open, or scrolling owns the frame budget). */
     fun colourPrecomputeAllowed(): Boolean = true
 
+    /**
+     * Bounded COLOUR lease for the actual precompute work
+     * (engine routing batch): the admission check above
+     * reserves nothing, so the caller holds this lease
+     * around the chunk preparation and closes it when the
+     * work ends. Null = refused (flag off / breaker /
+     * backpressure): skip the precompute, visible cards
+     * still prepare on demand. Default (previews/tests):
+     * an unbounded no-op handle, work proceeds.
+     */
+    fun tryAcquireColourLease(): AutoCloseable? =
+        AutoCloseable { }
+
     // Background-work gate (scroll/poster idle)
     suspend fun awaitBackgroundIdle()
     suspend fun awaitNotScrolling()
@@ -115,6 +128,25 @@ interface UiDataBridge {
      *  (v1.2.385): critical sections and jank degradation
      *  defer warmth; visible poster loads never use this. */
     fun artPrefetchAdmitted(): Boolean = true
+
+    /**
+     * Bounded PREFETCH lease for one art-prefetch chunk's
+     * enqueue work (engine routing batch): the admission
+     * check above reserves nothing. Null = refused: defer
+     * the chunk (visible loads unaffected). Default
+     * (previews/tests): unbounded no-op handle.
+     */
+    fun tryAcquireArtPrefetchLease(): AutoCloseable? =
+        AutoCloseable { }
+
+    /**
+     * Signal wait until art prefetch is admitted again
+     * (engine routing batch): replaces the 150ms
+     * artPrefetchAdmitted() poll in the tier runner. The
+     * caller bounds it with its tier budget. Default:
+     * already admitted.
+     */
+    suspend fun awaitArtPrefetchAdmission() = Unit
 
     companion object {
         /** No-data bridge for previews/tests/pre-install. */

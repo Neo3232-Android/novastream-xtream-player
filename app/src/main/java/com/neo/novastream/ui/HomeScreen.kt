@@ -206,6 +206,22 @@ import coil3.request.allowHardware
 
 
 
+/**
+ * Home-discovery lane (engine routing batch): DISCOVERY,
+ * never URGENT. Persisted/cache rows paint first frame, so
+ * the fresh compute is background refresh of already-
+ * visible rows — it defers behind scroll/player/critical/
+ * degraded like other background work, and a refused or
+ * deferred run keeps the painted rows (produceState
+ * initial value), never blanks them. Pure for tests.
+ */
+internal object HomeDiscoveryRouting {
+    fun lane(hasPaintedRows: Boolean):
+        com.neo.novastream.data.PerformanceEngine.Lane =
+        com.neo.novastream.data.PerformanceEngine
+            .Lane.DISCOVERY
+}
+
 // Home screen + Surprise/WatchTogether-join dialogs + category rows (integration K god split, verbatim from Screens.kt, same package).
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -304,19 +320,25 @@ fun HomeScreen(
             value = it
             return@produceState
         }
-        // Start immediately off-main: waiting for poster/
-        // scroll idle was the 2-3s row pop-in Mohammed saw.
         // Persisted rows already paint; this refreshes them
-        // in place without holding first paint.
-        // Phase 3 one door: Home discovery compute runs
-        // through the engine as URGENT visible work
-        // (persisted rows already paint; counted urgent,
-        // watchdog/backpressure bounded). A refused run
-        // keeps the painted rows, never blanks them.
+        // in place without holding first paint (the old
+        // 2-3s pop-in was rows appearing from nothing).
+        // Engine routing: Home discovery compute runs
+        // through the engine on the DISCOVERY lane, not
+        // URGENT — persisted rows already paint first
+        // frame, so this refresh defers behind scroll/
+        // player/critical/degraded (run() waits for
+        // admission) and a refused/deferred run keeps
+        // the painted rows, never blanks them.
         val outcome = com.neo.novastream.data.PerformanceEngine
             .run(
-                com.neo.novastream.data.PerformanceEngine
-                    .Lane.URGENT,
+                HomeDiscoveryRouting.lane(
+                    hasPaintedRows =
+                        value.recommendations.isNotEmpty() ||
+                            value.personalizedRows
+                                .isNotEmpty(),
+                ),
+                label = "home-discovery",
             ) {
                 withContext(Dispatchers.Default) {
             val profileId = state.activeProfileId

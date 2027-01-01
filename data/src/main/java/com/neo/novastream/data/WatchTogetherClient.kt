@@ -5,10 +5,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -88,6 +91,15 @@ class WatchTogetherClient(
 
     fun connect() {
         stopped = false
+        // Engine routing: a joined session's live traffic
+        // is a user-joined urgent exemption, counted once
+        // at session start (SYNC lane) and never gated —
+        // heartbeats and sync messages must not wait for
+        // a background budget. Only reconnect backoff
+        // checks the budget (bounded, see runReconnect).
+        PerformanceEngine.noteUrgent(
+            PerformanceEngine.Lane.SYNC,
+        )
         synchronized(lock) { lastEmittedStatus = "" }
         // Network-change fast path: when connectivity returns or
         // the transport changes (Wi-Fi -> mobile), sockets bound
@@ -280,7 +292,86 @@ class WatchTogetherClient(
         cloudflareReconnectJob?.cancel()
         cloudflareReconnectJob = scope.launch {
             delay(backoffMs)
-            if (isActive && !stopped) openCloudflareSocket()
+            if (isActive && !stopped) {
+                runReconnect("wt-reconnect-cloudflare") {
+                    openCloudflareSocket()
+                }
+            }
+        }
+    }
+
+    /**
+     * Reconnect budget check (engine routing batch): the
+     * backoff already elapsed; before the attempt, a
+     * joined session yields to the SYNC budget only for a
+     * bounded moment (checkpoint), then reconnects as a
+     * counted urgent exemption. An unbounded checkpoint
+     * would strand reconnect for a whole movie (SYNC is
+     * never admitted during playback) and break live
+     * sync, so the yield is capped and the attempt always
+     * happens. Registered routed; a lease bounds the
+     * socket-open when a slot is free.
+     */
+    private suspend fun runReconnect(
+        label: String,
+        open: () -> Unit,
+    ) {
+        val decision = reconnectDecision(
+            joined = !stopped,
+            shouldYield = PerformanceEngine.shouldYield(
+                PerformanceEngine.Lane.SYNC,
+            ),
+        )
+        if (decision == ReconnectDecision.STOPPED) return
+        val registration = PerformanceEngine.expectRouted(
+            PerformanceEngine.Lane.SYNC, label = label,
+        )
+        try {
+            if (decision ==
+                ReconnectDecision.YIELD_BOUNDED_THEN_URGENT
+            ) {
+                try {
+                    withTimeoutOrNull(
+                        RECONNECT_YIELD_BOUND_MS,
+                    ) {
+                        PerformanceEngine.checkpoint(
+                            PerformanceEngine.Lane.SYNC,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    // Breaker-open abort from checkpoint, or
+                    // real cancellation of this job.
+                    if (!currentCoroutineContext().isActive) {
+                        throw e
+                    }
+                }
+                if (stopped) return
+                PerformanceEngine.noteUrgent(
+                    PerformanceEngine.Lane.SYNC,
+                )
+            }
+            val lease = PerformanceEngine.tryAcquireLease(
+                PerformanceEngine.Lane.SYNC, label = label,
+            )
+            if (lease == null &&
+                decision == ReconnectDecision.PROCEED_ROUTED
+            ) {
+                // Backpressure race: joined session still
+                // reconnects, counted urgent, never delayed.
+                PerformanceEngine.noteUrgent(
+                    PerformanceEngine.Lane.SYNC,
+                )
+            }
+            if (lease != null) registration.attach(lease)
+            try {
+                open()
+                lease?.close(success = true)
+            } catch (e: Throwable) {
+                lease?.close(success = false)
+                throw e
+            }
+        } finally {
+            registration.close()
         }
     }
 
@@ -302,17 +393,31 @@ class WatchTogetherClient(
                 if (!isCurrentCloudflare(gen) || !cloudflareConnected) {
                     break
                 }
-                val silentMs = System.currentTimeMillis() -
-                    lastCloudflareRxMs
-                if (silentMs > 40_000L) {
-                    runCatching { ws.cancel() }
-                    scheduleCloudflareReconnect(gen)
-                    break
-                }
-                if (!ws.send("ping")) {
-                    runCatching { ws.cancel() }
-                    scheduleCloudflareReconnect(gen)
-                    break
+                // Engine routing: heartbeat tick registered
+                // routed (per tick, so the heartbeat audit
+                // never sees a stale registration); the
+                // ping itself is never delayed or gated
+                // while joined.
+                val registration =
+                    PerformanceEngine.expectRouted(
+                        PerformanceEngine.Lane.SYNC,
+                        label = "wt-heartbeat",
+                    )
+                try {
+                    val silentMs = System.currentTimeMillis() -
+                        lastCloudflareRxMs
+                    if (silentMs > 40_000L) {
+                        runCatching { ws.cancel() }
+                        scheduleCloudflareReconnect(gen)
+                        break
+                    }
+                    if (!ws.send("ping")) {
+                        runCatching { ws.cancel() }
+                        scheduleCloudflareReconnect(gen)
+                        break
+                    }
+                } finally {
+                    registration.close()
                 }
             }
         }
@@ -399,7 +504,11 @@ class WatchTogetherClient(
         mqttReconnectJob?.cancel()
         mqttReconnectJob = scope.launch {
             delay(backoffMs)
-            if (isActive && !stopped) openMqttSocket()
+            if (isActive && !stopped) {
+                runReconnect("wt-reconnect-mqtt") {
+                    openMqttSocket()
+                }
+            }
         }
     }
 
@@ -409,20 +518,33 @@ class WatchTogetherClient(
             while (isActive && isCurrentMqtt(gen) && mqttConnected) {
                 delay(30_000L)
                 if (!isCurrentMqtt(gen) || !mqttConnected) break
-                // PINGRESP (or any packet) must keep arriving; a
-                // half-open broker socket otherwise looks connected
-                // forever while sync silently stops.
-                if (System.currentTimeMillis() - lastMqttRxMs >
-                    80_000L
-                ) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    break
-                }
-                if (!ws.send(mqttPingReq().toByteString())) {
-                    runCatching { ws.cancel() }
-                    scheduleMqttReconnect(gen)
-                    break
+                // Engine routing: per-tick routed
+                // registration; ping never delayed/gated
+                // while joined (see Cloudflare heartbeat).
+                val registration =
+                    PerformanceEngine.expectRouted(
+                        PerformanceEngine.Lane.SYNC,
+                        label = "wt-mqtt-ping",
+                    )
+                try {
+                    // PINGRESP (or any packet) must keep
+                    // arriving; a half-open broker socket
+                    // otherwise looks connected forever
+                    // while sync silently stops.
+                    if (System.currentTimeMillis() -
+                        lastMqttRxMs > 80_000L
+                    ) {
+                        runCatching { ws.cancel() }
+                        scheduleMqttReconnect(gen)
+                        break
+                    }
+                    if (!ws.send(mqttPingReq().toByteString())) {
+                        runCatching { ws.cancel() }
+                        scheduleMqttReconnect(gen)
+                        break
+                    }
+                } finally {
+                    registration.close()
                 }
             }
         }
@@ -669,7 +791,37 @@ class WatchTogetherClient(
 
     val isConnected: Boolean get() = mqttConnected || cloudflareConnected
 
+    enum class ReconnectDecision {
+        PROCEED_ROUTED,
+        YIELD_BOUNDED_THEN_URGENT,
+        STOPPED,
+    }
+
     companion object {
+        /** Bounded reconnect yield: long enough for a
+         *  scroll/degraded budget to clear, short enough
+         *  that a joined session reconnects promptly even
+         *  during playback (where SYNC never admits). */
+        const val RECONNECT_YIELD_BOUND_MS = 1_000L
+
+        /**
+         * Pure reconnect-yield policy (engine routing
+         * batch): not joined = no attempt; joined with a
+         * clear budget = proceed routed under a lease;
+         * joined with a closed budget = bounded yield,
+         * then reconnect as counted urgent. There is no
+         * decision that strands a joined session.
+         */
+        fun reconnectDecision(
+            joined: Boolean,
+            shouldYield: Boolean,
+        ): ReconnectDecision = when {
+            !joined -> ReconnectDecision.STOPPED
+            shouldYield ->
+                ReconnectDecision.YIELD_BOUNDED_THEN_URGENT
+            else -> ReconnectDecision.PROCEED_ROUTED
+        }
+
         private val sharedHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
             .pingInterval(20, java.util.concurrent.TimeUnit.SECONDS)

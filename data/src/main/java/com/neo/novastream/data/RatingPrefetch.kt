@@ -1,13 +1,17 @@
 package com.neo.novastream.data
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Rating prefetch (v1.2.122). Mohammed: "As I scroll ratings show
@@ -251,8 +255,27 @@ object RatingPrefetch {
                 BackgroundWorkGate.canRunNow()
             ) {
                 // Engine budget closed (player/degraded/
-                // thermal): bounded recheck, queue intact.
-                delay(500)
+                // thermal): signal wait on admission (was a
+                // 500ms poll), queue intact. Bounded fallback
+                // only for breaker-open, whose expiry no
+                // event announces: awaitAdmission returns at
+                // once then, so recheck after a short bound
+                // instead of spinning.
+                val waitStartMs = System.currentTimeMillis()
+                withTimeoutOrNull(2_000L) {
+                    PerformanceEngine.awaitAdmission(
+                        PerformanceEngine.Lane.PREFETCH,
+                    )
+                }
+                if (!PerformanceEngine.admit(
+                        PerformanceEngine.Lane.PREFETCH,
+                        countDeferred = false,
+                    ) &&
+                    System.currentTimeMillis() - waitStartMs <
+                    50L
+                ) {
+                    delay(500)
+                }
             } else if (gateOpen() &&
                 IdentityMetadata.visiblePending.get() == 0
             ) {
@@ -276,17 +299,22 @@ object RatingPrefetch {
             // "chunk empty" and worker completion saw an
             // active worker, started none, and its titles
             // stranded until the next enqueue.
-            val (chunk, profileId) = synchronized(queue) {
-                val source = if (frontQueue.isNotEmpty()) frontQueue else queue
-                val taken = source.values.take(CHUNK)
-                for (item in taken) source.remove(ImdbRatings.cacheKey(item))
-                if (taken.isEmpty() &&
-                    queue.isEmpty() && frontQueue.isEmpty()
-                ) {
-                    worker = null
+            val (chunk, profileId, fromFront) =
+                synchronized(queue) {
+                    val fromFront = frontQueue.isNotEmpty()
+                    val source =
+                        if (fromFront) frontQueue else queue
+                    val taken = source.values.take(CHUNK)
+                    for (item in taken) {
+                        source.remove(ImdbRatings.cacheKey(item))
+                    }
+                    if (taken.isEmpty() &&
+                        queue.isEmpty() && frontQueue.isEmpty()
+                    ) {
+                        worker = null
+                    }
+                    Triple(taken, queueProfileId, fromFront)
                 }
-                taken to queueProfileId
-            }
             if (chunk.isEmpty()) {
                 // Either fully drained (worker cleared
                 // above) or a race refilled a queue: loop
@@ -297,10 +325,98 @@ object RatingPrefetch {
                 if (!stranded) return
                 continue
             }
+            // Engine routing: the chunk's real work runs
+            // under a PREFETCH lease (admission alone
+            // bounded nothing), registered routed. A
+            // refused lease (backpressure/breaker race
+            // after awaitIdle) requeues the chunk intact
+            // and waits for admission instead of running
+            // unbounded or dropping titles.
+            val registration = PerformanceEngine.expectRouted(
+                PerformanceEngine.Lane.PREFETCH,
+                label = "rating-prefetch-chunk",
+            )
+            // Watchdog covers 3 network-bound identity
+            // fetches, not the lane's 15s compute bound.
+            val lease = PerformanceEngine.tryAcquireLease(
+                PerformanceEngine.Lane.PREFETCH,
+                label = "rating-prefetch-chunk",
+                watchdogMs = 120_000L,
+            )
+            if (lease == null) {
+                registration.close()
+                requeue(chunk, profileId, fromFront)
+                withTimeoutOrNull(2_000L) {
+                    PerformanceEngine.awaitAdmission(
+                        PerformanceEngine.Lane.PREFETCH,
+                    )
+                }
+                // Breaker-open returns at once above; bound
+                // the recheck instead of spinning.
+                if (!PerformanceEngine.admit(
+                        PerformanceEngine.Lane.PREFETCH,
+                        countDeferred = false,
+                    )
+                ) {
+                    delay(500)
+                }
+                continue
+            }
+            registration.attach(lease)
+            var chunkOk = true
+            try {
             coroutineScope {
                 chunk.map { item ->
                     async {
-                        awaitIdle()
+                        // Bounded: a long player/scroll wait
+                        // belongs to awaitIdle at the drain
+                        // loop top (unleased), not to this
+                        // chunk lease's watchdog. Requeue and
+                        // let the loop wait properly.
+                        val idle = withTimeoutOrNull(10_000L) {
+                            awaitIdle()
+                            true
+                        }
+                        if (idle != true) {
+                            requeue(
+                                listOf(item), profileId,
+                                fromFront,
+                            )
+                            return@async
+                        }
+                        // Checkpoint between items: if the
+                        // budget closed while this chunk
+                        // was in flight, yield holding the
+                        // lease; a breaker abort (or a yield
+                        // outlasting the bound — a long
+                        // scroll/player wait must not poison
+                        // the lease watchdog) requeues the
+                        // title instead of losing it or
+                        // fetching into a closed budget.
+                        val admitted = try {
+                            withTimeoutOrNull(10_000L) {
+                                PerformanceEngine.checkpoint(
+                                    PerformanceEngine
+                                        .Lane.PREFETCH,
+                                    lease,
+                                )
+                                true
+                            }
+                        } catch (e: CancellationException) {
+                            if (!currentCoroutineContext()
+                                    .isActive
+                            ) {
+                                throw e
+                            }
+                            null
+                        }
+                        if (admitted != true) {
+                            requeue(
+                                listOf(item), profileId,
+                                fromFront,
+                            )
+                            return@async
+                        }
                         // Batch 5/6: one IdentityMetadata
                         // fetch fills IMDb + TMDB rating/
                         // genres (and art/description/cast
@@ -324,9 +440,64 @@ object RatingPrefetch {
                     }
                 }.awaitAll()
             }
+            // Checkpoint between chunks too: a budget that
+            // closed mid-chunk drains here, holding the
+            // lease, before the next chunk is taken. A
+            // breaker abort ends this chunk's lease as
+            // cancelled; awaitIdle at the loop top then
+            // waits out the cooldown with the queue intact.
+            try {
+                // Bounded: a long scroll/player wait belongs
+                // to awaitIdle at the loop top (unleased),
+                // not to this lease's watchdog.
+                withTimeoutOrNull(10_000L) {
+                    PerformanceEngine.checkpoint(
+                        PerformanceEngine.Lane.PREFETCH, lease,
+                    )
+                }
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) {
+                    throw e
+                }
+                chunkOk = false
+            }
+            } catch (e: CancellationException) {
+                lease.closeCancelled()
+                registration.close()
+                throw e
+            } catch (e: Throwable) {
+                lease.close(success = false)
+                registration.close()
+                throw e
+            }
+            if (chunkOk) {
+                lease.close(success = true)
+            } else {
+                lease.closeCancelled()
+            }
+            registration.close()
             // Breathe between chunks so a continuous drain never
             // saturates bandwidth/CPU back-to-back (v1.2.123).
             delay(200)
+        }
+    }
+
+    /** Put taken titles back (lease refused / breaker
+     *  abort) under the profile they were queued for; a
+     *  profile switch drops them like any stale queue. */
+    private fun requeue(
+        items: List<StreamItem>,
+        profileId: String,
+        fromFront: Boolean,
+    ) {
+        synchronized(queue) {
+            if (profileId != queueProfileId) return
+            val target = if (fromFront) frontQueue else queue
+            for (item in items) {
+                target.putIfAbsent(
+                    ImdbRatings.cacheKey(item), item,
+                )
+            }
         }
     }
 }

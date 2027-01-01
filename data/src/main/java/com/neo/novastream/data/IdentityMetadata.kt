@@ -3,6 +3,7 @@ package com.neo.novastream.data
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -174,34 +175,73 @@ object IdentityMetadata {
             PerformanceEngine.awaitAdmission(
                 PerformanceEngine.Lane.METADATA,
             )
-            var ran = false
-            val result = withTimeoutOrNull(BUDGET_WAIT_MS) {
-                backgroundBudget.withPermit {
-                    totalBudget.withPermit {
-                        if (BackgroundWorkGate.canRunNow() &&
-                            PerformanceEngine.admit(
-                                PerformanceEngine.Lane.METADATA,
-                                countDeferred = false,
-                            )
-                        ) {
-                            ran = true
-                            block()
-                        } else {
-                            null
+            // Engine routing: registered routed per attempt
+            // and the actual fetch runs under a METADATA
+            // lease (admission alone bounded nothing). A
+            // refused lease leaves ran=false, so the tail
+            // below loops to the gate or degrades exactly
+            // as the old admit() check did.
+            val registration = PerformanceEngine.expectRouted(
+                PerformanceEngine.Lane.METADATA,
+                label = "identity-background",
+            )
+            try {
+                var ran = false
+                val result = withTimeoutOrNull(BUDGET_WAIT_MS) {
+                    backgroundBudget.withPermit {
+                        totalBudget.withPermit {
+                            if (!BackgroundWorkGate.canRunNow()) {
+                                null
+                            } else {
+                                // Watchdog = the permit-wait
+                                // bound: the fetch is network-
+                                // bound and a slow source must
+                                // not record a watchdog failure.
+                                val lease = PerformanceEngine
+                                    .tryAcquireLease(
+                                        PerformanceEngine
+                                            .Lane.METADATA,
+                                        label =
+                                            "identity-background",
+                                        watchdogMs = BUDGET_WAIT_MS,
+                                    )
+                                if (lease == null) {
+                                    null
+                                } else {
+                                    registration.attach(lease)
+                                    ran = true
+                                    try {
+                                        val value = block()
+                                        lease.close(success = true)
+                                        value
+                                    } catch (
+                                        e: CancellationException
+                                    ) {
+                                        lease.closeCancelled()
+                                        throw e
+                                    } catch (e: Throwable) {
+                                        lease.close(success = false)
+                                        throw e
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                if (ran) return result
+                if (result == null &&
+                    BackgroundWorkGate.canRunNow()
+                ) {
+                    // Permit wait timed out (or lease refused
+                    // by breaker/backpressure) while idle:
+                    // degrade as before, retried next entry.
+                    return null
+                }
+                // Scroll started while queueing for permits:
+                // loop back to the strict gate.
+            } finally {
+                registration.close()
             }
-            if (ran) return result
-            if (result == null &&
-                BackgroundWorkGate.canRunNow()
-            ) {
-                // Permit wait timed out while idle: wedged
-                // holder, degrade as before.
-                return null
-            }
-            // Scroll started while queueing for permits:
-            // loop back to the strict gate.
         }
     }
     private val inFlight =

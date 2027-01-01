@@ -69,6 +69,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberCoroutineScope
 
 val PrefetchExtraKey = coil3.Extras.Key(default = false)
@@ -1430,13 +1431,28 @@ suspend fun prefetchArtTier(
         // Coordinator admission (v1.2.385): defer the chunk
         // while Home/refresh critical work runs or frames
         // are degraded; tier budget still bounds the wait.
+        // Signal wait (engine routing batch): was a 150ms
+        // poll; admission changes wake this immediately,
+        // the bounded timeout only rechecks the tier
+        // budget (a non-engine condition) and breaker
+        // expiry, which no event announces.
         while (!UiData.bridge.artPrefetchAdmitted()) {
             if (!UiData.bridge.artTierShouldContinue(
                     System.currentTimeMillis() - started,
                     items.size - processed,
                 )
             ) break
-            delay(150)
+            val waitStartMs = System.currentTimeMillis()
+            withTimeoutOrNull(500L) {
+                UiData.bridge.awaitArtPrefetchAdmission()
+            }
+            if (!UiData.bridge.artPrefetchAdmitted() &&
+                System.currentTimeMillis() - waitStartMs < 50L
+            ) {
+                // Breaker-open: admission wait returned at
+                // once; bound the recheck, never spin.
+                delay(150)
+            }
         }
         // Pace against BOTH visible loads and the prefetch
         // burst itself (v1.2.316): chunk N+1 waits for
@@ -1463,7 +1479,21 @@ suspend fun prefetchArtTier(
             )
             break
         }
-        stats += prefetchArt(context, batch, slot)
+        // Engine routing: bounded PREFETCH lease around
+        // the chunk's actual enqueue work (the admission
+        // check above reserves nothing). Refused =
+        // deferred chunk; visible poster loads unaffected
+        // and a later tier can still warm these titles.
+        val lease = UiData.bridge.tryAcquireArtPrefetchLease()
+        if (lease == null) {
+            stats += ArtPrefetchStats(deferred = batch.size)
+        } else {
+            try {
+                stats += prefetchArt(context, batch, slot)
+            } finally {
+                lease.close()
+            }
+        }
         processed += batch.size
         // Yield between chunks so decode/composition of
         // what just landed never shares a frame burst

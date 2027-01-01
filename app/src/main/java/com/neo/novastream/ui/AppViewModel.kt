@@ -150,6 +150,35 @@ private object StartupStage {
     const val WIKIDATA_MS = 6_600L
 }
 
+/**
+ * Catalog-refresh routing (engine routing batch): a manual
+ * tap / profile edit is an explicit urgent exemption
+ * (counted, never delayed); a first load with no cache is
+ * the loading screen Mohammed is waiting on (also urgent,
+ * never admission-gated); only an automatic/background
+ * refresh with a usable cache already painting waits for
+ * CATALOG admission before starting. Pure for tests; the
+ * caller is loadCatalog, the one funnel every refresh
+ * entry point uses.
+ */
+internal object CatalogRouting {
+    enum class Decision {
+        URGENT_MANUAL, URGENT_FIRST_LOAD, AWAIT_ADMISSION,
+    }
+
+    fun decide(
+        manualRefresh: Boolean,
+        profileEdited: Boolean,
+        autoRefresh: Boolean,
+        hasCache: Boolean,
+    ): Decision = when {
+        manualRefresh || profileEdited ->
+            Decision.URGENT_MANUAL
+        !hasCache -> Decision.URGENT_FIRST_LOAD
+        else -> Decision.AWAIT_ADMISSION
+    }
+}
+
 class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     internal val container = com.neo.novastream.di.AppContainer(application)
@@ -1078,15 +1107,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // Coordinator admission (v1.2.385): catalog
             // passes also yield to critical sections and
             // jank degradation, not just the poster gate.
+            // Signal wait (engine routing batch): was a
+            // 500ms admit() poll; awaitAdmission suspends
+            // on the engine admission signal and re-checks
+            // the poster gate itself. The bounded recheck
+            // below only covers breaker-open, whose expiry
+            // no event announces (awaitAdmission returns
+            // at once then, by design).
+            com.neo.novastream.data.PerformanceEngine
+                .awaitAdmission(
+                    com.neo.novastream.data
+                        .PerformanceEngine.Lane.CATALOG,
+                    staggerMs = 300L,
+                )
             while (!com.neo.novastream.data.PerformanceEngine
                     .admit(
                         com.neo.novastream.data
                             .PerformanceEngine.Lane.CATALOG,
+                        countDeferred = false,
                     )
             ) {
                 delay(500)
-                com.neo.novastream.data.BackgroundWorkGate
-                    .awaitIdleStrict(staggerMs = 300L)
+                com.neo.novastream.data.PerformanceEngine
+                    .awaitAdmission(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.CATALOG,
+                        staggerMs = 300L,
+                    )
             }
             if (!watchingNow) return
         }
@@ -1160,6 +1207,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // Current updater UA from the real installed version.
         Updater.noteInstalledVersion(installedVersion())
         Updater.initPersistence(getApplication())
+        // Learned lane multipliers survive process death
+        // (engine routing batch): restore before any
+        // background lane admits work.
+        com.neo.novastream.data.PerformanceEngine
+            .initLearningPersistence(getApplication())
         watchTogetherPersistence()
         // FIRST: persisted Home/Featured snapshot, so Featured paints
         // instantly on open before any other collector/catalog work
@@ -2720,12 +2772,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal suspend fun cancelAndDeleteDownloadFiles(
         entry: DownloadEntry,
     ) {
-        if (entry.downloadId < 0) {
-            downloadsRepository.cancelAndAwait(
-                listOf(entry.downloadId),
-            )
-        }
-        deleteDownloadFiles(entry)
+        DownloadRemoval.cancelWriterThenDelete(
+            cancelAndAwaitWriter = {
+                if (entry.downloadId < 0) {
+                    downloadsRepository.cancelAndAwait(
+                        listOf(entry.downloadId),
+                    )
+                }
+            },
+            deleteFiles = { deleteDownloadFiles(entry) },
+        )
     }
 
     fun switchProfile(id: String) {
@@ -4209,6 +4265,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
          *  cache), manual refresh and profile edits never defer. */
         autoRefresh: Boolean = false,
     ) {
+        if (manualRefresh || profileEdited) {
+            // Explicit tap/edit: urgent exemption, counted
+            // in CATALOG diagnostics, never admission-gated
+            // or delayed (engine routing batch).
+            com.neo.novastream.data.PerformanceEngine
+                .noteUrgent(
+                    com.neo.novastream.data
+                        .PerformanceEngine.Lane.CATALOG,
+                )
+        }
         if (manualRefresh || autoRefresh) {
             val gatedAuto = autoRefresh &&
                 _state.value.catalog != null &&
@@ -4278,6 +4344,45 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             if (!isCurrent()) return@launch
+            // Engine routing (CatalogRouting): automatic/
+            // background refresh with a usable cache
+            // painting waits for CATALOG admission (scroll/
+            // player/critical/degraded) before starting —
+            // through the one admission door.
+            // Manual/profile-edit already counted urgent at
+            // entry; a no-cache first load is the loading
+            // screen itself, counted urgent here and never
+            // gated. The fetch below already runs inside
+            // beginCritical(), kept as-is.
+            when (CatalogRouting.decide(
+                manualRefresh = manualRefresh,
+                profileEdited = profileEdited,
+                autoRefresh = autoRefresh,
+                hasCache = cached != null,
+            )) {
+                CatalogRouting.Decision.AWAIT_ADMISSION -> {
+                    // No registration held across this wait:
+                    // a legitimate long admission wait would
+                    // read as stale routed work in the
+                    // heartbeat audit. awaitAdmission is the
+                    // routing; beginCritical bounds the herd
+                    // during the fetch itself.
+                    com.neo.novastream.data.PerformanceEngine
+                        .awaitAdmission(
+                            com.neo.novastream.data
+                                .PerformanceEngine.Lane.CATALOG,
+                            staggerMs = 300L,
+                        )
+                    if (!isCurrent()) return@launch
+                }
+                CatalogRouting.Decision.URGENT_FIRST_LOAD ->
+                    com.neo.novastream.data.PerformanceEngine
+                        .noteUrgent(
+                            com.neo.novastream.data
+                                .PerformanceEngine.Lane.CATALOG,
+                        )
+                CatalogRouting.Decision.URGENT_MANUAL -> Unit
+            }
             _catalogLoadState.value = CatalogLoadState(loadStep = "account")
             _state.update {
                 it.copy(

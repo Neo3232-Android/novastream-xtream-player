@@ -1191,12 +1191,48 @@ object ColourEngine {
         if (!UiData.bridge.colourPrecomputeAllowed()) {
             return
         }
-        prepareChunk(session, chunkOf(startIndex))
+        // Engine routing: a bounded COLOUR lease around the
+        // actual chunk preparation (the check above reserves
+        // nothing). One lease shared by both chunks (lane
+        // concurrency is 1); each chunk closes its handle
+        // when its async prepare ends or is deferred, and
+        // the lease closes with the last handle. Refused =
+        // skip precompute entirely.
+        val lease = UiData.bridge.tryAcquireColourLease()
+            ?: return
+        val shared = SharedLease(lease, handles = 2)
+        prepareChunk(
+            session, chunkOf(startIndex),
+            lease = shared.handle(),
+        )
         prepareChunk(
             session,
             chunkOf(startIndex + count),
             forceFallback = false,
+            lease = shared.handle(),
         )
+    }
+
+    /** Refcounted lease handles: the underlying lease
+     *  closes when every handle has closed exactly once. */
+    private class SharedLease(
+        private val lease: AutoCloseable,
+        handles: Int,
+    ) {
+        private val remaining =
+            java.util.concurrent.atomic.AtomicInteger(handles)
+
+        fun handle(): AutoCloseable {
+            val closed =
+                java.util.concurrent.atomic.AtomicBoolean(false)
+            return AutoCloseable {
+                if (closed.compareAndSet(false, true) &&
+                    remaining.decrementAndGet() == 0
+                ) {
+                    lease.close()
+                }
+            }
+        }
     }
 
     /**
@@ -1211,8 +1247,19 @@ object ColourEngine {
         session: String,
         chunk: Int,
         forceFallback: Boolean = true,
+        // Engine routing: optional COLOUR lease handle from
+        // precomputePools bounding this chunk's async
+        // prepare. Closed on every non-launch path (already
+        // solved / deferred to settle) and in the launched
+        // work's finally. Visible-path callers pass none.
+        lease: AutoCloseable? = null,
     ) {
-        if (chunk < 0) return
+        if (chunk < 0) {
+            lease?.close()
+            return
+        }
+        var launched = false
+        try {
         val generation: Int
         synchronized(this) {
             val s = sessions[session] ?: return
@@ -1260,6 +1307,7 @@ object ColourEngine {
                     diagnostics.prepareCount + 1,
             )
         }
+        launched = true
         solveScope.launch {
             try {
                 if (scrollActive()) {
@@ -1324,7 +1372,14 @@ object ColourEngine {
                     sessions[session]
                         ?.preparingChunks?.remove(chunk)
                 }
+                lease?.close()
             }
+        }
+        } finally {
+            // Non-launch paths (solved/deferred/no session)
+            // release the handle here; launched work
+            // releases it in its own finally above.
+            if (!launched) lease?.close()
         }
     }
 

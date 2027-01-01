@@ -1,5 +1,9 @@
 package com.neo.novastream
 
+import com.neo.novastream.ui.HomeDiscoveryRouting
+
+import com.neo.novastream.data.PerformanceEngine
+
 import com.neo.novastream.data.Catalog
 import com.neo.novastream.data.Category
 import com.neo.novastream.data.CatalogQuery
@@ -157,4 +161,21 @@ class HomePerfTest {
         assertEquals(false, decoded.heroIsFeatured)
         assertEquals(-1, decoded.featuredDay)
     }
+
+    @Test
+    fun homeDiscoveryRunsOnDiscoveryLaneNeverUrgent() {
+        // Engine routing: persisted rows paint first, so the
+        // fresh compute is background DISCOVERY work that
+        // defers behind scroll/player; even with nothing
+        // painted yet it must not claim the URGENT lane.
+        assertEquals(
+            PerformanceEngine.Lane.DISCOVERY,
+            HomeDiscoveryRouting.lane(hasPaintedRows = true),
+        )
+        assertEquals(
+            PerformanceEngine.Lane.DISCOVERY,
+            HomeDiscoveryRouting.lane(hasPaintedRows = false),
+        )
+    }
+
 }
