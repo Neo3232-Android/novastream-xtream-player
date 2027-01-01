@@ -367,7 +367,9 @@ def check_guard_sync(diff, changed, test_files, relevant=None):
     # Generic literals are not distinctive guard values:
     # deleting code that mentioned 0.0/1.0/0.001 must not
     # demand touching unrelated tests that use them.
-    removed -= {"0.0", "1.0", "0.001", "0.5", "2.0"}
+    # 0.05: generic (WCAG contrast offset in tests vs a
+    # removed progress weight in main, Phase 7 false hit).
+    removed -= {"0.0", "1.0", "0.001", "0.5", "2.0", "0.05"}
     for old in sorted(removed):
         for tf in scope:
             if tf in changed_set:
