@@ -1197,7 +1197,8 @@ fun HeroCarousel(
     // currentPage/isScrollInProgress as LaunchedEffect keys
     // recomposed the whole carousel (3 pages, gradient
     // text, glow) on every swipe settle.
-    LaunchedEffect(pagerState, items) {
+    LaunchedEffect(pagerState, items, active) {
+        if (!active) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }.collect { page ->
             prefetchArt(
                 featuredContext,
@@ -1209,7 +1210,8 @@ fun HeroCarousel(
     // Featured dwell warm (v1.2.134 episodes; batch 6/6 also
     // detail hero for movies): the hero does not use
     // cardMotion, so it needs its own hook.
-    LaunchedEffect(pagerState, items) {
+    LaunchedEffect(pagerState, items, active) {
+        if (!active) return@LaunchedEffect
         snapshotFlow { pagerState.currentPage }
             .collectLatest { page ->
                 val item = items.getOrNull(realIndex(page))

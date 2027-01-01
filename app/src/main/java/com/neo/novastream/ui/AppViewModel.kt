@@ -1801,7 +1801,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         return Discovery.HomeDiscovery(
             recommendations = clean(
                 snapshot.discoveryRecommendations,
-            ),
+            ).filter { explained ->
+                // Persisted recommendations predate seed
+                // exclusion; reason names its seed.
+                val seedName = explained.reason
+                    .substringBefore(" ·")
+                    .removePrefix("Because you liked ")
+                    .removePrefix("Because you watched ")
+                seedName == explained.reason.substringBefore(" ·") ||
+                    CatalogQuery.visibleTitleKey(
+                        explained.item.name,
+                    ) != CatalogQuery.visibleTitleKey(seedName)
+            },
             personalizedRows = snapshot.discoveryRows.mapNotNull {
                 row ->
                 // Rows persisted before seed exclusion may

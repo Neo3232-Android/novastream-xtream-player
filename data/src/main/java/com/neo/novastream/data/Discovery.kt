@@ -592,6 +592,9 @@ object Discovery {
         // Bounded buckets: enough headroom for cross-row
         // dedupe + quality-copy collapse to still fill 18.
         val bucketCap = 90
+        val seedVisibleKeys = positiveSeeds.map {
+            "${it.type}|" + CatalogQuery.visibleTitleKey(it.name)
+        }.toSet()
         class Bucket(val display: String) {
             val items = ArrayList<StreamItem>()
             val full get() = items.size >= bucketCap
@@ -610,6 +613,10 @@ object Discovery {
                 directorBuckets.all { it.second.full }
             ) return
             if (Taste.itemKey(candidate) in excludeKeys) return
+            if ("${candidate.type}|" +
+                CatalogQuery.visibleTitleKey(candidate.name) in
+                seedVisibleKeys
+            ) return
             if (!Visibility.isVisible(candidate, hideAdult, hiddenKeys)) {
                 return
             }
@@ -708,8 +715,16 @@ object Discovery {
         personRow("More from", actorBuckets)
         personRow("Directed by", directorBuckets)
         for ((seed, titles) in franchise) {
+            val franchiseSeedKey = "${seed.type}|" +
+                CatalogQuery.visibleTitleKey(seed.name)
             val eligible = titles.filter { item ->
-                Taste.itemKey(item) !in excludeKeys &&
+                "${item.type}|" +
+                    CatalogQuery.visibleTitleKey(item.name) !in
+                    seedVisibleKeys &&
+                    "${item.type}|" +
+                        CatalogQuery.visibleTitleKey(item.name) !=
+                        franchiseSeedKey &&
+                    Taste.itemKey(item) !in excludeKeys &&
                     Taste.itemKey(item) !in used &&
                     Visibility.isVisible(item, hideAdult, hiddenKeys)
             }

@@ -123,4 +123,41 @@ class V395SeeAllOpaqueSeedTest {
             }
         })
     }
+
+    @Test fun visibleTitleKeyKeepsRealWords() {
+        assertEquals("family guy",
+            CatalogQuery.visibleTitleKey("Family Guy"))
+        assertEquals("english patient",
+            CatalogQuery.visibleTitleKey("The English Patient"))
+        assertEquals(CatalogQuery.visibleTitleKey(rings),
+            CatalogQuery.visibleTitleKey("$rings Arabic Dubbed"))
+    }
+
+    @Test fun seeAllKeepsRemakesWithDifferentEvidence() {
+        fun dune(id: String, year: String, icon: String,
+                 genre: String) = StreamItem(
+            id = id, name = "Dune", genre = genre, icon = icon,
+            categoryId = "1", type = ContentType.VOD,
+            releaseDate = year, cast = if (id == "1") "Kyle MacLachlan" else "Timothee Chalamet",
+        )
+        val old = dune("1", "1984-12-14", "https://a/dune84.jpg",
+            "Sci-Fi, Adventure")
+        val new = dune("2", "2021-10-22", "https://b/dune21.jpg",
+            "Sci-Fi, Adventure")
+        // Same genre + same known rating used to collapse via
+        // the self-match evidence scan.
+        listOf(old, new).forEach {
+            ImdbRatings.resolved[ImdbRatings.cacheKey(it)] =
+                "8.0|tt${it.id}"
+        }
+        try {
+            assertEquals(2,
+                CatalogQuery.dedupeSeeAll(listOf(old, new)).size)
+        } finally {
+            listOf(old, new).forEach {
+                ImdbRatings.resolved.remove(
+                    ImdbRatings.cacheKey(it))
+            }
+        }
+    }
 }

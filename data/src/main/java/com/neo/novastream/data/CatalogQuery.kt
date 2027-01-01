@@ -221,6 +221,7 @@ object CatalogQuery {
     private fun sameVisibleEvidence(
         a: StreamItem,
         b: StreamItem,
+        strongOnly: Boolean = false,
     ): Boolean {
         if (a.type != b.type) return false
         fun tokens(raw: String): Set<String> =
@@ -231,6 +232,9 @@ object CatalogQuery {
         val directorOverlap = tokens(a.director)
             .intersect(tokens(b.director)).isNotEmpty()
         if (castOverlap || directorOverlap) return true
+        // Different known years: genre + identical rating is
+        // not proof (remakes share both); cast/director is.
+        if (strongOnly) return false
         val genreA = tokens(a.genre)
         val genreB = tokens(b.genre)
         val genreOverlap = genreA.intersect(genreB).isNotEmpty()
@@ -258,22 +262,42 @@ object CatalogQuery {
      * tags), so copies that paint the same card title share
      * one key even when hidden suffixes differ.
      */
+    private val variantSuffixWords = setOf(
+        "dubbed", "dub", "subbed", "subtitled", "subtitle",
+        "subtitles", "sub", "multi", "arabic", "english",
+        "family", "version", "versions",
+        "مدبلج", "دبلجه", "مترجم", "ترجمه", "نسخه",
+        "عائليه", "عائلية", "بالانجليزيه", "بالإنجليزية",
+        "بالعربيه", "بالعربية",
+        "mdblj", "mtrjm", "nskhh", "aaylyh", "balanglyzyh",
+        "balerbyh", "dbljh", "trjmh",
+    )
+
+    private val englishWordRegex = Regex("(?i)\\benglish\\b")
+    private val arabicWordRegex = Regex("(?i)\\barabic\\b")
+    private val familyWordRegex = Regex("(?i)\\bfamily\\b")
+
     fun visibleTitleKey(raw: String): String {
-        val variantWords = setOf(
-            "dubbed", "dub", "subbed", "subtitled", "subtitle",
-            "subtitles", "sub", "multi", "arabic", "english",
-            "family", "version", "versions",
-            "مدبلج", "دبلجه", "مترجم", "ترجمه", "نسخه",
-            "عائليه", "عائلية", "بالانجليزيه", "بالإنجليزية",
-            "بالعربيه", "بالعربية",
-            // personKey transliterates Arabic variant tags.
-            "mdblj", "mtrjm", "nskhh", "aaylyh", "balanglyzyh",
-            "balerbyh", "dbljh", "trjmh",
-        )
-        return titleKey(raw).split(' ')
-            .filter { it.isNotBlank() && it !in variantWords }
-            .joinToString(" ")
-            .ifBlank { titleKey(raw) }
+        // Protect real title words titleKey would strip as
+        // quality/language tags (The English Patient).
+        val protected = raw
+            .replace(englishWordRegex, "englishword")
+            .replace(arabicWordRegex, "arabicword")
+            .replace(familyWordRegex, "familyword")
+        val key = titleKey(protected)
+            .replace("englishword", "english")
+            .replace("arabicword", "arabic")
+            .replace("familyword", "family")
+        if (key.isBlank()) return key
+        val words = key.split(' ')
+        var end = words.size
+        // Variant tags are provider suffixes. Stripping them
+        // anywhere renamed real titles (Family Guy -> guy).
+        while (end > 1 && words[end - 1] in variantSuffixWords) {
+            end--
+        }
+        return if (end == words.size) key
+        else words.subList(0, end).joinToString(" ")
     }
 
     fun dedupeSeeAll(items: List<StreamItem>): List<StreamItem> {
@@ -304,11 +328,33 @@ object CatalogQuery {
                     CanonicalId.sameTitle(other, item) == true ||
                     (item.icon.isNotBlank() &&
                         item.icon == other.icon) ||
-                    sameVisibleEvidence(other, item) ||
+sameVisibleEvidence(other, item, strongOnly = true) ||
+                    // Bridge: third copy linking both sides
+                    // (bare kept, rich later-season): strong
+                    // evidence to one side, year-compatible
+                    // same visible title to the other.
                     seenByTitle[key].orEmpty().any { seen ->
-                        (item.icon.isNotBlank() &&
-                            item.icon == seen.icon) ||
-                            sameVisibleEvidence(seen, item)
+                        fun strong(a: StreamItem, b: StreamItem) =
+                            (a.icon.isNotBlank() &&
+                                a.icon == b.icon) ||
+                                sameVisibleEvidence(
+                                    a, b, strongOnly = true,
+                                ) ||
+                                CanonicalId.sameTitle(a, b) == true
+                        fun yearCompat(
+                            a: StreamItem, b: StreamItem,
+                        ): Boolean {
+                            val ya = yearOf(a)
+                            val yb = yearOf(b)
+                            return ya == null || yb == null ||
+                                ya == yb
+                        }
+                        seen.id != item.id &&
+                            seen.id != other.id &&
+                            ((strong(seen, item) &&
+                                yearCompat(seen, other)) ||
+                                (strong(seen, other) &&
+                                    yearCompat(seen, item)))
                     }
             }
             // Evidence from every copy in the group counts:

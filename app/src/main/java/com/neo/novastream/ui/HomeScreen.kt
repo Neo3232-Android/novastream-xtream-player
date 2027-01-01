@@ -971,7 +971,7 @@ fun HomeScreen(
                             onToggleMyList = { item ->
                                 vm.toggleWatchlist(item)
                             },
-                            active = featuredActive,
+                            active = featuredActive && seeAll == null,
                             ownerKey = state.activeProfileId +
                                 "|" + state.activeViewerId,
                             cardStyle =
