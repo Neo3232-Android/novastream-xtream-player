@@ -1,0 +1,1 @@
+{"$schema":"node_modules/wrangler/config-schema.json","compatibility_date":"2026-12-18","main":"src/index.js","name":"streamora-edge","observability":{"enabled":true,"head_sampling_rate":0.1},"workers_dev":true}

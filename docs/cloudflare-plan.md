@@ -1,7 +1,7 @@
-# Cloudflare plan (exact, safe) — status 2027-01-01
+# Cloudflare plan (exact, safe) — status 2027-01-01 — approved and executed safe subset
 
 Connector check this phase: Cloudflare connector `status` =
-`connected` (read-only check only). **No live change was made.**
+`connected` (read-only check only). Mohammed approved live changes 2027-01-01. Executed: streamora-edge Worker (/health, /update.json mirror, allowlisted public metadata cache, rate limits); relay + encrypted sync vault were already live with /health. TMDB/IMDb/YouTube metadata caching NOT done: upstream terms blocker in section 4.
 Any deploy, DNS, Worker, KV/R2/D1, rate-limit rule, or secret
 change below needs Mohammed's explicit approval first, naming
 the resource and effect. That approval is the current blocker

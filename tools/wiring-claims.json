@@ -299,6 +299,26 @@
    "visible_result": "backup rating refreshes after 30 days like IMDb; known rating never erased by a miss refresh",
    "failure_result": "TMDB backup frozen forever / erased leaving no rating",
    "behaviour_test": "tmdbBackupExpiresAfterThirtyDaysLikeImdb"
+  },
+  {
+   "id": "cloudflare-update-mirror",
+   "user_action": "Foreground/manual update check when GitHub manifest fails",
+   "screen_path": "Home update badge + Settings update status",
+   "code_entry": "Updater.fetchReleasesOutcome",
+   "data_source": "GitHub manifest -> streamora-edge /update.json -> GitHub API",
+   "visible_result": "known update found from mirror; API only if mirror fails",
+   "failure_result": "update missed or mirror injects bad APK URL",
+   "behaviour_test": "cloudflareMirrorSecondGithubApiLast"
+  },
+  {
+   "id": "cloudflare-edge-metadata",
+   "user_action": "Open actor/franchise metadata",
+   "screen_path": "Title detail cast/franchise",
+   "code_entry": "EdgeMetadata.getBody",
+   "data_source": "allowlisted Wikidata/Wikipedia/TVmaze public GETs",
+   "visible_result": "edge-cached metadata, direct fallback on edge failure",
+   "failure_result": "credential/provider URL sent to Cloudflare or metadata breaks when edge down",
+   "behaviour_test": "cloudflareEdgeMetadataFallsBackDirect"
   }
  ],
  "bypass_allowlist": [

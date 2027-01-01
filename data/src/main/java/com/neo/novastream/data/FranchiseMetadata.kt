@@ -140,20 +140,12 @@ object WikidataFranchise {
         shouldContinue: () -> Boolean,
     ): JsonObject? {
         if (!shouldContinue()) return null
-        val request = Request.Builder().url(url)
-            .header("User-Agent", UA)
-            .header("Accept", "application/json")
-            .build()
         return runCatching {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null
-                else BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let {
-                        JsonUtil.json.parseToJsonElement(it)
-                            as? JsonObject
-                    }
-            }
+            EdgeMetadata.getBody(client, url, UA, "application/json")
+                .takeIf { it.isNotBlank() }
+                ?.let {
+                    JsonUtil.json.parseToJsonElement(it) as? JsonObject
+                }
         }.getOrNull()
     }
 

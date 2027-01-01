@@ -79,6 +79,11 @@ object Updater {
     const val MANIFEST_URL =
         "https://raw.githubusercontent.com/Neo3232-Android/" +
             "streamora-downloads/main/update.json"
+    // Cloudflare mirror of the same public manifest; second
+    // source only, GitHub API last. App validation unchanged,
+    // so a bad mirror cannot inject a non-GitHub APK URL.
+    const val MANIFEST_MIRROR_URL =
+        "https://streamora-edge.dealhunt-gdh.workers.dev/update.json"
     // Current UA (audit item 9): was hardcoded 1.2.61 forever.
     // The ViewModel notes the installed version at init; until
     // then a version-less descriptive UA (never a stale one).
@@ -482,6 +487,7 @@ object Updater {
         // Test seams: MockWebServer drives manifest/API paths.
         baseUrl: String = RELEASES_URL,
         manifestUrl: String = MANIFEST_URL,
+        mirrorUrl: String = MANIFEST_MIRROR_URL,
     ): FetchOutcome = withContext(Dispatchers.IO) {
         // Static manifest primary (no API quota). Skipped only
         // when a test overrides the API base without a manifest.
@@ -491,6 +497,15 @@ object Updater {
         if (useManifest) {
             primaryError = fetchManifest(manifestUrl)
             if (!primaryError.failed) return@withContext primaryError
+            // Cloudflare mirror second (skipped when a test
+            // overrides the manifest without a mirror seam).
+            if (mirrorUrl.isNotBlank() && mirrorUrl != manifestUrl &&
+                (manifestUrl == MANIFEST_URL ||
+                    mirrorUrl != MANIFEST_MIRROR_URL)
+            ) {
+                val mirror = fetchManifest(mirrorUrl)
+                if (!mirror.failed) return@withContext mirror
+            }
         }
         // API fallback, never inside a known rate horizon.
         val now = System.currentTimeMillis()

@@ -242,6 +242,37 @@ class UpdaterTest {
         }
         Updater.resetForTest()
     }
+
+    @Test
+    fun cloudflareMirrorSecondGithubApiLast() = runBlocking {
+        Updater.resetForTest()
+        val manifest = """{"releases":[{"version":"9.9.9",
+          "apkUrl":"https://github.com/x/Streamora.apk",
+          "apkSize":1,"apkDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","notes":"n"}]}"""
+        MockWebServer().use { server ->
+            server.start()
+            val m = server.url("/update.json").toString()
+            val mirror = server.url("/mirror.json").toString()
+            val a = server.url("/releases").toString()
+            // GitHub manifest 500 -> Cloudflare mirror wins, API unused.
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setBody(manifest))
+            var out = Updater.fetchReleasesOutcome("9.9.0", a, m, mirror)
+            assertEquals(listOf("9.9.9"), out.releases.map { it.versionName })
+            assertEquals(2, server.requestCount)
+            assertEquals("/mirror.json", server.takeRequest().path?.let {
+                server.takeRequest().path
+            })
+            // Mirror malformed -> GitHub API last.
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(MockResponse().setBody("{bad"))
+            server.enqueue(MockResponse().setBody("[]"))
+            out = Updater.fetchReleasesOutcome("9.9.0", a, m, mirror)
+            assertTrue(out.failed)
+            assertEquals(5, server.requestCount)
+        }
+        Updater.resetForTest()
+    }
 }
 
 class UpdaterProgressTest {

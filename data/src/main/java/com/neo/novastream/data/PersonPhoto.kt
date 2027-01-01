@@ -174,16 +174,12 @@ object PersonPhoto {
         }
 
     private fun getJson(url: String, accept: String? = null): JsonObject? {
-        val builder = Request.Builder().url(url).header("User-Agent", UA)
-        if (accept != null) builder.header("Accept", accept)
-        client.newCall(builder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-            val body = BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty()
-            if (body.isBlank()) return null
-            return runCatching {
-                JsonUtil.json.parseToJsonElement(body) as? JsonObject
-            }.getOrNull()
-        }
+        // Edge cache for allowlisted public metadata, direct fallback.
+        val body = EdgeMetadata.getBody(client, url, UA, accept)
+        if (body.isBlank()) return null
+        return runCatching {
+            JsonUtil.json.parseToJsonElement(body) as? JsonObject
+        }.getOrNull()
     }
 
     private fun enc(value: String): String =
@@ -249,13 +245,11 @@ object PersonPhoto {
     /** Openverse image search (api.openverse.org), title must match. */
     /** TVmaze people search -> person.image.medium (exact name match). */
     private fun tvmazePhoto(name: String): String {
-        val request = Request.Builder()
-            .url("https://api.tvmaze.com/search/people?q=" + enc(name))
-            .header("User-Agent", UA).build()
-        val body = client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-            BoundedBody.readString(response.body, BoundedBody.METADATA_BYTES).orEmpty()
-        }
+        val body = EdgeMetadata.getBody(
+            client,
+            "https://api.tvmaze.com/search/people?q=" + enc(name),
+            UA,
+        )
         if (body.isBlank()) return ""
         val root = runCatching {
             JsonUtil.json.parseToJsonElement(body) as? JsonArray
