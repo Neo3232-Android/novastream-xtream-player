@@ -239,6 +239,66 @@
    "visible_result": "new vault untouched by old shadow; failed apply rolls back",
    "failure_result": "old vault shadow contaminates new vault",
    "behaviour_test": "rollbackAppliedRestoresPreviousAndKeepsLiveEdits"
+  },
+  {
+   "id": "phase6-player-recovery-seek-zero",
+   "user_action": "Seek back to 0, stream errors, recovery reloads",
+   "screen_path": "Player > seek to start > error recovery",
+   "code_entry": "PlaybackRecovery.recoveryResumeMs",
+   "data_source": "currentPosition + pendingSeekTargetMs + hasPlayedThisTitle",
+   "visible_result": "recovery restarts at 0 where the user seeked",
+   "failure_result": "recovery jumps back to the stale original resume spot",
+   "behaviour_test": "recoveryAfterSeekBackToZeroResumesAtZeroNotStaleSpot"
+  },
+  {
+   "id": "phase6-updater-single-stream-content-range",
+   "user_action": "Update download resumes an interrupted .part",
+   "screen_path": "Update dialog > Downloading percent",
+   "code_entry": "Updater.rangeAppendValid",
+   "data_source": "206 Content-Range header vs .part length + apkSize",
+   "visible_result": "only a proven continuation appends; a lying 206 restarts clean",
+   "failure_result": "spliced corrupt APK fails digest after full download",
+   "behaviour_test": "singleStreamResumeRejectsMismatchedRangeAndRestarts"
+  },
+  {
+   "id": "phase6-updater-transient-check-keeps-update",
+   "user_action": "Foreground/manual update check while offline",
+   "screen_path": "Home update badge + Settings update status",
+   "code_entry": "UpdaterFlow.clearsKnownUpdate",
+   "data_source": "FetchOutcome.failed + releases seen",
+   "visible_result": "known update badge survives a transient failed check",
+   "failure_result": "update vanishes until the next successful check",
+   "behaviour_test": "transientCheckNeverClearsKnownUpdate"
+  },
+  {
+   "id": "phase6-updater-manifest-validation",
+   "user_action": "Update check reads static update.json manifest",
+   "screen_path": "Update dialog",
+   "code_entry": "Updater.parseManifest",
+   "data_source": "apkDigest (sha256 64-hex) + apkSize > 0",
+   "visible_result": "only verifiable manifest entries become updates",
+   "failure_result": "non-hex digest / missing size offered, download can never verify",
+   "behaviour_test": "manifestRejectsNonHexDigestAndMissingSize"
+  },
+  {
+   "id": "phase6-rating-cache-canonical-id",
+   "user_action": "Browse two same-title same-year different films",
+   "screen_path": "Movies/Series cards rating pills",
+   "code_entry": "ImdbRatings.cacheKey",
+   "data_source": "item.canonicalId (kind-consistent) else title+year",
+   "visible_result": "each film shows its own IMDb/TMDB rating and genres",
+   "failure_result": "both films share one rating/miss from the title+year key",
+   "behaviour_test": "sameTitleSameYearDifferentFilmsNeverShareRating"
+  },
+  {
+   "id": "phase6-tmdb-backup-expiry",
+   "user_action": "Open a title whose TMDB backup rating is 30+ days old",
+   "screen_path": "Title cards rating pill (TMDB backup)",
+   "code_entry": "TmdbRatings.retryDue",
+   "data_source": "cached hit day stamp segment",
+   "visible_result": "backup rating refreshes after 30 days like IMDb; known rating never erased by a miss refresh",
+   "failure_result": "TMDB backup frozen forever / erased leaving no rating",
+   "behaviour_test": "tmdbBackupExpiresAfterThirtyDaysLikeImdb"
   }
  ],
  "bypass_allowlist": [

@@ -57,6 +57,20 @@ internal object UpdaterFlow {
     fun dismissedRecord(version: String, nowMs: Long): String =
         version + "|" + nowMs
 
+    /**
+     * Phase 6: may a check that found no newer release clear
+     * a previously known update? Only a successful check that
+     * actually saw releases proves "latest" (or the update
+     * was withdrawn). A transient failure — offline, DNS,
+     * rate limit, parse error, or an empty answer — proves
+     * nothing, so the known update/badge must survive it
+     * instead of vanishing until the next good check.
+     */
+    fun clearsKnownUpdate(
+        checkFailed: Boolean,
+        releasesSeen: Int,
+    ): Boolean = !checkFailed && releasesSeen > 0
+
     /** Status line shown while an update is available. */
     fun availableStatus(version: String): String =
         "Update available: v" + version

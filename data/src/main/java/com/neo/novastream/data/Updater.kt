@@ -310,19 +310,87 @@ object Updater {
                 str("sha256").takeIf { it.isNotBlank() }
                     ?.let { "sha256:$it" }.orEmpty()
             }
-            if (!digest.startsWith("sha256:")) continue
+            // Phase 6: a manifest entry is only an update when
+            // its digest is a real sha256 (64 hex) and its size
+            // is present and positive. A non-hex digest could
+            // never match the download (wasted full download,
+            // then failure), and a missing size disables the
+            // size/progress/storage checks downstream.
+            if (!validSha256Digest(digest)) continue
+            val apkSize = str("apkSize").toLongOrNull() ?: 0L
+            if (apkSize <= 0L) continue
             out += ReleaseInfo(
                 versionName = tag.removePrefix("v"),
                 tag = tag,
                 title = str("title").ifBlank { "Streamora $tag" },
                 notes = str("notes"),
                 apkUrl = url,
-                apkSize = str("apkSize").toLongOrNull() ?: 0L,
-                apkDigest = digest,
+                apkSize = apkSize,
+                apkDigest = digest.lowercase(),
                 publishedAt = str("publishedAt"),
             )
         }
         return out
+    }
+
+    /** True only for "sha256:" + exactly 64 hex chars. Pure. */
+    fun validSha256Digest(digest: String): Boolean {
+        val hex = digest.trim().lowercase()
+            .removePrefix("sha256:")
+        return digest.trim().lowercase().startsWith("sha256:") &&
+            hex.length == 64 &&
+            hex.all { it in '0'..'9' || it in 'a'..'f' }
+    }
+
+    /**
+     * Parsed Content-Range ("bytes start-end/total", total
+     * may be "*"), null when absent/malformed. Pure + tested.
+     */
+    data class ContentRange(
+        val start: Long,
+        val end: Long,
+        val total: Long?,
+    )
+
+    fun parseContentRange(header: String?): ContentRange? {
+        val match = Regex(
+            """bytes\s+(\d+)-(\d+)/(\d+|\*)""",
+            RegexOption.IGNORE_CASE,
+        ).matchEntire(header?.trim().orEmpty()) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        if (end < start) return null
+        val total = match.groupValues[3].toLongOrNull()
+        if (total != null && (total <= 0L || end >= total)) {
+            return null
+        }
+        return ContentRange(start, end, total)
+    }
+
+    /**
+     * Phase 6: may a 206 body be appended at [existing] bytes?
+     * Only when Content-Range proves the body starts exactly
+     * there and (when both known) names this asset's total.
+     * A missing/mismatched header means the bytes are not the
+     * continuation of the partial — appending them splices a
+     * corrupt APK that only fails after the full download.
+     * Pure + tested.
+     */
+    fun rangeAppendValid(
+        contentRangeHeader: String?,
+        existing: Long,
+        apkSize: Long,
+    ): Boolean {
+        val range = parseContentRange(contentRangeHeader)
+            ?: return false
+        if (range.start != existing) return false
+        if (apkSize > 0L) {
+            if (range.end >= apkSize) return false
+            if (range.total != null && range.total != apkSize) {
+                return false
+            }
+        }
+        return true
     }
 
     /** Transport failure classification (pure + tested). */
@@ -982,15 +1050,16 @@ object Updater {
                                         error("range refused: " + response.code)
                                     }
                                     // Never append bytes that do not
-                                    // start exactly where we asked.
-                                    val contentRange =
-                                        response.header("Content-Range")
-                                    val servedStart = contentRange
-                                        ?.substringAfter("bytes ", "")
-                                        ?.substringBefore('-')
-                                        ?.toLongOrNull()
-                                    if (servedStart != null &&
-                                        servedStart != remaining.first
+                                    // start exactly where we asked;
+                                    // a missing Content-Range on a
+                                    // 206 proves nothing (Phase 6).
+                                    if (!rangeAppendValid(
+                                            response.header(
+                                                "Content-Range",
+                                            ),
+                                            remaining.first,
+                                            release.apkSize,
+                                        )
                                     ) {
                                         parts[i].delete()
                                         received.addAndGet(
@@ -1066,6 +1135,16 @@ object Updater {
         false
     }
 
+    /** Test seam: drive the single-stream path on real bytes
+     *  (MockWebServer) without an Android Context. */
+    suspend fun downloadSingleForTest(
+        release: ReleaseInfo,
+        tmp: File,
+    ): Boolean = downloadSingle(
+        release, tmp,
+        java.util.concurrent.atomic.AtomicLong(0),
+    ) {}
+
     /** Single-stream fallback, resumable + retrying. */
     private suspend fun downloadSingle(
         release: ReleaseInfo,
@@ -1129,8 +1208,31 @@ object Updater {
                         }
                     }
                     !response.isSuccessful -> false
+                    response.code == 206 && !rangeAppendValid(
+                        response.header("Content-Range"),
+                        existing,
+                        release.apkSize,
+                    ) -> {
+                        // Phase 6: a 206 whose Content-Range is
+                        // missing or starts elsewhere is not the
+                        // continuation of this partial. Never
+                        // append it. Drop the partial and restart
+                        // from zero (existing becomes 0, so this
+                        // cannot loop); a 206 to a no-range
+                        // request that still does not start at 0
+                        // just fails this attempt.
+                        if (existing > 0L) {
+                            tmp.delete()
+                            downloadSingleOnce(
+                                release, tmp, received, report,
+                            )
+                        } else {
+                            false
+                        }
+                    }
                     else -> {
-                        // 206 = append; 200 = server ignored the
+                        // 206 = append (Content-Range validated
+                        // above); 200 = server ignored the
                         // range, restart the file from zero.
                         val append = existing > 0 && response.code == 206
                         if (!append) received.set(0)

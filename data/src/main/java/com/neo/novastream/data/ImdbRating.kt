@@ -32,9 +32,29 @@ object ImdbRatings {
      *  does not copy the whole map per title (v1.2.122). */
     @Volatile var persist: (() -> Unit)? = null
 
-    fun cacheKey(item: StreamItem): String =
-        "${item.type}|${CatalogQuery.titleKey(item.name)}|" +
-            (CatalogQuery.yearOf(item)?.toString() ?: "")
+    /**
+     * Phase 6: canonical identity keys the rating cache when
+     * the provider stamped one. Title+year alone made two
+     * different same-title/same-year films share one rating,
+     * genres and miss stamps. A kind-mismatched canonical id
+     * names a different title (audit #1), so it never keys;
+     * titles without a canonical id keep the exact old
+     * title+year key. Legacy title-keyed entries for
+     * canonical titles are simply not read again — they
+     * cannot be attributed to one film safely — and the
+     * title re-resolves under its own key.
+     */
+    fun cacheKey(item: StreamItem): String {
+        val cid = item.canonicalId.trim().lowercase()
+        return if (CanonicalId.isValid(cid) &&
+            !CanonicalId.typeMismatch(cid, item.type)
+        ) {
+            "${item.type}|cid|$cid"
+        } else {
+            "${item.type}|${CatalogQuery.titleKey(item.name)}|" +
+                (CatalogQuery.yearOf(item)?.toString() ?: "")
+        }
+    }
 
     fun loadCached(cached: Map<String, String>) {
         // Invalidate poisoned plain misses from before the

@@ -227,9 +227,19 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
         store.setUpdateLastCheck(now)
         val newer = Updater.newerReleases(releases, installedVersion())
         if (newer.isEmpty()) {
+            // Phase 6: only a successful check that saw
+            // releases may clear a known update; a transient
+            // failure keeps the badge/dialog data.
+            val clearKnown = UpdaterFlow.clearsKnownUpdate(
+                outcome.failed, releases.size,
+            )
             _updateState.update {
                 it.copy(
-                    availableUpdates = emptyList(),
+                    availableUpdates = if (clearKnown) {
+                        emptyList()
+                    } else {
+                        it.availableUpdates
+                    },
                     updateStatus = if (manual) {
                         if (outcome.rateLimitedUntilMs > now) {
                             val mins = (

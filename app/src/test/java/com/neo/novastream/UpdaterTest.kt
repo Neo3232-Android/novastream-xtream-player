@@ -160,11 +160,11 @@ class UpdaterTest {
         val body = """{"releases":[{"version":"1.2.367","tag":"v1.2.367",
           "title":"Streamora v1.2.367","notes":"- fix",
           "apkUrl":"https://github.com/Neo3232-Android/streamora-downloads/releases/download/v1.2.367/Streamora.apk",
-          "apkSize":123,"apkDigest":"sha256:abc",
+          "apkSize":123,"apkDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "publishedAt":"2026-12-29T00:00:00Z"}]}"""
         val parsed = Updater.parseManifest(body)
         assertEquals(listOf("1.2.367"), parsed.map { it.versionName })
-        assertEquals("sha256:abc", parsed[0].apkDigest)
+        assertEquals("sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", parsed[0].apkDigest)
         assertTrue(Updater.parseManifest("{nope").isEmpty())
         assertTrue(Updater.parseManifest("{}").isEmpty())
     }
@@ -198,7 +198,7 @@ class UpdaterTest {
         Updater.resetForTest()
         val manifest = """{"releases":[{"version":"9.9.9",
           "apkUrl":"https://github.com/x/Streamora.apk",
-          "apkSize":1,"apkDigest":"sha256:abc","notes":"n"}]}"""
+          "apkSize":1,"apkDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","notes":"n"}]}"""
         val api = """[{"tag_name":"v9.9.8","name":"S","body":"n",
           "published_at":"2026-01-01T00:00:00Z","assets":[
           {"name":"Streamora.apk","size":1,"digest":"sha256:abc",

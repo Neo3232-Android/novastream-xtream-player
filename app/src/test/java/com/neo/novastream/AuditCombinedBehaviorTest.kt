@@ -166,7 +166,7 @@ class AuditCombinedBehaviorTest {
         fun manifest(
             tag: String = "v1.2.378",
             url: String = "https://github.com/x/Streamora.apk",
-            digest: String = "sha256:abc",
+            digest: String = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         ) = """{"releases":[{"version":"1.2.378","tag":"$tag",
             "apkUrl":"$url","apkSize":10,"apkDigest":"$digest"}]}"""
         assertEquals(1, Updater.parseManifest(manifest()).size)

@@ -543,7 +543,7 @@ fun rememberMergedGenre(detail: StreamItem): String {
     // Cache key remembered (v1.2.135): genresFor() re-normalized
     // the title (cacheKey) on every recomposition, twice (hero +
     // body). Read this title's entries directly by the one key.
-    val ratingKey = remember(detail.type, detail.name) {
+    val ratingKey = remember(detail.type, detail.name, detail.canonicalId) {
         com.neo.novastream.data.ImdbRatings.cacheKey(detail)
     }
     val imdbRaw = com.neo.novastream.data.ImdbRatings.resolved[ratingKey]

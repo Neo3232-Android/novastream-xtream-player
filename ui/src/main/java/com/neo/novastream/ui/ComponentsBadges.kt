@@ -183,7 +183,9 @@ fun ImdbRatingBadge(
     // per card was scroll churn. Direct snapshot-map reads below
     // recompose only this badge when ITS entry lands.
     // TMDB key is defined as the IMDb key; compute once.
-    val imdbKey = remember(item.type, item.name) { UiData.bridge.ratingCacheKey(item) }
+    val imdbKey = remember(item.type, item.name, item.canonicalId) {
+        UiData.bridge.ratingCacheKey(item)
+    }
     val tmdbKey = imdbKey
     val imdbRaw = UiData.bridge.imdbRaw(imdbKey)
     // Low-vote guard: > 9.5 averages are a handful of votes (Fight

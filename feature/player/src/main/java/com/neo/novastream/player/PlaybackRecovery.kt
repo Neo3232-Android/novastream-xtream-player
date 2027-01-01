@@ -383,6 +383,29 @@ object PlaybackRecovery {
             else -> 5_000L
         }
 
+    /**
+     * Resume point for a recovery reload (Phase 6). A pending
+     * coalesced seek is the user's intended position even
+     * before it flushes. Once the title has played, position
+     * 0 is real — the user seeked back to the start — and
+     * must never fall back to the stale request resume point
+     * (seek to zero, error, recovery jumped back to the old
+     * resume spot). The request resume point only applies
+     * when playback never started, i.e. the first load failed
+     * before its resume seek could land.
+     */
+    fun recoveryResumeMs(
+        currentPositionMs: Long,
+        pendingSeekTargetMs: Long,
+        hasPlayed: Boolean,
+        requestResumeMs: Long,
+    ): Long = when {
+        pendingSeekTargetMs >= 0L -> pendingSeekTargetMs
+        currentPositionMs > 0L -> currentPositionMs
+        hasPlayed -> 0L
+        else -> requestResumeMs.coerceAtLeast(0L)
+    }
+
     fun isLocalUrl(url: String): Boolean =
         url.startsWith("file:") || url.startsWith("content:")
 

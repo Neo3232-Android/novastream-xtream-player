@@ -1785,9 +1785,14 @@ fun PlayerScreen(
     }
 
     fun recoveryResumeMs(): Long =
-        runCatching { player.currentPosition }.getOrDefault(0L)
-            .coerceAtLeast(0L)
-            .takeIf { it > 0L } ?: request.resumePositionMs
+        PlaybackRecovery.recoveryResumeMs(
+            currentPositionMs = runCatching {
+                player.currentPosition
+            }.getOrDefault(0L).coerceAtLeast(0L),
+            pendingSeekTargetMs = pendingSeekTargetMs,
+            hasPlayed = hasPlayedThisTitle,
+            requestResumeMs = request.resumePositionMs,
+        )
 
     /**
      * One bounded recovery step. Returns false when the bounded

@@ -128,22 +128,59 @@ object TmdbRatings {
      *  Exactly 9.5 is real (Breaking Bad) and must show. */
     fun plausible(rating: Double): Boolean = rating > 0 && rating <= 9.5
 
+    /**
+     * Retry due (Phase 6, mirroring IMDb): unknown; ambiguous
+     * >= 1 day; absent miss >= 7 days; hit missing its genre
+     * segment or day stamp backfills once; hit stale >= 30
+     * days refreshes — TMDB averages move too, and a backup
+     * rating frozen forever could outlive the real score by
+     * years. Pure + tested.
+     */
+    fun retryDue(raw: String?, today: Long): Boolean {
+        val cached = raw ?: return true
+        if (cached.startsWith("?") || cached.startsWith("!")) {
+            val day = cached.substringBefore('|')
+                .drop(1).toLongOrNull() ?: 0L
+            return today - day >=
+                if (cached.startsWith("?")) 1 else 7
+        }
+        // Hit: rating-only (no genre segment) or unstamped
+        // entries refetch once to backfill/stamp.
+        if ('|' !in cached) return true
+        val day = cached.split('|').getOrNull(2)
+            ?.toLongOrNull() ?: return true
+        return today - day >= 30
+    }
+
     /** True when this title still needs a network resolution. */
     fun needsResolve(item: StreamItem): Boolean {
         if (item.type == ContentType.LIVE) return false
-        val cached = resolved[cacheKey(item)] ?: return true
-        // Hit with genre segment = done. Old rating-only hit
-        // refetches once to backfill TMDB genres.
-        if (!cached.startsWith("!") &&
-            !cached.startsWith("?") && '|' in cached
-        ) return false
-        if (!cached.startsWith("!") &&
-            !cached.startsWith("?")
-        ) return true
-        val missDay = cached.substringBefore('|').drop(1).toLongOrNull() ?: 0L
+        return retryDue(
+            resolved[cacheKey(item)],
+            System.currentTimeMillis() / 86_400_000L,
+        )
+    }
+
+    /** Existing plausible TMDB hit, if any. A refresh that
+     *  now answers miss/ambiguous/no-rating must never erase
+     *  a known backup rating (no title without a rating):
+     *  keep the hit and restamp its day, like IMDb. */
+    private fun keepHitRestamped(item: StreamItem): Boolean {
+        val key = cacheKey(item)
+        val existing = resolved[key] ?: return false
+        val rating = existing
+            .takeUnless { it.startsWith("!") || it.startsWith("?") }
+            ?.substringBefore('|')?.toDoubleOrNull()
+            ?.takeIf { plausible(it) } ?: return false
         val today = System.currentTimeMillis() / 86_400_000L
-        return today - missDay >=
-            if (cached.startsWith("?")) 1 else 7
+        val parts = existing.split('|').toMutableList()
+        while (parts.size < 3) parts.add("")
+        if (parts[2] != today.toString()) {
+            parts[2] = today.toString()
+            resolved[key] = parts.joinToString("|")
+            persist?.invoke()
+        }
+        return true
     }
 
     /** Kick off resolution for a displayed title (no-op if
@@ -171,6 +208,7 @@ object TmdbRatings {
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
         ) return
+        if (rating <= 0 && keepHitRestamped(item)) return
         resolved[cacheKey(item)] = encodeCache(rating, genres)
         trimToCap()
         persist?.invoke()
@@ -179,6 +217,7 @@ object TmdbRatings {
     /** Definitive TMDB no-match: 7-day miss. Transient
      *  failures and ambiguity never land here. */
     fun recordMiss(item: StreamItem) {
+        if (keepHitRestamped(item)) return
         if (!needsResolve(item) &&
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
@@ -191,6 +230,7 @@ object TmdbRatings {
     }
 
     fun recordAmbiguous(item: StreamItem) {
+        if (keepHitRestamped(item)) return
         if (!needsResolve(item) &&
             resolved[cacheKey(item)]?.startsWith("?") != true &&
             resolved[cacheKey(item)]?.startsWith("!") != true
