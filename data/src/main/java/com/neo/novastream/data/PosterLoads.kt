@@ -216,6 +216,8 @@ object BackgroundWorkGate {
 
     fun isScrolling(): Boolean = scrolling.get()
 
+    fun isPlaybackActive(): Boolean = playbackActive.get()
+
     /** Tab transition counts as activity: background work waits
      *  for the pill morph + first posters to settle. */
     fun onTransition() {

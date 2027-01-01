@@ -1560,7 +1560,13 @@ object ArtRecordResolver {
                 delay(5_000)
                 gateWaitMs += 5_000L
             }
-            BackgroundWorkGate.awaitIdleStrict(staggerMs = 600L)
+            // Phase 3 one door: art records wait at the
+            // engine (screen budget + learning), not only
+            // the poster gate.
+            PerformanceEngine.awaitAdmission(
+                PerformanceEngine.Lane.PREFETCH,
+                staggerMs = 600L,
+            )
             val records = coroutineScope {
                 chunk.map { item ->
                     async {

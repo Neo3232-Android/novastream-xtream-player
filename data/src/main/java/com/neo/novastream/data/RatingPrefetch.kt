@@ -240,9 +240,20 @@ object RatingPrefetch {
         // which is plenty for a background queue.
         while (!gateOpen() ||
             !BackgroundWorkGate.canRunNow() ||
+            !PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+                countDeferred = false,
+            ) ||
             IdentityMetadata.visiblePending.get() > 0
         ) {
             if (gateOpen() &&
+                IdentityMetadata.visiblePending.get() == 0 &&
+                BackgroundWorkGate.canRunNow()
+            ) {
+                // Engine budget closed (player/degraded/
+                // thermal): bounded recheck, queue intact.
+                delay(500)
+            } else if (gateOpen() &&
                 IdentityMetadata.visiblePending.get() == 0
             ) {
                 // Rating class offset 1400 (art is 600):

@@ -69,6 +69,212 @@
    "visible_result": "TV starts at actual seeked-back spot; failed cast leaves paused title paused on phone",
    "failure_result": "TV jumps to stale furthest spot; paused title starts playing after failed cast",
    "behaviour_test": "castStartUsesActualPositionNotStaleFurthest"
+  },
+  {
+   "id": "phase3-jank-spike-defers",
+   "user_action": "Scroll Home during jank spike",
+   "screen_path": "Home",
+   "code_entry": "PerformanceEngine.admit",
+   "data_source": "JankStats frame window",
+   "visible_result": "background lanes defer, urgent/recording proceed, multipliers shrink",
+   "failure_result": "background work lands in scroll frames",
+   "behaviour_test": "jankSpikeDefersNonUrgentAndLearnsDown"
+  },
+  {
+   "id": "phase3-player-sync-budget",
+   "user_action": "Play a title while sync pending",
+   "screen_path": "Player",
+   "code_entry": "PerformanceEngine.setScreenBudget",
+   "data_source": "navigation playRequest + scheduled sync",
+   "visible_result": "sync/trailer/metadata defer in player; explicit Sync now urgent-counted",
+   "failure_result": "sync competes with playback",
+   "behaviour_test": "playerBudgetDefersSyncButUrgentExempt"
+  },
+  {
+   "id": "phase3-scroll-art-colour",
+   "user_action": "Fling Movies grid",
+   "screen_path": "Movies grid",
+   "code_entry": "PerformanceEngine.budgetAllows",
+   "data_source": "ScrollGate scrolling state",
+   "visible_result": "art/colour defer mid-fling, Featured effect never dims",
+   "failure_result": "prefetch/colour jank or glow dims",
+   "behaviour_test": "scrollDefersArtAndColourButNotEffects"
+  },
+  {
+   "id": "phase3-seeall-strict",
+   "user_action": "Open See All",
+   "screen_path": "Home > See All",
+   "code_entry": "PerformanceEngine.awaitAdmission",
+   "data_source": "seeAll navigation state",
+   "visible_result": "discovery/catalog/colour wait behind grid; grid ratings/art + effect admitted",
+   "failure_result": "Home work janks See All or Featured pauses wrongly",
+   "behaviour_test": "seeAllStrictDefersDiscoveryAllowsPrefetchAndEffects"
+  },
+  {
+   "id": "phase3-learning-clamp",
+   "user_action": "Repeated jank then clean scrolling",
+   "screen_path": "Any screen",
+   "code_entry": "PerformanceEngine.learnDown",
+   "data_source": "measured jank windows",
+   "visible_result": "multiplier clamps 0.25..1.0, recovers slowly, concurrency never zero",
+   "failure_result": "lane strands or never shrinks",
+   "behaviour_test": "learningClampAndRecovery"
+  },
+  {
+   "id": "phase3-bypass-diagnostics",
+   "user_action": "Export diagnostics",
+   "screen_path": "Settings > Diagnostics",
+   "code_entry": "PerformanceEngine.diagnosticsLine",
+   "data_source": "lane counters",
+   "visible_result": "admitted/deferred/cancelled/bypassed/urgent + screen + multipliers shown",
+   "failure_result": "bypass silent / counters missing",
+   "behaviour_test": "bypassCounterAndDiagnosticsLine"
+  }
+ ],
+ "bypass_allowlist": [
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "reason": "ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDetail.kt",
+   "reason": "detail-page user actions and small metadata persistence; trailer warming routed via TRAILER lane"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelDownloads.kt",
+   "reason": "user-requested downloads and their persistence; ConnectionBudget governs provider slots"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DetailEpisodesProfiles.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/FeatureScreens.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/ItemDetailScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/MultiViewScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingService.kt",
+   "reason": "recording capture/exact alarms exempt, observe-only admission counted"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/RecordingUi.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/SettingsScreen.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/StalkerUi.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/effects/AmbientEffect.kt",
+   "reason": "Compose rememberCoroutineScope for user actions/visible UI, not background queues"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/BrowseSnapshot.kt",
+   "reason": "browse snapshot verify routed via DISCOVERY lane in BrowseResultCache"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ChannelLogo.kt",
+   "reason": "channel logo visible resolve, small cached fetch"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/DebouncedPersist.kt",
+   "reason": "tiny debounced persistence writes, no catalog-scale work"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/IdentityMetadata.kt",
+   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/MediaDownload.kt",
+   "reason": "user-requested downloads and their persistence; ConnectionBudget governs provider slots"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt",
+   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ReminderReceiver.kt",
+   "reason": "reminder alarm receiver/scheduler, exact-time exempt"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/ReminderScheduler.kt",
+   "reason": "reminder alarm receiver/scheduler, exact-time exempt"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Store.kt",
+   "reason": "queue scope hosts work admitted through PerformanceEngine lanes/gate"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/Trailer.kt",
+   "reason": "trailer resolve internals; warming entry routed via TRAILER lane, tap path urgent"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt",
+   "reason": "live Watch Together session traffic, user-joined"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/WatchTogetherSession.kt",
+   "reason": "live Watch Together session traffic, user-joined"
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/DlnaCastService.kt",
+   "reason": "playback/cast path exempt, never governed by background budgets"
+  },
+  {
+   "file": "feature/player/src/main/java/com/neo/novastream/player/PlayerScreen.kt",
+   "reason": "playback/cast path exempt, never governed by background budgets"
+  },
+  {
+   "file": "feature/sync/src/main/java/com/neo/novastream/ui/SyncViewModel.kt",
+   "reason": "scope hosts scheduled sync routed via SYNC admission; explicit sync urgent-counted"
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
+   "reason": "visible poster/badge resolves, urgent visible path"
+  },
+  {
+   "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
+   "reason": "colour compute gated by COLOUR admission via DataUiBridge"
+  },
+  {
+   "file": "data/src/main/java/com/neo/novastream/data/RatingPrefetch.kt#gate-wait",
+   "reason": "awaitIdle checks PerformanceEngine.admit(PREFETCH) in same loop"
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt#gate-wait",
+   "reason": "awaitBackgroundIdle checks PerformanceEngine.admit(CATALOG) in same loop"
   }
  ]
 }

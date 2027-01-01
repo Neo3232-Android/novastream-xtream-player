@@ -1331,7 +1331,8 @@ class Store(rawContext: Context) {
                     // Audit2 #6: mirror save/delete/clear share
                     // one serialized process scope, in order.
                     MIRROR_SCOPE.launch {
-                        BackgroundWorkGate.awaitIdleStrict(
+                        PerformanceEngine.awaitAdmission(
+                            PerformanceEngine.Lane.CATALOG,
                             staggerMs = 750L,
                         )
                         if (shouldCommit()) {

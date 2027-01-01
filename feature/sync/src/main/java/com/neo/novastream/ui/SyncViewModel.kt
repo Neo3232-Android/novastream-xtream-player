@@ -236,8 +236,15 @@ class SyncViewModel(
                 // Zero-stutter (v1.2.219): scheduled sync waits
                 // for scroll/poster idle; explicit Sync now
                 // bypasses via startSync(explicit = true).
-                com.neo.novastream.data.BackgroundWorkGate
-                    .awaitIdleStrict(staggerMs = 900L)
+                // Phase 3: scheduled sync waits at the
+                // engine door (player/SeeAll/degraded defer
+                // it); explicit Sync now is urgent below.
+                com.neo.novastream.data.PerformanceEngine
+                    .awaitAdmission(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.SYNC,
+                        staggerMs = 900L,
+                    )
                 if (pending && !host.watching()) startSync()
             }
         }
@@ -252,6 +259,10 @@ class SyncViewModel(
             return
         }
         pending = true
+        // User tapped Sync now: urgent, counted as such.
+        com.neo.novastream.data.PerformanceEngine.noteUrgent(
+            com.neo.novastream.data.PerformanceEngine.Lane.SYNC,
+        )
         startSync()
     }
 

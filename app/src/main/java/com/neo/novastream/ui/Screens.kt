@@ -1101,8 +1101,12 @@ fun NovaApp(vm: AppViewModel) {
         // browse-first posters). Prewarm is warmth only; a
         // tap on Movies/Series still seeds/computes urgently
         // through its own entry path.
-        com.neo.novastream.data.BackgroundWorkGate
-            .awaitIdleStrict(staggerMs = 300L)
+        com.neo.novastream.data.PerformanceEngine
+            .awaitAdmission(
+                com.neo.novastream.data
+                    .PerformanceEngine.Lane.CATALOG,
+                staggerMs = 300L,
+            )
         if (state.catalog !== catalog) return@LaunchedEffect
         for (type in listOf(ContentType.VOD, ContentType.SERIES)) {
             // Playback wins for the full compute: a 32k dedupe
@@ -1156,8 +1160,10 @@ fun NovaApp(vm: AppViewModel) {
                     // wait for Home posters/scroll to settle
                     // instead of enqueueing cold posters into
                     // first paint (v1.2.383).
-                    com.neo.novastream.data.BackgroundWorkGate
-                        .awaitIdleStrict(
+                    com.neo.novastream.data.PerformanceEngine
+                        .awaitAdmission(
+                            com.neo.novastream.data
+                                .PerformanceEngine.Lane.PREFETCH,
                             staggerMs = if (type == ContentType.VOD) {
                                 600L
                             } else {
@@ -1408,10 +1414,27 @@ fun NovaApp(vm: AppViewModel) {
                 }
             com.neo.novastream.data.BackgroundWorkGate
                 .onPlaybackActiveChanged(currentPlay != null)
+            // Phase 3: player budget near-zero for every
+            // background lane; restore section on exit.
+            if (currentPlay != null) {
+                com.neo.novastream.data.PerformanceEngine
+                    .setScreenBudget(
+                        com.neo.novastream.data
+                            .PerformanceEngine.ScreenBudget.PLAYER,
+                    )
+            }
             onDispose {
                 lease?.close()
                 com.neo.novastream.data.BackgroundWorkGate
                     .onPlaybackActiveChanged(false)
+                com.neo.novastream.data.PerformanceEngine
+                    .setScreenBudget(
+                        com.neo.novastream.data
+                            .PerformanceEngine
+                            .screenBudgetFor(
+                                section?.name ?: "home",
+                            ),
+                    )
             }
         }
         if (currentPlay != null) {

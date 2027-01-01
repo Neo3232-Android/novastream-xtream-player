@@ -424,8 +424,12 @@ fun BrowseScreen(
             ) return@LaunchedEffect
             // Picker counts are not first-paint work: never scan
             // 32k titles during a tab transition / first fling.
-            com.neo.novastream.data.BackgroundWorkGate
-                .awaitIdleStrict(staggerMs = 300L)
+            com.neo.novastream.data.PerformanceEngine
+                .awaitAdmission(
+                    com.neo.novastream.data
+                        .PerformanceEngine.Lane.CATALOG,
+                    staggerMs = 300L,
+                )
             val items = when (type) {
                 ContentType.LIVE -> catalog.live
                 ContentType.VOD -> catalog.vod
@@ -670,8 +674,12 @@ fun BrowseScreen(
             ) {
                 return@LaunchedEffect
             }
-            com.neo.novastream.data.BackgroundWorkGate
-                .awaitIdleStrict(staggerMs = 1_050L)
+            com.neo.novastream.data.PerformanceEngine
+                .awaitAdmission(
+                    com.neo.novastream.data
+                        .PerformanceEngine.Lane.PREFETCH,
+                    staggerMs = 1_050L,
+                )
             withContext(Dispatchers.Default) {
                 sorted.take(150)
                     .filter { CatalogQuery.knownRating(it) <= 0.0 }
@@ -700,8 +708,12 @@ fun BrowseScreen(
             snapshotFlow { cacheSize() }.collect { size ->
                 if (size == lastSize) return@collect
                 // Zero-stutter: never re-sort 32k mid-fling.
-                com.neo.novastream.data.BackgroundWorkGate
-                    .awaitIdleStrict(staggerMs = 1_050L)
+                com.neo.novastream.data.PerformanceEngine
+                    .awaitAdmission(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.CATALOG,
+                        staggerMs = 1_050L,
+                    )
                 delay(700)
                 val latest = cacheSize()
                 if (latest == lastSize) return@collect
@@ -963,8 +975,12 @@ fun BrowseScreen(
                 // Enqueue filtering itself is background work:
                 // while scrolling this effect keeps restarting,
                 // so only the settled window ever enqueues.
-                com.neo.novastream.data.BackgroundWorkGate
-                    .awaitIdleStrict(staggerMs = 450L)
+                com.neo.novastream.data.PerformanceEngine
+                    .awaitAdmission(
+                        com.neo.novastream.data
+                            .PerformanceEngine.Lane.PREFETCH,
+                        staggerMs = 450L,
+                    )
                 // Bounded copy only (polish pass): drop() built a
                 // ~30k-item list on the main thread at every window
                 // expansion, exactly mid-fling.

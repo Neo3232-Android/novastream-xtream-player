@@ -308,7 +308,17 @@ fun HomeScreen(
         // scroll idle was the 2-3s row pop-in Mohammed saw.
         // Persisted rows already paint; this refreshes them
         // in place without holding first paint.
-        val computed = withContext(Dispatchers.Default) {
+        // Phase 3 one door: Home discovery compute runs
+        // through the engine as URGENT visible work
+        // (persisted rows already paint; counted urgent,
+        // watchdog/backpressure bounded). A refused run
+        // keeps the painted rows, never blanks them.
+        val outcome = com.neo.novastream.data.PerformanceEngine
+            .run(
+                com.neo.novastream.data.PerformanceEngine
+                    .Lane.URGENT,
+            ) {
+                withContext(Dispatchers.Default) {
             val profileId = state.activeProfileId
             val taste = Taste.forProfile(state.tasteSignals, profileId)
             fun seedOf(
@@ -392,7 +402,12 @@ fun HomeScreen(
                 },
                 shouldContinue = { scope.isActive },
             )
-        }
+                }
+            }
+        val computed = (outcome as?
+            com.neo.novastream.data.PerformanceEngine
+                .Outcome.Completed)?.value
+            ?: return@produceState
         if (computed.recommendations.isNotEmpty() ||
             computed.personalizedRows.isNotEmpty()
         ) {
@@ -421,6 +436,21 @@ fun HomeScreen(
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
     var seeAll by remember {
         mutableStateOf<Pair<String, List<StreamItem>>?>(null)
+    }
+    // Phase 3 screen budget: See All grid is strict;
+    // background lanes defer behind it, ratings/art for
+    // the grid and Featured effect stay admitted.
+    LaunchedEffect(seeAll != null) {
+        com.neo.novastream.data.PerformanceEngine
+            .setScreenBudget(
+                if (seeAll != null) {
+                    com.neo.novastream.data.PerformanceEngine
+                        .ScreenBudget.SEE_ALL
+                } else {
+                    com.neo.novastream.data.PerformanceEngine
+                        .ScreenBudget.HOME
+                },
+            )
     }
     var showCustomizeHome by remember { mutableStateOf(false) }
     // Even-stylish B (2026-12-25): account info hidden by
@@ -612,8 +642,12 @@ fun HomeScreen(
         // Home. Let first paint/Featured settle before the
         // background tier enqueues decode work.
         kotlinx.coroutines.delay(1_200)
-        com.neo.novastream.data.BackgroundWorkGate
-            .awaitIdleStrict(staggerMs = 600L)
+        com.neo.novastream.data.PerformanceEngine
+            .awaitAdmission(
+                com.neo.novastream.data
+                    .PerformanceEngine.Lane.PREFETCH,
+                staggerMs = 600L,
+            )
         prefetchArtTier(
             context = homePrefetchContext,
             tier = "home",

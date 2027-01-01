@@ -237,10 +237,10 @@ class PerformanceEngineTest {
         PerformanceEngine.noteCacheHeal()
         PerformanceEngine.notePhase("home_phase_a_top_card", 42)
         val line = PerformanceEngine.diagnosticsLine()
-        assertTrue(line, line.contains("janky=2"))
-        assertTrue(line, line.contains("scrolling=1"))
-        assertTrue(line, line.contains("vod=2"))
-        assertTrue(line, line.contains("cacheHeals=1"))
+        assertTrue(line, line.indexOf("janky=2") >= 0)
+        assertTrue(line, line.indexOf("scrolling=1") >= 0)
+        assertTrue(line, line.indexOf("vod=2") >= 0)
+        assertTrue(line, line.indexOf("cacheHeals=1") >= 0)
         assertTrue(
             line,
             line.contains("home_phase_a_top_card=42ms"),
@@ -393,4 +393,259 @@ class PerformanceEngineTest {
             )
             assertTrue(started.get())
         }
+
+    // ---- Phase 3 true Performance Engine (v1.2.398) ----
+
+    @Test
+    fun jankSpikeDefersNonUrgentAndLearnsDown() {
+        PerformanceEngine.setScreenBudget(
+            PerformanceEngine.ScreenBudget.HOME,
+        )
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        repeat(PerformanceEngine.JANK_WINDOW_FRAMES) { i ->
+            PerformanceEngine.noteJankFrame(
+                isJank = i < 30,
+                states = mapOf("screen" to "home"),
+            )
+        }
+        assertTrue(PerformanceEngine.isDegraded())
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.SYNC,
+            ),
+        )
+        // Urgent/tapped and recording never defer.
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.URGENT,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.noteAdmission(
+                PerformanceEngine.Lane.RECORDING,
+            ),
+        )
+        // Learning shrank non-urgent lanes below 1.0.
+        assertTrue(
+            PerformanceEngine.laneMultiplier(
+                PerformanceEngine.Lane.PREFETCH,
+            ) < 1.0,
+        )
+        assertTrue(
+            PerformanceEngine.diagnostics()
+                .getValue(PerformanceEngine.Lane.PREFETCH)
+                .deferred >= 1,
+        )
+    }
+
+    @Test
+    fun playerBudgetDefersSyncButUrgentExempt() {
+        PerformanceEngine.setScreenBudget(
+            PerformanceEngine.ScreenBudget.PLAYER,
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.SYNC,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.TRAILER,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.METADATA,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.URGENT,
+            ),
+        )
+        // Explicit Sync now is counted urgent, not bypass.
+        PerformanceEngine.noteUrgent(
+            PerformanceEngine.Lane.SYNC,
+        )
+        val sync = PerformanceEngine.diagnostics()
+            .getValue(PerformanceEngine.Lane.SYNC)
+        assertEquals(1L, sync.urgent)
+        assertEquals(0L, sync.bypassed)
+    }
+
+    @Test
+    fun scrollDefersArtAndColourButNotEffects() {
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.PREFETCH,
+                PerformanceEngine.ScreenBudget.BROWSE,
+                scrolling = true, playback = false,
+                critical = false, degraded = false,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.COLOUR,
+                PerformanceEngine.ScreenBudget.HOME,
+                scrolling = true, playback = false,
+                critical = false, degraded = false,
+            ),
+        )
+        // Featured/ambient effect never dims mid-fling.
+        assertTrue(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.EFFECTS,
+                PerformanceEngine.ScreenBudget.HOME,
+                scrolling = true, playback = false,
+                critical = false, degraded = false,
+            ),
+        )
+    }
+
+    @Test
+    fun seeAllStrictDefersDiscoveryAllowsPrefetchAndEffects() {
+        PerformanceEngine.setScreenBudget(
+            PerformanceEngine.ScreenBudget.SEE_ALL,
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.DISCOVERY,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.CATALOG,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.COLOUR,
+            ),
+        )
+        // Grid ratings/art + Featured effect stay admitted.
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.PREFETCH,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.EFFECTS,
+            ),
+        )
+    }
+
+    @Test
+    fun learningClampAndRecovery() {
+        var m = 1.0
+        repeat(20) { m = PerformanceEngine.learnDown(m) }
+        assertEquals(
+            PerformanceEngine.MULTIPLIER_MIN, m, 0.0001,
+        )
+        repeat(100) { m = PerformanceEngine.learnRecover(m) }
+        assertEquals(
+            PerformanceEngine.MULTIPLIER_MAX, m, 0.0001,
+        )
+        // Learned shrink reduces PREFETCH concurrency 2 -> 1,
+        // never to zero (work cannot strand).
+        assertEquals(
+            2,
+            PerformanceEngine.effectiveConcurrency(
+                PerformanceEngine.Lane.PREFETCH, 1.0,
+            ),
+        )
+        assertEquals(
+            1,
+            PerformanceEngine.effectiveConcurrency(
+                PerformanceEngine.Lane.PREFETCH, 0.25,
+            ),
+        )
+        assertEquals(
+            1,
+            PerformanceEngine.effectiveConcurrency(
+                PerformanceEngine.Lane.DISCOVERY, 0.25,
+            ),
+        )
+    }
+
+    @Test
+    fun bypassCounterAndDiagnosticsLine() = runBlocking {
+        PerformanceEngine.noteBypass(
+            PerformanceEngine.Lane.CATALOG,
+        )
+        val job = async {
+            PerformanceEngine.run(
+                PerformanceEngine.Lane.METADATA,
+            ) {
+                delay(5_000)
+                1
+            }
+        }
+        delay(50)
+        job.cancel()
+        runCatching { job.await() }
+        val line = PerformanceEngine.diagnosticsLine()
+        assertTrue(line, line.indexOf("bypassed=1") >= 0)
+        assertTrue(line, line.indexOf("cancelled=1") >= 0)
+        assertTrue(line, line.indexOf("admitted=") >= 0)
+        assertTrue(line, line.indexOf("deferred=") >= 0)
+        assertTrue(line, line.indexOf("urgent=") >= 0)
+        assertTrue(line, line.indexOf("screen=") >= 0)
+    }
+
+    @Test
+    fun settingsIdleDrainsLightLanesDuringDegraded() {
+        assertTrue(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.PREFETCH,
+                PerformanceEngine.ScreenBudget.SETTINGS,
+                scrolling = false, playback = false,
+                critical = false, degraded = true,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.CATALOG,
+                PerformanceEngine.ScreenBudget.SETTINGS,
+                scrolling = false, playback = false,
+                critical = false, degraded = true,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.PREFETCH,
+                PerformanceEngine.ScreenBudget.HOME,
+                scrolling = false, playback = false,
+                critical = false, degraded = true,
+            ),
+        )
+        // Thermal/metered environment budgets.
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.TRAILER,
+                PerformanceEngine.ScreenBudget.OTHER,
+                scrolling = false, playback = false,
+                critical = false, degraded = false,
+                meteredNetwork = true,
+            ),
+        )
+        assertFalse(
+            PerformanceEngine.budgetAllows(
+                PerformanceEngine.Lane.DISCOVERY,
+                PerformanceEngine.ScreenBudget.OTHER,
+                scrolling = false, playback = false,
+                critical = false, degraded = false,
+                thermalSevere = true,
+            ),
+        )
+    }
 }

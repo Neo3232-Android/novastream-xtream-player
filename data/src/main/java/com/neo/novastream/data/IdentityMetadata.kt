@@ -171,12 +171,19 @@ object IdentityMetadata {
             // Offset 0 by design (v1.2.316): callers carry
             // their class stagger (art 600 / rating 1400);
             // the shared fetch itself is visible-first.
-            BackgroundWorkGate.awaitIdleStrict()
+            PerformanceEngine.awaitAdmission(
+                PerformanceEngine.Lane.METADATA,
+            )
             var ran = false
             val result = withTimeoutOrNull(BUDGET_WAIT_MS) {
                 backgroundBudget.withPermit {
                     totalBudget.withPermit {
-                        if (BackgroundWorkGate.canRunNow()) {
+                        if (BackgroundWorkGate.canRunNow() &&
+                            PerformanceEngine.admit(
+                                PerformanceEngine.Lane.METADATA,
+                                countDeferred = false,
+                            )
+                        ) {
                             ran = true
                             block()
                         } else {

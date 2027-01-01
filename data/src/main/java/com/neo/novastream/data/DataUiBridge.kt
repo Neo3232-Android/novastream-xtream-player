@@ -9,7 +9,10 @@ package com.neo.novastream.data
 object DataUiBridge : UiDataBridge {
     override fun colourPrecomputeAllowed(): Boolean =
         PerformanceEngine.Flags.colourPrecompute &&
-            PerformanceEngine.admit(PerformanceEngine.Lane.COLOUR)
+            PerformanceEngine.admit(
+                PerformanceEngine.Lane.COLOUR,
+                countDeferred = false,
+            )
 
     override fun ratingCacheKey(item: StreamItem): String =
         ImdbRatings.cacheKey(item)
@@ -134,7 +137,10 @@ object DataUiBridge : UiDataBridge {
 
     // Badge/visible-art class offset 150 (v1.2.316).
     override suspend fun awaitBackgroundIdle() =
-        BackgroundWorkGate.awaitIdleStrict(staggerMs = 150L)
+        PerformanceEngine.awaitAdmission(
+            PerformanceEngine.Lane.PREFETCH,
+            staggerMs = 150L,
+        )
 
     override suspend fun awaitNotScrolling() =
         BackgroundWorkGate.awaitNotScrolling()
@@ -165,5 +171,8 @@ object DataUiBridge : UiDataBridge {
     )
 
     override fun artPrefetchAdmitted(): Boolean =
-        PerformanceEngine.admit(PerformanceEngine.Lane.PREFETCH)
+        PerformanceEngine.admit(
+            PerformanceEngine.Lane.PREFETCH,
+            countDeferred = false,
+        )
 }

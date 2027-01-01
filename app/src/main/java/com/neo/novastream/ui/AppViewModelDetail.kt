@@ -514,13 +514,21 @@ fun AppViewModel.preloadTrailer(item: StreamItem) {
         kotlinx.coroutines.CoroutineStart.LAZY,
     ) {
         try {
-            if (watchingNow) return@launch
+            // Phase 3 one door: trailer warming is TRAILER
+            // lane background work (defers in player/SeeAll/
+            // degraded/metered); tapping Trailer itself
+            // stays the urgent on-demand path.
+            com.neo.novastream.data.PerformanceEngine.run(
+                com.neo.novastream.data.PerformanceEngine
+                    .Lane.TRAILER,
+            ) {
+            if (watchingNow) return@run
             val candidates = fetchTrailers(item)
-            if (watchingNow) return@launch
+            if (watchingNow) return@run
             candidates.firstOrNull()?.let { candidate ->
                 val attempts =
                     TrailerSearch.resolveStream(candidate.videoId)
-                if (watchingNow) return@launch
+                if (watchingNow) return@run
                 // Warm first segments into the disk cache so
                 // tapping Trailer starts from disk: 480p
                 // video+audio, plus the 720p ramp head.
@@ -563,6 +571,7 @@ fun AppViewModel.preloadTrailer(item: StreamItem) {
                         }
                     }
                 }
+            }
             }
         } catch (e: CancellationException) {
             throw e

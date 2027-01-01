@@ -167,6 +167,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Phase 3 environment feedback (event-driven, no
+        // polling): thermal status + battery saver feed
+        // the Performance Engine budgets.
+        runCatching {
+            val pm = getSystemService(
+                android.os.PowerManager::class.java,
+            )
+            com.neo.novastream.data.PerformanceEngine
+                .noteEnvironment(
+                    batterySaver = pm.isPowerSaveMode,
+                )
+            if (android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.Q
+            ) {
+                pm.addThermalStatusListener { status ->
+                    com.neo.novastream.data.PerformanceEngine
+                        .noteEnvironment(
+                            thermalSevere = status >=
+                                android.os.PowerManager
+                                    .THERMAL_STATUS_SEVERE,
+                        )
+                }
+            }
+        }
         createdAtMs = System.currentTimeMillis()
         // Gated logging: debug builds only, URLs redacted.
         // :ui reads data singletons through the :core bridge
@@ -260,6 +284,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        runCatching {
+            val pm = getSystemService(
+                android.os.PowerManager::class.java,
+            )
+            com.neo.novastream.data.PerformanceEngine
+                .noteEnvironment(
+                    batterySaver = pm.isPowerSaveMode,
+                    lowMemory = false,
+                )
+        }
         // Auto-pop the update dialog on foreground when a newer
         // version exists (manual check in Settings also remains).
         // Staged (v1.2.227 audit B): first check waits for
@@ -292,6 +326,20 @@ class MainActivity : AppCompatActivity() {
                         .build()
                 )
             }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // Memory pressure defers heavy background lanes;
+        // cleared on next resume (trim re-fires if the
+        // pressure is still real).
+        if (level >=
+            android.content.ComponentCallbacks2
+                .TRIM_MEMORY_RUNNING_LOW
+        ) {
+            com.neo.novastream.data.PerformanceEngine
+                .noteEnvironment(lowMemory = true)
         }
     }
 
