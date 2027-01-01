@@ -70,10 +70,10 @@ class V317StutterTest {
             "app/src/main/java/com/neo/novastream/ui/" +
                 "AppViewModel.kt",
         )
-        // All 9 staged loads gated after their timer.
+        // All 9 staged loads engine-gated after their timer (Phase 3).
         assertEquals(
             9,
-            vm.split("BackgroundWorkGate.awaitIdleStrict")
+            vm.split("PerformanceEngine.awaitAdmission")
                 .size - 1,
         )
         assertFalse(poster.contains(".diskCacheKey(decision.pictureKey)"))
