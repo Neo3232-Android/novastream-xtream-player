@@ -155,12 +155,15 @@ data class CatalogLoadState(
     val loadedLiveCount: Int = -1,
     val loadedVodCount: Int = -1,
     val loadedSeriesCount: Int = -1,
-    /** Per-section download percent 0..100 (v1.2.60). */
-    val loadLivePercent: Int = 0,
-    val loadVodPercent: Int = 0,
-    val loadSeriesPercent: Int = 0,
-    /** Weighted completed-work percent; 100 only verified. */
-    val loadOverallPercent: Int = 0,
+    /** Per-section download percent 0..100 (v1.2.60);
+     *  -1 = unknown total (first-ever chunked load),
+     *  shown indeterminate, never an invented percent. */
+    val loadLivePercent: Int = -1,
+    val loadVodPercent: Int = -1,
+    val loadSeriesPercent: Int = -1,
+    /** Weighted completed-work percent; 100 only
+     *  verified; -1 = unknown (see above). */
+    val loadOverallPercent: Int = -1,
     /** Latest fallback warning, visible during refresh. */
     val loadWarning: String? = null,
 )

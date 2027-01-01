@@ -1442,7 +1442,8 @@ fun TvGuideScreen(
                                                 hit.program.end,
                                             ) +
                                             if (hit.isNow) {
-                                                " · On now"
+                                                " · " +
+                                                    L10n.t("On now")
                                             } else {
                                                 ""
                                             },
@@ -1513,7 +1514,7 @@ fun TvGuideScreen(
                                             TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        when {
+                                        L10n.t(when {
                                             channel.id !in
                                                 loadedIds ->
                                                 "Loading guide…"
@@ -1529,7 +1530,7 @@ fun TvGuideScreen(
                                             else ->
                                                 "No guide data " +
                                                     "for this channel."
-                                        },
+                                        }),
                                         style = MaterialTheme
                                             .typography.bodySmall,
                                         color = MaterialTheme
@@ -1643,7 +1644,7 @@ private fun GuideCell(
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         Text(
-            cell.program?.title ?: "No guide data",
+            cell.program?.title ?: L10n.t("No guide data"),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (cell.isNow) {
                 FontWeight.Bold

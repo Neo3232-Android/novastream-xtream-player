@@ -99,8 +99,24 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
         Triple("vod", "Movies", load.loadedVodCount) to load.loadVodPercent,
         Triple("series", "Series", load.loadedSeriesCount) to load.loadSeriesPercent,
     )
-    val targetProgress = load.loadOverallPercent / 100f
+    // -1 = unknown total (first-ever chunked load):
+    // indeterminate, no invented percent (Phase 7).
+    // Same sequential design; only the number/bar fill
+    // become indeterminate until a real denominator or
+    // verified completion exists.
+    val overallKnown = load.loadOverallPercent >= 0
+    val targetProgress =
+        load.loadOverallPercent.coerceAtLeast(0) / 100f
     val animatedOverall = load.loadOverallPercent
+    val indeterminateSlide by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(1_400, easing = LinearEasing),
+            RepeatMode.Restart,
+        ),
+        label = "loadIndeterminate",
+    )
     val progress by animateFloatAsState(
         targetValue = targetProgress,
         // Smooth monotonic fill, no spring overshoot past
@@ -196,10 +212,14 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                     "publish" -> L10n.t("Applying new catalog…")
                     "prepare" -> L10n.t("Preparing Movies and Series…")
                     "done" -> L10n.t("Catalog verified")
-                    else -> L10n.t(
-                        "Downloading catalog… " +
-                            "$animatedOverall%"
-                    )
+                    else -> if (overallKnown) {
+                        L10n.t(
+                            "Downloading catalog… " +
+                                "$animatedOverall%"
+                        )
+                    } else {
+                        L10n.t("Downloading catalog…")
+                    }
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyLarge,
@@ -223,17 +243,47 @@ fun CatalogLoadingScreen(vm: AppViewModel, state: UiState) {
                     .clip(RoundedCornerShape(50))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = progress.coerceAtLeast(0.001f)
-                            transformOrigin =
-                                androidx.compose.ui.graphics.TransformOrigin(if (L10n.arabic) 1f else 0f, 0.5f)
-                        }
-                        .clip(RoundedCornerShape(50))
-                        .background(NovaColors.accentGradient)
-                )
+                if (overallKnown) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX =
+                                    progress.coerceAtLeast(0.001f)
+                                transformOrigin =
+                                    androidx.compose.ui.graphics.TransformOrigin(if (L10n.arabic) 1f else 0f, 0.5f)
+                            }
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient)
+                    )
+                } else {
+                    // Indeterminate: same track/gradient, a
+                    // sliding segment (graphicsLayer only).
+                    // Direction follows layout (RTL mirrors).
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                val segment = 0.35f
+                                scaleX = segment
+                                val travel = 1f + segment
+                                // LTR: segment enters left,
+                                // exits right; RTL mirrored.
+                                val offset = if (L10n.arabic) {
+                                    1f - indeterminateSlide *
+                                        travel
+                                } else {
+                                    indeterminateSlide * travel -
+                                        segment
+                                }
+                                translationX = offset * size.width
+                                transformOrigin =
+                                    androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                            }
+                            .clip(RoundedCornerShape(50))
+                            .background(NovaColors.accentGradient)
+                    )
+                }
             }
             Spacer(Modifier.height(30.dp))
             GlassButton(text = L10n.t("Cancel"), onClick = { vm.cancelRefresh() })
@@ -352,7 +402,11 @@ private fun LoadingStepRow(
                 } else {
                     L10n.number(animatedCount.toLong())
                 }
-                active -> L10n.t("Loading… $animatedPercent%")
+                active -> if (percent >= 0) {
+                    L10n.t("Loading… $animatedPercent%")
+                } else {
+                    L10n.t("Loading…")
+                }
                 else -> L10n.t("Waiting")
             },
             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -293,7 +293,7 @@ fun ChannelDrawerPanel(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        when {
+                        L10n.t(when {
                             channels.isEmpty() ->
                                 "No channels available"
                             tab == ChannelDrawer.Tab.FAVORITES &&
@@ -304,7 +304,7 @@ fun ChannelDrawerPanel(
                                 query.isBlank() ->
                                 "Channels you watch will appear here"
                             else -> "No channels match"
-                        },
+                        }),
                         color = NovaColors.TextSecondary,
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
@@ -448,11 +448,11 @@ private fun ChannelDrawerRow(
             }
             Spacer(Modifier.height(3.dp))
             Text(
-                when {
+                L10n.t(when {
                     nowProgram != null -> "Now: ${nowProgram.title}"
                     epgLoaded -> "No programme guide"
                     else -> "Loading guide…"
-                },
+                }),
                 color = NovaColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
@@ -581,13 +581,13 @@ fun CatchupSheet(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "Catch-up · last " +
+                        L10n.t("Catch-up · last " +
                             "${channel.archiveDurationDays.coerceAtLeast(1)} " +
                             if (channel.archiveDurationDays == 1) {
                                 "day"
                             } else {
                                 "days"
-                            },
+                            }),
                         style = MaterialTheme.typography.bodySmall,
                         color = NovaColors.TextSecondary,
                         maxLines = 1,
@@ -629,9 +629,11 @@ fun CatchupSheet(
             if (nowProgram != null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "On now: ${nowProgram.title} · " +
-                        "${formatClock(nowProgram.start)} – " +
-                        formatClock(nowProgram.end),
+                    L10n.t(
+                        "On now: ${nowProgram.title} · " +
+                            "${formatClock(nowProgram.start)} – " +
+                            formatClock(nowProgram.end),
+                    ),
                     color = NovaColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,

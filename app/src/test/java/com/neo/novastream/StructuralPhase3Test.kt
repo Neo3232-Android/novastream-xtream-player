@@ -27,7 +27,8 @@ class StructuralPhase3Test {
         val load = CatalogLoadState()
         assertEquals("", load.loadStep)
         assertEquals(-1, load.loadedLiveCount)
-        assertEquals(0, load.loadSeriesPercent)
+        // -1 = unknown total, indeterminate (Phase 7).
+        assertEquals(-1, load.loadSeriesPercent)
         val update = UpdateState()
         assertFalse(update.updateAvailable)
         assertEquals(-1, update.updateProgress)

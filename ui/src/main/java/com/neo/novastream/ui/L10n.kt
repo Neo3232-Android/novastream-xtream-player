@@ -1147,6 +1147,38 @@ object L10n {
         "Host moved — switching to match…" to "انتقل المضيف — جارٍ التبديل للمطابقة…",
         "Watch Together: scheduled pause" to "المشاهدة معًا: إيقاف مؤقت مجدول",
         "Watch Together: paused, a member is buffering" to "المشاهدة معًا: متوقف مؤقتًا، أحد الأعضاء يُحمّل",
+        // Phase 7 audit: multi-view / guide / reminder /
+        // cast-sheet / episode-card strings that reached
+        // the screen in English (chips/buttons localize
+        // centrally, these keys were simply missing).
+        "Audio follows focus" to "الصوت يتبع التركيز",
+        "All live" to "كل البث المباشر",
+        "Now" to "الآن",
+        "Tomorrow" to "غدًا",
+        "Once" to "مرة واحدة",
+        "Prev ep" to "الحلقة السابقة",
+        "Next ep" to "الحلقة التالية",
+        "On now" to "يُعرض الآن",
+        "Your account/device allows one live connection, so multi-view stays on one channel." to "حسابك/جهازك يسمح باتصال مباشر واحد، لذا تبقى المشاهدة المتعددة على قناة واحدة.",
+        "Loading guide…" to "جارٍ تحميل الدليل…",
+        "No guide data for this channel." to "لا توجد بيانات دليل لهذه القناة.",
+        "No guide data" to "لا توجد بيانات دليل",
+        "Show more channels" to "عرض المزيد من القنوات",
+        "Reminder set" to "تم تعيين التذكير",
+        "Record" to "تسجيل",
+        "Seek on TV" to "التقديم على التلفاز",
+        "● LIVE" to "● مباشر",
+        "Live edge" to "حافة البث المباشر",
+        "Read more" to "اقرأ المزيد",
+        "Tap to start over" to "اضغط للبدء من جديد",
+        "Tap to watch catch-up" to "اضغط لمشاهدة الإعادة",
+        "All categories" to "كل الفئات",
+        "No channels available" to "لا توجد قنوات متاحة",
+        "No favorite channels yet — tap the heart on a channel" to "لا توجد قنوات مفضلة بعد — اضغط القلب على قناة",
+        "Channels you watch will appear here" to "القنوات التي تشاهدها ستظهر هنا",
+        "No channels match" to "لا توجد قنوات مطابقة",
+        "No programme guide" to "لا يوجد دليل برامج",
+        "Downloading catalog…" to "جارٍ تنزيل الكتالوج…",
     )
 
     /**
@@ -1683,6 +1715,32 @@ object L10n {
         Regex("""^Loading… (\d+)%$""").matchEntire(text)?.let {
             return "جارٍ التحميل… ${digits(it.groupValues[1])}٪"
         }
+        Regex("""^Downloading catalog… (\d+)%$""")
+            .matchEntire(text)?.let {
+                return "جارٍ تنزيل الكتالوج… " +
+                    "${digits(it.groupValues[1])}٪"
+            }
+        // Guide / live-panel programme lines (Phase 7).
+        Regex("""^Now: (.+)$""").matchEntire(text)?.let {
+            return "الآن: ${isolate(it.groupValues[1])}"
+        }
+        Regex("""^Next: (.+)$""").matchEntire(text)?.let {
+            return "التالي: ${isolate(it.groupValues[1])}"
+        }
+        Regex("""^On now: (.+) · (.+)$""")
+            .matchEntire(text)?.let {
+                return "يُعرض الآن: " +
+                    "${isolate(it.groupValues[1])} · " +
+                    digits(it.groupValues[2])
+            }
+        Regex("""^Catch-up · last (\d+) days?$""")
+            .matchEntire(text)?.let {
+                val n = it.groupValues[1].toInt()
+                return "الإعادة · آخر " + counted(
+                    n, "day", "لا أيام", "يوم واحد", "يومان",
+                    "أيام", "يومًا", "يوم",
+                )
+            }
         Regex("""^Downloading (\d+)%$""").matchEntire(text)?.let {
             return "جارٍ التنزيل ${digits(it.groupValues[1])}٪"
         }

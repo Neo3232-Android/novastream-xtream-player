@@ -4330,6 +4330,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     itemCounts = previousCounts,
                 )
             )
+            // Honest percents (Phase 7): -1 = unknown
+            // total (first-ever chunked load), rendered
+            // indeterminate. Normal refresh (previous
+            // signals) publishes exactly as before.
+            fun overallShown(): Int =
+                if (bytePlan.overallKnown()) {
+                    bytePlan.percent()
+                } else {
+                    -1
+                }
             val shownPercent =
                 java.util.concurrent.ConcurrentHashMap<String, Int>()
             val sectionBytes =
@@ -4373,14 +4383,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     bytePlan.complete(step, sectionBytes[step] ?: 0L)
                 }
-                val overall = bytePlan.percent()
+                val overall = overallShown()
                 when {
                     step == "vod" || step == "series" -> {
                         // Streams downloaded; enrich still runs
                         // before this section is done. Row holds
                         // at 99, count lands after enrich.
                         pendingCounts[step] = count
-                        shownPercent[step] = 99
+                        shownPercent[step] =
+                            if (bytePlan.sectionKnown(step)) {
+                                99
+                            } else {
+                                -1
+                            }
                         _catalogLoadState.update { st ->
                             st.copy(
                                 loadStep = if (step == "vod") {
@@ -4389,13 +4404,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                     "enrichSeries"
                                 },
                                 loadVodPercent = if (step == "vod") {
-                                    99
+                                    shownPercent[step] ?: -1
                                 } else {
                                     st.loadVodPercent
                                 },
                                 loadSeriesPercent =
                                     if (step == "series") {
-                                        99
+                                        shownPercent[step] ?: -1
                                     } else {
                                         st.loadSeriesPercent
                                     },
@@ -4453,8 +4468,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         // Movies categories may already be
                         // prefetched: publish their real share
                         // the moment Movies becomes active.
-                        shownPercent["vod"] =
-                            bytePlan.sectionPercent("vod")
+                        if (bytePlan.sectionKnown("vod")) {
+                            shownPercent["vod"] =
+                                bytePlan.sectionPercent("vod")
+                        }
                         _catalogLoadState.update { st ->
                             st.copy(
                                 loadStep = "vod",
@@ -4495,17 +4512,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         return@bytes
                     }
                     if (progressThrottled(step)) return@bytes
-                    val overall = bytePlan.update(step, received, total)
+                    bytePlan.update(step, received, total)
+                    val overall = overallShown()
                     val section = sectionOf(step)
                     var changed = false
                     if (section != null &&
+                        bytePlan.sectionKnown(section) &&
                         !CatalogProgress.isFutureSection(
                             section,
                             _catalogLoadState.value.loadStep,
                         )
                     ) {
                         val percent = bytePlan.sectionPercent(section)
-                        val prev = shownPercent[section] ?: 0
+                        val prev = shownPercent[section] ?: -1
                         // Background refresh: 5% steps only.
                         val stepOk = !background || percent >= 99 ||
                             percent - prev >= 5
@@ -4513,8 +4532,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             shownPercent[section] = percent
                             changed = true
                         }
-                    } else if (step == "all") {
+                    } else if (step == "all" &&
+                        (total > 0 ||
+                            (previousTotals["all"] ?: 0L) > 0)
+                    ) {
                         // M3U: one download, exact bytes/total.
+                        // Unknown total + no previous: stay
+                        // indeterminate (-1), no fake 0%.
                         val percent = CatalogProgress.percent(
                             received, total,
                             previousTotals["all"] ?: 0L,
@@ -4566,8 +4590,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     return
                 }
-                val percent = bytePlan.sectionPercent(section)
-                val prev = shownPercent[section] ?: 0
+                val percent =
+                    if (bytePlan.sectionKnown(section)) {
+                        bytePlan.sectionPercent(section)
+                    } else {
+                        -1
+                    }
+                val prev = shownPercent[section] ?: -1
                 val stepOk = !background || percent >= 99 ||
                     percent - prev >= 5
                 var changed = false
@@ -4595,8 +4624,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val onItems: (String, Int) -> Unit = items@{ step, count ->
                 if (!isCurrent()) return@items
                 if (progressThrottled(step + "|items")) return@items
-                val overall = bytePlan.updateItems(step, count.toLong())
-                sectionOf(step)?.let { publishSectionPercent(it, overall) }
+                bytePlan.updateItems(step, count.toLong())
+                sectionOf(step)?.let {
+                    publishSectionPercent(it, overallShown())
+                }
             }
             val onDecompressed: (String, Long) -> Unit =
                 decomp@{ step, bytes ->
@@ -4604,9 +4635,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     if (progressThrottled(step + "|decomp")) {
                         return@decomp
                     }
-                    val overall = bytePlan.updateDecompressed(step, bytes)
+                    bytePlan.updateDecompressed(step, bytes)
                     sectionOf(step)?.let {
-                        publishSectionPercent(it, overall)
+                        publishSectionPercent(it, overallShown())
                     }
                 }
             val onWarning: (String) -> Unit = { message ->
@@ -4733,7 +4764,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _catalogLoadState.update {
                         it.copy(
                             loadStep = "publish",
-                            loadOverallPercent = bytePlan.percent(),
+                            loadOverallPercent = overallShown(),
                         )
                     }
                     publishCatalog(

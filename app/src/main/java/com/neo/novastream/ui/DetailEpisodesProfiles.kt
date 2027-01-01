@@ -101,6 +101,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -222,7 +223,13 @@ internal fun EpgRow(
                 if (canCatchup) {
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        if (isNow) "Tap to start over" else "Tap to watch catch-up",
+                        L10n.t(
+                            if (isNow) {
+                                "Tap to start over"
+                            } else {
+                                "Tap to watch catch-up"
+                            },
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -768,9 +775,13 @@ internal fun EpisodeRow(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
+                // 48dp minimum touch target (Phase 7
+                // accessibility): was 36dp, below the
+                // Material minimum; icon visual unchanged.
                 IconButton(
                     onClick = onDownload,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize(),
                 ) {
                     Icon(
                         Icons.Filled.Download,
@@ -799,7 +810,7 @@ internal fun EpisodeRow(
                                 brush = episodeGradientBrush,
                                 fontWeight = FontWeight.Bold,
                             ),
-                        ) { append("Read more") }
+                        ) { append(L10n.t("Read more")) }
                     }
                 }
             }

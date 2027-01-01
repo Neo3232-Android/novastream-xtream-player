@@ -171,18 +171,38 @@ class CatalogProgressTest {
         )
     }
 
+    // Phase 7: first-ever load has no denominator, so no
+    // invented percent (was items/(items+5000)). Unknown
+    // until a header total, completion, or verification;
+    // normal refresh (previous signals) is unchanged.
     @Test
-    fun `first load climbs asymptotically by items`() {
+    fun `first load unknown total is indeterminate not invented`() {
         val plan = CatalogProgress.BytePlan(emptyMap())
+        assertTrue(!plan.hasPrevious)
+        assertTrue(!plan.overallKnown())
+        assertTrue(!plan.sectionKnown("live"))
         plan.complete("liveCats", 5_000)
         plan.updateItems("live", 1_000)
-        val early = plan.sectionPercent("live")
         plan.updateItems("live", 11_000)
-        val later = plan.sectionPercent("live")
-        assertTrue(early in 1..40)
-        assertTrue(later > early)
-        assertTrue(later < 99)
-        assertTrue(plan.percent() < 50)
+        plan.update("live", 2_000_000, -1)
+        // Items/bytes moving, total unknown: still unknown,
+        // percent stays 0 internally and must not display.
+        assertTrue(!plan.sectionKnown("live"))
+        assertTrue(!plan.overallKnown())
+        assertEquals(0, plan.sectionPercent("live"))
+        assertEquals(0, plan.percent())
+        // Header total makes this section exact, overall
+        // stays unknown (other sections unsized).
+        plan.update("live", 2_000_000, 4_000_000)
+        assertTrue(plan.sectionKnown("live"))
+        assertTrue(plan.sectionPercent("live") in 40..60)
+        assertTrue(!plan.overallKnown())
+        // Completion + verification are exact endpoints.
+        plan.complete("live", 4_000_000)
+        assertEquals(100, plan.sectionPercent("live"))
+        assertTrue(!plan.overallKnown())
+        assertEquals(100, plan.verified())
+        assertTrue(plan.overallKnown())
     }
 
     // Mohammed v1.2.389: Live+Movies done showed overall

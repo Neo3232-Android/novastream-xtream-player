@@ -497,7 +497,7 @@ fun CastControls(
                     },
                     valueRange = 0f..1f,
                     modifier = Modifier.fillMaxWidth(),
-                    description = "Seek on TV",
+                    description = L10n.t("Seek on TV"),
                 )
                 Row(Modifier.fillMaxWidth()) {
                     Text(
@@ -541,7 +541,7 @@ fun CastControls(
                         ),
                 ) {
                     Text(
-                        "● LIVE",
+                        L10n.t("● LIVE"),
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 13.sp,
                         color = NovaColors.LiveRed,
@@ -1336,7 +1336,7 @@ fun LiveEdgeBar(nowProgram: EpgProgram?, nowSec: Long) {
         ) {
             LiveBadge()
             Text(
-                nowProgram?.title ?: "Live edge",
+                nowProgram?.title ?: L10n.t("Live edge"),
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,

@@ -353,9 +353,7 @@ fun MultiViewScreen(
         if (maxSlots < 2) {
             Text(
                 L10n.t(
-                    "Your account/device allows one live " +
-                        "connection, so multi-view stays on " +
-                        "one channel.",
+                    "Your account/device allows one live connection, so multi-view stays on one channel.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

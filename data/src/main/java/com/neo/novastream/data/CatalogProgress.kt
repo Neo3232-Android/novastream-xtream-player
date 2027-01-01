@@ -126,8 +126,9 @@ object CatalogProgress {
                 // Only when an expected weight exists: a
                 // first-load completed unit with no previous
                 // signal must stay weightless, or its actual
-                // bytes become the denominator and freeze
-                // the asymptotic item climb.
+                // bytes become the whole denominator and
+                // pin the bar while later sections (unknown
+                // size) are still downloading.
                 return if (completed && actualWire > 0 &&
                     expected > 0
                 ) {
@@ -187,9 +188,12 @@ object CatalogProgress {
                 // No denominator yet: bytes/items are moving
                 // but size is unknown. Report 0 for this
                 // unit; its weight (if any) still holds the
-                // overall bar down. First-ever load with no
-                // previous catalog gets item progress via
-                // the asymptotic fallback in sectionPercent.
+                // overall bar down. First-ever load has no
+                // denominator at all: sectionKnown /
+                // overallKnown report false and the UI shows
+                // indeterminate instead of an invented
+                // percent (Phase 7; the old items/(items+
+                // 5000) asymptote fabricated a number).
                 return 0.0
             }
         }
@@ -201,6 +205,16 @@ object CatalogProgress {
                 prevItems = previous.itemCounts[it] ?: 0L,
             )
         }
+        /** Any previous-exact signal at all. False only on
+         *  a first-ever load (no cached catalog, no
+         *  persisted totals): totals are then unknown
+         *  unless a header supplies one. */
+        val hasPrevious: Boolean =
+            previous.wireTotals.values.any { it > 0 } ||
+                previous.decompressedTotals.values
+                    .any { it > 0 } ||
+                previous.itemCounts.values.any { it > 0 }
+
         private var verified = false
         private var shownOverall = 0
         private val shownSection = HashMap<String, Int>()
@@ -255,7 +269,6 @@ object CatalogProgress {
                     (section + "Cats") to cats,
                     section to streams,
                 ),
-                firstLoadFraction(cats, streams),
             ) * 100)
                 .toInt().coerceIn(0, 99)
             val prev = shownSection[section] ?: 0
@@ -263,21 +276,8 @@ object CatalogProgress {
             return shownSection[section] ?: pct
         }
 
-        private fun firstLoadFraction(cats: Unit, streams: Unit): Double {
-            val itemFraction = if (streams.items > 0) {
-                streams.items.toDouble() /
-                    (streams.items + FIRST_LOAD_ITEM_SCALE)
-            } else {
-                0.0
-            }
-            val catsFraction = if (cats.completed) 1.0 else 0.0
-            return (catsFraction * 0.05 + itemFraction * 0.95)
-                .coerceIn(0.0, 0.99)
-        }
-
         private fun weightedFraction(
             list: List<Pair<String, Unit>>,
-            firstLoad: Double,
             overall: Boolean = false,
         ): Double {
             var weightSum = 0.0
@@ -313,12 +313,39 @@ object CatalogProgress {
                 }
             }
             if (weightSum > 0) return doneSum / weightSum
-            // No previous signal at all (first-ever load):
-            // live asymptotic progress from items parsed so
-            // the row still climbs gradually instead of
-            // sitting at 0 then jumping to 100.
-            return firstLoad
+            // No denominator anywhere (first-ever load,
+            // chunked, no header yet): unknown, not a
+            // fabricated fraction. Callers gate display
+            // on sectionKnown / overallKnown.
+            return 0.0
         }
+
+        /**
+         * True when [section]'s percent rests on a real
+         * denominator: any previous-exact signal (normal
+         * refresh, unchanged), a header total for its
+         * streams, or completion. False on a first-ever
+         * chunked download — the row is indeterminate.
+         */
+        @Synchronized
+        fun sectionKnown(section: String): Boolean {
+            if (hasPrevious || verified) return true
+            val streams = units[section] ?: return false
+            return streams.completed ||
+                streams.headerTotal > 0
+        }
+
+        /**
+         * True when the overall percent is honest: normal
+         * refresh (previous signals) or verified 100.
+         * First-ever load stays indeterminate overall
+         * until verification, even if one section's
+         * header made that row exact — the other
+         * sections' sizes are still unknown, so any
+         * overall number would be invented.
+         */
+        @Synchronized
+        fun overallKnown(): Boolean = hasPrevious || verified
 
         @Synchronized
         fun verified(): Int {
@@ -361,13 +388,6 @@ object CatalogProgress {
             } else {
                 weightedFraction(
                     units.entries.map { it.key to it.value },
-                    firstLoad = streamUnits
-                        .map {
-                            firstLoadFraction(
-                                units.getValue(it + "Cats"),
-                                units.getValue(it),
-                            )
-                        }.average(),
                     overall = true,
                 )
             }
@@ -381,9 +401,6 @@ object CatalogProgress {
              *  weight comparable with byte weights when no
              *  byte total exists for that unit. */
             const val BYTES_PER_ITEM_ESTIMATE = 512.0
-
-            /** First-load asymptotic scale: ~5k items = 50%. */
-            const val FIRST_LOAD_ITEM_SCALE = 5_000.0
         }
     }
 }
