@@ -178,6 +178,30 @@ internal fun AppViewModel.bridgeDataReady(): Boolean =
 
 internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied) {
     sync.applying = true
+    // Phase 5 atomic apply: capture previous state first.
+    // Disk is one DataStore batch edit, but in-memory used to
+    // swap before it — a failed/cancelled save left memory
+    // diverged from disk with no way back. On failure every
+    // field still holding the applied value rolls back
+    // (BridgeSync.rollbackApplied); a field edited live
+    // during the apply is kept.
+    val previous = BridgeSync.Applied(
+        favorites = allFavorites,
+        history = allHistory,
+        continueWatching = allContinue,
+        downloads = emptyList(),
+        globalSettings = globalSettings,
+        viewers = allViewers,
+        profiles = _state.value.profiles,
+        representedIds = emptyMap(),
+        deviceNames = emptyList(),
+        watched = allWatched,
+        favGroups = allFavGroups,
+        hiddenCategories = _state.value.hiddenCategories,
+        tasteSignals = allTaste,
+    )
+    var snapshot = applied
+    var hiddenChanged = false
     try {
         allFavorites = applied.favorites
         allHistory = applied.history
@@ -195,7 +219,7 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
         invalidateContinueHistoryPersist(
             applied.continueWatching, applied.history,
         )
-        val hiddenChanged = applied.hiddenCategories !=
+        hiddenChanged = applied.hiddenCategories !=
             _state.value.hiddenCategories
         if (hiddenChanged) {
             _state.update {
@@ -208,7 +232,6 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
         // Audit2 #9: one batch edit; if a local edit landed
         // while it saved, re-save current state (bounded), so
         // the apply never overwrites it on disk.
-        var snapshot = applied
         for (attempt in 0 until 3) {
             withContinuePersistLock {
             store.saveBridgeBatch(
@@ -252,11 +275,52 @@ internal suspend fun AppViewModel.applyBridgeApplied(applied: BridgeSync.Applied
                 hiddenCategories = _state.value.hiddenCategories,
             )
         }
-        if (hiddenChanged && _state.value.catalog != null) {
-            refreshDerived()
+    } catch (e: Exception) {
+        val current = snapshot.copy(
+            favorites = allFavorites,
+            history = allHistory,
+            continueWatching = allContinue,
+            watched = allWatched,
+            favGroups = allFavGroups,
+            tasteSignals = allTaste,
+            viewers = allViewers,
+            profiles = _state.value.profiles,
+            globalSettings = globalSettings,
+            hiddenCategories = _state.value.hiddenCategories,
+        )
+        val rolled = BridgeSync.rollbackApplied(
+            current, snapshot, previous,
+        )
+        allFavorites = rolled.favorites
+        allHistory = rolled.history
+        allContinue = rolled.continueWatching
+        allWatched = rolled.watched
+        allFavGroups = rolled.favGroups
+        allTaste = rolled.tasteSignals
+        allViewers = rolled.viewers
+        globalSettings = rolled.globalSettings
+        if (rolled.profiles.isNotEmpty() &&
+            rolled.profiles != _state.value.profiles
+        ) {
+            _state.update { it.copy(profiles = rolled.profiles) }
         }
+        if (rolled.hiddenCategories !=
+            _state.value.hiddenCategories
+        ) {
+            _state.update {
+                it.copy(hiddenCategories = rolled.hiddenCategories)
+            }
+        }
+        invalidateContinueHistoryPersist(
+            rolled.continueWatching, rolled.history,
+        )
+        publishViewerState()
+        throw e
     } finally {
         sync.applying = false
+    }
+    if (hiddenChanged && _state.value.catalog != null) {
+        refreshDerived()
     }
 }
 

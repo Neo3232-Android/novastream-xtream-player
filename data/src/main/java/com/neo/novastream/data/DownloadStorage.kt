@@ -37,6 +37,63 @@ object DownloadStorage {
     fun appFile(context: Context, fileName: String): File? =
         appDir(context)?.let { File(it, File(fileName).name) }
 
+    /**
+     * Every app-folder name one download owns (Phase 5): the
+     * finished file plus primary/fallback parts, their metas
+     * and meta temp files, the finalize backup (.old) and
+     * staging (.new). Delete/orphan/reservation paths must all
+     * use this one list — several used to omit the .fb.part
+     * fallback variant and .old, leaking gigabytes and letting
+     * a new download reuse a name with a stale fallback part.
+     * Pure + unit-tested.
+     */
+    fun ownedFileNames(fileName: String): List<String> {
+        val base = File(fileName).name
+        return listOf(
+            base,
+            "$base.part", "$base.part.meta", "$base.part.meta.tmp",
+            "$base.fb.part", "$base.fb.part.meta",
+            "$base.fb.part.meta.tmp",
+            "$base.old", "$base.new",
+        )
+    }
+
+    /**
+     * Legacy system-DownloadManager completeness (Phase 5):
+     * status alone and size alone both lie — a login/block
+     * HTML page downloads "successfully" at full size, and a
+     * truncated file can sit beside a successful record.
+     * Playable only when the head is not HTML, a present DM
+     * record says successful with downloaded == total, and
+     * the file length exactly matches a known expected size
+     * (DM total, else the entry's recorded size when the DM
+     * record is gone). Unknown expected size = not proven;
+     * Retry re-downloads in-app instead of playing junk.
+     * Pure + unit-tested.
+     */
+    fun legacyDownloadComplete(
+        statusSuccessful: Boolean?,
+        totalBytes: Long,
+        downloadedBytes: Long,
+        fileBytes: Long,
+        knownSizeBytes: Long,
+        headLooksHtml: Boolean,
+    ): Boolean {
+        if (headLooksHtml || fileBytes <= 0L) return false
+        if (statusSuccessful == false) return false
+        if (totalBytes > 0 && downloadedBytes > 0 &&
+            downloadedBytes != totalBytes
+        ) {
+            return false
+        }
+        val expected = when {
+            totalBytes > 0 -> totalBytes
+            knownSizeBytes > 0 -> knownSizeBytes
+            else -> return false
+        }
+        return fileBytes == expected
+    }
+
     /** Usable bytes on the app-folder volume (-1 = unknown). */
     fun freeBytes(context: Context): Long = runCatching {
         appDir(context)?.usableSpace ?: -1L
@@ -258,10 +315,7 @@ object DownloadStorage {
     ): List<FolderFile> {
         val owned = HashSet<String>()
         for (entry in entries) {
-            val base = File(entry.fileName).name
-            owned += base
-            owned += "$base.part"
-            owned += "$base.part.meta"
+            owned += ownedFileNames(entry.fileName)
         }
         owned += activeFileNames
         return files.filter { file ->

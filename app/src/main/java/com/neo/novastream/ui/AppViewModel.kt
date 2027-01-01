@@ -2578,7 +2578,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             // Cancel reminder alarms + delete owned download files.
             cleaned.removedReminders.forEach { removeReminderAlarm(it) }
-            cleaned.removedDownloads.forEach { deleteDownloadFiles(it) }
+            cleaned.removedDownloads.forEach {
+                cancelAndDeleteDownloadFiles(it)
+            }
             store.saveProfiles(remaining)
             store.saveFavorites(cleaned.favorites)
             store.saveWatchlist(cleaned.watchlist)
@@ -2687,22 +2689,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "subtitles/" + java.io.File(sub.fileName).name).delete()
             }
         }
-        if (entry.downloadId < 0) {
-            downloadsRepository.cancel(entry.downloadId)
-            val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-            runCatching { java.io.File(dir, java.io.File(entry.fileName).name).delete() }
-            runCatching {
-                java.io.File(dir, java.io.File(entry.fileName).name + ".part").delete()
-            }
-            runCatching {
-                java.io.File(dir, java.io.File(entry.fileName).name + ".part.meta").delete()
-            }
-        } else {
+        if (entry.downloadId >= 0) {
             val dm = context.getSystemService(
                 Context.DOWNLOAD_SERVICE
             ) as DownloadManager
             runCatching { dm.remove(entry.downloadId) }
+        } else {
+            downloadsRepository.cancel(entry.downloadId)
         }
+        // Every owned app-folder variant (Phase 5): finished
+        // file, primary + fallback parts/metas, .old/.new.
+        // Legacy DM entries clean variants too — a retry may
+        // have left in-app parts beside the DM file.
+        val dir = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+        if (dir != null) {
+            DownloadStorage.ownedFileNames(entry.fileName).forEach {
+                runCatching { java.io.File(dir, it).delete() }
+            }
+        }
+    }
+
+    /**
+     * Cancel the writer and WAIT for it to unwind before
+     * deleting files (Phase 5): single removal used to cancel
+     * without awaiting, so a segment could recreate its .part
+     * after deletion (orphan) or keep writing a file the user
+     * just removed. Bulk delete already awaited; every removal
+     * path goes through here or that same await now.
+     */
+    internal suspend fun cancelAndDeleteDownloadFiles(
+        entry: DownloadEntry,
+    ) {
+        if (entry.downloadId < 0) {
+            downloadsRepository.cancelAndAwait(
+                listOf(entry.downloadId),
+            )
+        }
+        deleteDownloadFiles(entry)
     }
 
     fun switchProfile(id: String) {

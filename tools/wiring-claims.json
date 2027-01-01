@@ -179,6 +179,66 @@
    "visible_result": "spaced bounded retry switches when match appears; stops after 3",
    "failure_result": "guest paused on wrong title forever after one failure",
    "behaviour_test": "failedSwitchRetriesBoundedAndSpaced"
+  },
+  {
+   "id": "phase5-download-finalize-atomic",
+   "user_action": "Re-download a title that already has a complete file; finalize fails",
+   "screen_path": "Downloads",
+   "code_entry": "SegmentedDownloader.finalizePartFile",
+   "data_source": ".part + previous complete file",
+   "visible_result": "previous complete file still plays; retry offered",
+   "failure_result": "previous complete deleted by failed finalize",
+   "behaviour_test": "finalizeBackupRenameFailurePreservesPreviousComplete"
+  },
+  {
+   "id": "phase5-download-remove-awaits-writer",
+   "user_action": "Remove a single active download",
+   "screen_path": "Downloads > remove",
+   "code_entry": "AppViewModel.removeDownload",
+   "data_source": "active writer job",
+   "visible_result": "entry and all files gone, nothing recreated",
+   "failure_result": "writer recreates .part after deletion",
+   "behaviour_test": "ownedNamesCoverFallbackBackupAndStaging"
+  },
+  {
+   "id": "phase5-download-delete-all-variants",
+   "user_action": "Delete a download that used the backup server",
+   "screen_path": "Downloads > delete / Clean up",
+   "code_entry": "DownloadStorage.ownedFileNames",
+   "data_source": "app-folder files",
+   "visible_result": ".fb.part/.fb.part.meta/.old/.new removed with entry",
+   "failure_result": "fallback part and .old leak as orphans",
+   "behaviour_test": "orphanPlanKeepsOwnedVariantsAndSweepsUnowned"
+  },
+  {
+   "id": "phase5-no-downloadmanager-credential-fallback",
+   "user_action": "Download while foreground service cannot start",
+   "screen_path": "Detail > Download",
+   "code_entry": "AppViewModelDownloads.startDownload",
+   "data_source": "credential stream URL + headers",
+   "visible_result": "download fails visibly for retry; URL/headers never handed to system DownloadManager",
+   "failure_result": "credentials persisted by system service; HTML page saved as movie",
+   "behaviour_test": "legacyDownloadCompleteRequiresProofNotTrust"
+  },
+  {
+   "id": "phase5-sync-poisoned-record",
+   "user_action": "Sync a vault containing one malformed/credential record",
+   "screen_path": "Settings > Sync",
+   "code_entry": "BridgeCrypto.decodeStateSalvaging",
+   "data_source": "vault records",
+   "visible_result": "all healthy records apply; poison record dropped",
+   "failure_result": "one record blocks every sync forever",
+   "behaviour_test": "poisonedRecordDoesNotBlockApply"
+  },
+  {
+   "id": "phase5-sync-apply-atomic-vault-switch",
+   "user_action": "Switch/join a new vault while a sync is applying",
+   "screen_path": "Settings > Sync",
+   "code_entry": "SyncViewModel.startSync",
+   "data_source": "generation + merged shadow",
+   "visible_result": "new vault untouched by old shadow; failed apply rolls back",
+   "failure_result": "old vault shadow contaminates new vault",
+   "behaviour_test": "rollbackAppliedRestoresPreviousAndKeepsLiveEdits"
   }
  ],
  "bypass_allowlist": [

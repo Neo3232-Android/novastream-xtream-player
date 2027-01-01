@@ -963,26 +963,89 @@ object SegmentedDownloader {
         total: Long,
         onProgress: (done: Long, total: Long) -> Unit,
     ): DownloadOutcome {
-        syncPart(part)
-        // Never destroy a previous complete file until the new
-        // one is safely in place.
-        val backup = File(dest.parentFile, dest.name + ".old")
-        runCatching { backup.delete() }
-        val hadDest = dest.exists() && dest.renameTo(backup)
-        try {
-            if (!part.renameTo(dest)) {
-                part.copyTo(dest, overwrite = false)
-                part.delete()
-            }
-        } catch (e: Exception) {
-            runCatching { dest.delete() }
-            if (hadDest) runCatching { backup.renameTo(dest) }
-            throw e
+        if (!finalizePartFile(part, dest, total)) {
+            return DownloadOutcome.FAILED
         }
-        if (hadDest) runCatching { backup.delete() }
-        runCatching { metaFile(part).delete() }
         onProgress(dest.length(), total)
         return DownloadOutcome.SUCCESS
+    }
+
+    /**
+     * Atomically put a finished [part] at [dest] without ever
+     * destroying a previous complete file (Phase 5): the old
+     * code treated a failed dest->.old backup rename as "no
+     * previous file", then deleted [dest] in its error path —
+     * losing the only complete copy. Here every failure leaves
+     * either the old [dest] (or its .old backup, restored) or
+     * the untouched [part] in place, and returns false so the
+     * download can be retried. The copy fallback stages into
+     * .new and renames, so a partial copy never appears at
+     * [dest]. Pure file logic, temp-file unit-tested.
+     */
+    fun finalizePartFile(part: File, dest: File, total: Long): Boolean {
+        if (!part.isFile || part.length() == 0L) return false
+        if (total > 0 && part.length() != total) return false
+        val expected = part.length()
+        syncPart(part)
+        val dir = dest.parentFile ?: return false
+        val backup = File(dir, dest.name + ".old")
+        val staging = File(dir, dest.name + ".new")
+        // A leftover .old beside a live dest is a stale duplicate;
+        // a leftover .old with NO dest is the previous complete
+        // file from a crashed finalize — it is the backup, and
+        // must survive until the new file is verified in place.
+        var haveBackup = backup.isFile && !dest.exists()
+        if (backup.exists() && !haveBackup) {
+            if (!backup.delete() && backup.exists()) return false
+        }
+        if (dest.exists()) {
+            if (!dest.renameTo(backup)) {
+                // Previous complete file could not be moved
+                // aside: touch nothing, keep part for retry.
+                return false
+            }
+            haveBackup = true
+        }
+        fun rollback() {
+            // Only remove a dest WE created (the previous file
+            // is in backup, or there never was one).
+            runCatching { staging.delete() }
+            runCatching { dest.delete() }
+            if (haveBackup) runCatching { backup.renameTo(dest) }
+        }
+        val placed = runCatching {
+            if (part.renameTo(dest)) {
+                true
+            } else {
+                if (staging.exists() && !staging.delete()) {
+                    false
+                } else {
+                    part.copyTo(staging, overwrite = false)
+                    syncPart(staging)
+                    staging.length() == expected &&
+                        staging.renameTo(dest)
+                }
+            }
+        }.getOrDefault(false)
+        if (!placed || !dest.isFile || dest.length() != expected) {
+            rollback()
+            return false
+        }
+        syncPart(dest)
+        // Verified in place: previous copy and every part
+        // variant (primary + fallback) are now junk.
+        runCatching { backup.delete() }
+        runCatching { staging.delete() }
+        for (suffix in listOf(".part", ".fb.part")) {
+            val variant = File(dir, dest.name + suffix)
+            runCatching { variant.delete() }
+            runCatching { metaFile(variant).delete() }
+            runCatching {
+                File(dir, dest.name + suffix + ".meta.tmp").delete()
+            }
+        }
+        runCatching { metaFile(part).delete() }
+        return true
     }
 
     private data class Probe(

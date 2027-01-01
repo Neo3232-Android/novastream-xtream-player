@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -76,6 +78,17 @@ class SyncViewModel(
     @Volatile private var pending = false
     @Volatile var applying = false
     @Volatile private var generation = 0
+    // Phase 5 vault-switch atomicity: generation + pairingCode
+    // + local mutate only under vaultLock, and a sync commits
+    // its result only inside the same lock after rechecking
+    // its start generation — a vault switch during apply can
+    // no longer be overwritten by the old vault's shadow /
+    // lastLocalIds (contamination of the new vault). Saves
+    // are serialized and epoch-checked at write time, so a
+    // stale save queued before a switch is dropped instead of
+    // landing after the new vault's save.
+    private val vaultLock = Any()
+    private val saveMutex = Mutex()
     @Volatile private var lastFingerprint: String = ""
     @Volatile private var lastAcceptedStored: BridgeLocalState? = null
     private var cachedShadow: BridgeState? = null
@@ -106,8 +119,7 @@ class SyncViewModel(
                 },
                 deviceName = local.deviceName.ifBlank { deviceName() },
             )
-            val toSave = local
-            host.scope.launch { host.saveLocal(toSave) }
+            persistLocal()
         }
         publish()
         maybeQueueOpen()
@@ -184,6 +196,55 @@ class SyncViewModel(
             deviceNames = deviceNames,
             syncing = syncing,
         )
+    }
+
+    /** True only while [epoch]/[code] still own the vault. */
+    private fun isCurrent(epoch: Int, code: String): Boolean =
+        synchronized(vaultLock) {
+            epoch == generation && code == pairingCode &&
+                local.enabled
+        }
+
+    /** Mutate local only if [epoch] still owns the vault. */
+    private fun updateLocalIfCurrent(
+        epoch: Int,
+        transform: (BridgeLocalState) -> BridgeLocalState,
+    ): Boolean = synchronized(vaultLock) {
+        if (epoch != generation) {
+            false
+        } else {
+            local = transform(local)
+            true
+        }
+    }
+
+    /**
+     * Serialized, epoch-checked save: writes only if [epoch]
+     * is still the current generation when the write runs.
+     * Returns whether the state was written.
+     */
+    private suspend fun persistLocalNow(
+        state: BridgeLocalState,
+        epoch: Int,
+    ): Boolean = saveMutex.withLock {
+        if (epoch != generation) {
+            false
+        } else {
+            host.saveLocal(state)
+            true
+        }
+    }
+
+    private fun persistLocal(
+        state: BridgeLocalState = local,
+        epoch: Int = generation,
+    ) {
+        host.scope.launch {
+            runCatching { persistLocalNow(state, epoch) }
+                .onFailure {
+                    AppLog.w("bridge") { "saveLocal failed" }
+                }
+        }
     }
 
     fun maybeQueueOpen() {
@@ -280,11 +341,13 @@ class SyncViewModel(
         }
         pending = false
         lateinit var selfJob: Job
-        val startGeneration = generation
-        val code = pairingCode
-        val localAtStart = local
+        // Capture vault identity atomically (Phase 5).
+        val (startGeneration, code, localAtStart) =
+            synchronized(vaultLock) {
+                local = local.copy(status = "syncing", error = "")
+                Triple(generation, pairingCode, local)
+            }
         val snapshotAtStart = host.snapshot()
-        local = local.copy(status = "syncing", error = "")
         publish(syncing = true)
         selfJob = host.scope.launch(Dispatchers.IO) {
             try {
@@ -301,14 +364,14 @@ class SyncViewModel(
                         localAtStart.preferRemoteOnFirstSync,
                 )
                 ensureActive()
-                if (startGeneration != generation ||
-                    !local.enabled || code != pairingCode
-                ) {
+                if (!isCurrent(startGeneration, code)) {
                     return@launch
                 }
                 if (host.watching()) {
                     pending = true
-                    local = local.copy(status = "waiting")
+                    updateLocalIfCurrent(startGeneration) {
+                        it.copy(status = "waiting")
+                    }
                     publish(syncing = false)
                     return@launch
                 }
@@ -335,8 +398,7 @@ class SyncViewModel(
                     BridgeSync.applyMerged(currentSnapshot, merged, nowMs)
                 }
                 ensureActive()
-                if (startGeneration != generation ||
-                    !local.enabled || code != pairingCode ||
+                if (!isCurrent(startGeneration, code) ||
                     host.watching()
                 ) {
                     if (host.watching() && local.enabled) {
@@ -347,38 +409,73 @@ class SyncViewModel(
                 withContext(Dispatchers.Main) {
                     host.applyApplied(applied)
                 }
-                local = local.copy(
-                    status = "synced",
-                    error = "",
-                    lastSyncedAtMs = nowMs,
-                    lastVersion = result.version,
-                    preferRemoteOnFirstSync = false,
-                    shadow = merged,
-                    lastLocalIds = applied.representedIds,
-                )
-                host.saveLocal(local)
+                // Phase 5: RECHECK after apply. A vault switch
+                // (generate/join/disable) during applyApplied
+                // bumps generation and resets local; committing
+                // the old merged shadow/lastLocalIds now would
+                // contaminate the new vault and persist over
+                // it. Commit only inside vaultLock while this
+                // generation still owns the vault.
+                val committed = synchronized(vaultLock) {
+                    if (startGeneration != generation ||
+                        code != pairingCode || !local.enabled
+                    ) {
+                        null
+                    } else {
+                        local = local.copy(
+                            status = "synced",
+                            error = "",
+                            lastSyncedAtMs = nowMs,
+                            lastVersion = result.version,
+                            preferRemoteOnFirstSync = false,
+                            shadow = merged,
+                            lastLocalIds = applied.representedIds,
+                        )
+                        local
+                    }
+                } ?: return@launch
+                if (!persistLocalNow(committed, startGeneration)) {
+                    return@launch
+                }
                 val appliedSnapshot = host.snapshot()
-                lastFingerprint = withContext(Dispatchers.Default) {
+                val fingerprint = withContext(Dispatchers.Default) {
                     BridgeSync.fingerprint(appliedSnapshot)
                 }
-                publish(syncing = false)
+                synchronized(vaultLock) {
+                    if (startGeneration == generation) {
+                        lastFingerprint = fingerprint
+                    }
+                }
+                if (isCurrent(startGeneration, code)) {
+                    publish(syncing = false)
+                }
                 // Normalization tombstones or edits made during the
                 // sync still need one more push to reach the vault.
-                if (BridgeSync.hasMeaningfulDifference(
+                if (isCurrent(startGeneration, code) &&
+                    (BridgeSync.hasMeaningfulDifference(
                         merged, result.state,
                     ) ||
-                    currentPrepared.fingerprint != prepared.fingerprint
+                        currentPrepared.fingerprint !=
+                        prepared.fingerprint)
                 ) {
                     pending = true
                 }
             } catch (e: CancellationException) {
-                if (local.enabled &&
-                    startGeneration == generation
+                if (updateLocalIfCurrent(startGeneration) {
+                        if (it.enabled) {
+                            it.copy(
+                                status = if (host.watching()) {
+                                    "waiting"
+                                } else {
+                                    "ready"
+                                },
+                            )
+                        } else {
+                            it
+                        }
+                    } && local.enabled
                 ) {
                     pending = true
-                    local = local.copy(
-                        status = if (host.watching()) "waiting" else "ready",
-                    )
                     publish(syncing = false)
                 }
                 throw e
@@ -394,15 +491,21 @@ class SyncViewModel(
                             "No connection to Streamora Sync"
                         else -> "Sync failed — tap Sync now to retry"
                     }
-                    local = local.copy(
-                        status = "error", error = message,
-                    )
-                    runCatching { host.saveLocal(local) }
-                        .onFailure {
+                    var errorState: BridgeLocalState? = null
+                    updateLocalIfCurrent(startGeneration) {
+                        it.copy(
+                            status = "error", error = message,
+                        ).also { next -> errorState = next }
+                    }
+                    errorState?.let { state ->
+                        runCatching {
+                            persistLocalNow(state, startGeneration)
+                        }.onFailure {
                             AppLog.w("bridge") {
                                 "saveLocal after sync error failed"
                             }
                         }
+                    }
                     publish(syncing = false)
                     AppLog.w("bridge") {
                         "sync failed: ${e.javaClass.simpleName}"
@@ -427,8 +530,12 @@ class SyncViewModel(
     }
 
     private fun saveLocal() {
-        val toSave = local
-        host.scope.launch { host.saveLocal(toSave) }
+        // Capture state+epoch atomically; the serialized
+        // writer drops it if a vault switch superseded it.
+        val (state, epoch) = synchronized(vaultLock) {
+            local to generation
+        }
+        persistLocal(state, epoch)
         publish()
     }
 
@@ -437,23 +544,25 @@ class SyncViewModel(
             generateCode()
             return
         }
-        generation++
+        synchronized(vaultLock) {
+            generation++
+            local = local.copy(
+                enabled = enabled,
+                status = if (enabled) "ready" else "off",
+                error = "",
+                deviceId = local.deviceId.ifBlank {
+                    UUID.randomUUID().toString()
+                },
+                deviceName = local.deviceName.ifBlank {
+                    deviceName()
+                },
+            )
+        }
         if (!enabled) {
             pending = false
             scheduleJob?.cancel()
             job?.cancel()
         }
-        local = local.copy(
-            enabled = enabled,
-            status = if (enabled) "ready" else "off",
-            error = "",
-            deviceId = local.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = local.deviceName.ifBlank {
-                deviceName()
-            },
-        )
         saveLocal()
         if (enabled) {
             schedule(delayMs = 600L, checkFingerprint = false)
@@ -472,28 +581,34 @@ class SyncViewModel(
             publish()
             return false
         }
-        generation++
+        // Vault switch is atomic vs a sync commit (Phase 5):
+        // generation/code/local change together under the lock,
+        // so an in-flight old-vault sync either committed fully
+        // before this or is rejected by its post-apply recheck.
+        synchronized(vaultLock) {
+            generation++
+            pairingCode = code
+            lastFingerprint = ""
+            local = local.copy(
+                enabled = true,
+                pairingCodeEnc = encrypted,
+                deviceId = local.deviceId.ifBlank {
+                    UUID.randomUUID().toString()
+                },
+                deviceName = local.deviceName.ifBlank {
+                    deviceName()
+                },
+                lastSyncedAtMs = 0L,
+                lastVersion = 0L,
+                status = "ready",
+                error = "",
+                preferRemoteOnFirstSync = false,
+                shadow = com.neo.novastream.data.BridgeState(),
+                lastLocalIds = emptyMap(),
+            )
+        }
         scheduleJob?.cancel()
         job?.cancel()
-        pairingCode = code
-        lastFingerprint = ""
-        local = local.copy(
-            enabled = true,
-            pairingCodeEnc = encrypted,
-            deviceId = local.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = local.deviceName.ifBlank {
-                deviceName()
-            },
-            lastSyncedAtMs = 0L,
-            lastVersion = 0L,
-            status = "ready",
-            error = "",
-            preferRemoteOnFirstSync = false,
-            shadow = com.neo.novastream.data.BridgeState(),
-            lastLocalIds = emptyMap(),
-        )
         saveLocal()
         schedule(delayMs = 600L, checkFingerprint = false)
         return true
@@ -512,28 +627,34 @@ class SyncViewModel(
             publish()
             return false
         }
-        generation++
+        // Vault switch is atomic vs a sync commit (Phase 5):
+        // generation/code/local change together under the lock,
+        // so an in-flight old-vault sync either committed fully
+        // before this or is rejected by its post-apply recheck.
+        synchronized(vaultLock) {
+            generation++
+            pairingCode = code
+            lastFingerprint = ""
+            local = local.copy(
+                enabled = true,
+                pairingCodeEnc = encrypted,
+                deviceId = local.deviceId.ifBlank {
+                    UUID.randomUUID().toString()
+                },
+                deviceName = local.deviceName.ifBlank {
+                    deviceName()
+                },
+                lastSyncedAtMs = 0L,
+                lastVersion = 0L,
+                status = "ready",
+                error = "",
+                preferRemoteOnFirstSync = true,
+                shadow = com.neo.novastream.data.BridgeState(),
+                lastLocalIds = emptyMap(),
+            )
+        }
         scheduleJob?.cancel()
         job?.cancel()
-        pairingCode = code
-        lastFingerprint = ""
-        local = local.copy(
-            enabled = true,
-            pairingCodeEnc = encrypted,
-            deviceId = local.deviceId.ifBlank {
-                UUID.randomUUID().toString()
-            },
-            deviceName = local.deviceName.ifBlank {
-                deviceName()
-            },
-            lastSyncedAtMs = 0L,
-            lastVersion = 0L,
-            status = "ready",
-            error = "",
-            preferRemoteOnFirstSync = true,
-            shadow = com.neo.novastream.data.BridgeState(),
-            lastLocalIds = emptyMap(),
-        )
         saveLocal()
         schedule(delayMs = 600L, checkFingerprint = false)
         return true

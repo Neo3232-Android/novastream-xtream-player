@@ -34,6 +34,7 @@ import com.neo.novastream.data.NetSnapshot
 import com.neo.novastream.data.NetworkGate
 import com.neo.novastream.data.NetworkMonitor
 import com.neo.novastream.data.ReminderScheduler
+import com.neo.novastream.data.SegmentedDownloader
 import com.neo.novastream.data.ContinueItem
 import com.neo.novastream.data.ContinuePersistPolicy
 import com.neo.novastream.data.ContentType
@@ -395,8 +396,9 @@ internal fun AppViewModel.startDownload(
         var suffix = 2
         while (fileName in taken ||
             (moviesDir != null &&
-                (java.io.File(moviesDir, fileName).exists() ||
-                    java.io.File(moviesDir, "$fileName.part").exists()))
+                DownloadStorage.ownedFileNames(fileName).any {
+                    java.io.File(moviesDir, it).exists()
+                })
         ) {
             fileName = "$safeTitle ($suffix).$ext"
             suffix++
@@ -404,9 +406,9 @@ internal fun AppViewModel.startDownload(
     }
     // Streamora's own downloader in a foreground service,
     // serialized through one gate and capped at the account's
-    // max connections (default 1). The system DownloadManager
-    // is only the fallback when the service cannot start.
-    // Negative id = in-app download; positive = DownloadManager.
+    // max connections (default 1). No DownloadManager fallback
+    // (Phase 5, see below).
+    // Negative id = in-app download; positive = legacy DM.
     val episode = request.episodes.getOrNull(request.episodeIndex)
     val ownId = reuseEntry?.downloadId?.takeIf { it < 0 }
         ?: -(System.currentTimeMillis() * 1000L +
@@ -487,43 +489,15 @@ internal fun AppViewModel.startDownload(
         }
         return true
     }
-    if (reuseEntry != null) return false
-    // Batch D: the system DownloadManager cannot honour
-    // Wi-Fi-only / schedule / speed cap / metered Data saver
-    // / the SAF folder, so it is not a fallback while any of
-    // those is active — failing visibly beats silently
-    // downloading over metered data.
-    val settings = _state.value.settings
-    if (settings.downloadWifiOnly ||
-        settings.downloadScheduleEnabled ||
-        settings.downloadSpeedLimitKbps > 0 ||
-        settings.downloadFolderUri.isNotBlank() ||
-        !gateAllowed(GateAction.DOWNLOAD)
-    ) {
-        removeNewEntry()
-        return false
-    }
-    val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-    val dmRequest = DownloadManager.Request(Uri.parse(request.url))
-        .setTitle(request.title)
-        .setDescription("Streamora download")
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, fileName)
-        .addRequestHeader("User-Agent", _state.value.settings.effectiveUserAgent())
-    request.httpHeaders.forEach { (name, value) ->
-        if (value.isNotBlank()) dmRequest.addRequestHeader(name, value)
-    }
-    val id = runCatching { dm.enqueue(dmRequest) }.getOrElse {
-        removeNewEntry()
-        return false
-    }
-    // Point the pre-created entry at the DownloadManager id.
-    val updated = _downloadsState.value.downloads.map {
-        if (it.downloadId == ownId) it.copy(downloadId = id) else it
-    }
-    _downloadsState.update { it.copy(downloads = updated) }
-    viewModelScope.launch(Dispatchers.IO) { downloadsRepository.saveEntries(updated) }
-    return true
+    // Phase 5: NO system-DownloadManager fallback. It handed
+    // the credential-bearing stream URL and per-stream headers
+    // to a system service that persists them outside the app,
+    // and its status/size could not prove the saved file was
+    // media (HTML block pages "succeed"). If our foreground
+    // service cannot start, fail visibly and let the user
+    // retry — credentials never leave the app process.
+    if (reuseEntry == null) removeNewEntry()
+    return false
 }
 
 internal fun AppViewModel.bundleDownloadSubtitle(downloadId: Long, request: PlayRequest) {
@@ -624,28 +598,54 @@ fun AppViewModel.downloadFile(entry: DownloadEntry): java.io.File? {
         }
         return file
     }
-    // Legacy DownloadManager entry: require a successful, complete
-    // record when one still exists.
+    // Legacy DownloadManager entry (Phase 5): status/size
+    // alone never prove media. A missing DM record no longer
+    // trusts mere file existence — the exact recorded size
+    // plus a non-HTML head must prove it (see
+    // DownloadStorage.legacyDownloadComplete).
     val dm = context.getSystemService(
         Context.DOWNLOAD_SERVICE
     ) as DownloadManager
-    val cursor = runCatching {
+    var statusSuccessful: Boolean? = null
+    var total = -1L
+    var downloaded = -1L
+    runCatching {
         dm.query(DownloadManager.Query().setFilterById(entry.downloadId))
-    }.getOrNull() ?: return file
-    cursor.use {
-        if (!it.moveToFirst()) return file
-        val status = it.getInt(
-            it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
-        )
-        if (status != DownloadManager.STATUS_SUCCESSFUL) return null
-        val total = it.getLong(
-            it.getColumnIndexOrThrow(
-                DownloadManager.COLUMN_TOTAL_SIZE_BYTES
+    }.getOrNull()?.use {
+        if (it.moveToFirst()) {
+            statusSuccessful = it.getInt(
+                it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+            ) == DownloadManager.STATUS_SUCCESSFUL
+            total = it.getLong(
+                it.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_TOTAL_SIZE_BYTES
+                )
             )
-        )
-        if (total > 0 && file.length() < total) return null
+            downloaded = it.getLong(
+                it.getColumnIndexOrThrow(
+                    DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
+                )
+            )
+        }
     }
-    return file
+    val headLooksHtml = runCatching {
+        file.inputStream().use { input ->
+            val head = ByteArray(512)
+            val read = input.read(head)
+            read > 0 &&
+                SegmentedDownloader.looksLikeHtml(head.copyOf(read))
+        }
+    }.getOrDefault(true)
+    return file.takeIf {
+        DownloadStorage.legacyDownloadComplete(
+            statusSuccessful = statusSuccessful,
+            totalBytes = total,
+            downloadedBytes = downloaded,
+            fileBytes = file.length(),
+            knownSizeBytes = entry.sizeBytes,
+            headLooksHtml = headLooksHtml,
+        )
+    }
 }
 
 /**
@@ -803,10 +803,7 @@ internal fun AppViewModel.orphanFiles(): List<DownloadStorage.FolderFile> {
     val entries = _downloadsState.value.downloads
     val activeNames = entries
         .filter { downloadsRepository.isActive(it.downloadId) }
-        .flatMap {
-            val base = java.io.File(it.fileName).name
-            listOf(base, "$base.part", "$base.part.meta")
-        }
+        .flatMap { DownloadStorage.ownedFileNames(it.fileName) }
         .toSet()
     return DownloadStorage.planOrphans(
         files = DownloadStorage.scanAppFolder(context),
@@ -918,9 +915,15 @@ fun AppViewModel.downloadPlayRequest(
 }
 
 fun AppViewModel.removeDownload(entry: DownloadEntry) {
-    deleteDownloadFiles(entry)
+    // Entry leaves the list immediately; files are deleted
+    // only after the writer is cancelled AND awaited
+    // (Phase 5 — single removal used to race the writer,
+    // which could recreate its .part after deletion).
     updateDownloads { downloads ->
         downloads.filterNot { it.downloadId == entry.downloadId }
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+        cancelAndDeleteDownloadFiles(entry)
     }
 }
 

@@ -11,7 +11,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -194,12 +193,72 @@ object BridgeCrypto {
 
     data class EncryptedState(val iv: String, val ciphertext: String)
 
+    /**
+     * Drop records that fail the credential/stream-URL scan,
+     * keeping the rest (Phase 5): one poisoned record used to
+     * throw from the whole-state assertClean on BOTH decrypt
+     * and encrypt, wedging the vault forever. Such a record
+     * must never be applied, persisted locally, or pushed
+     * back — dropping it is the remediation, and the next
+     * push removes it from the vault.
+     */
+    fun sanitizeState(state: BridgeState): BridgeState {
+        fun clean(
+            records: Map<String, BridgeRecord>,
+        ): Map<String, BridgeRecord> = records.filterValues { record ->
+            runCatching {
+                assertClean(
+                    json.encodeToJsonElement(
+                        BridgeRecord.serializer(), record,
+                    ),
+                )
+            }.isSuccess
+        }
+        return BridgeState(
+            favorites = clean(state.favorites),
+            progress = clean(state.progress),
+            history = clean(state.history),
+            settings = clean(state.settings),
+        )
+    }
+
+    /**
+     * Salvage a decrypted state element record by record
+     * (Phase 5): a record with wrong-typed fields, or a whole
+     * collection of the wrong shape, drops alone instead of
+     * failing decode for every record in the vault.
+     */
+    fun decodeStateSalvaging(stateElement: JsonElement): BridgeState {
+        val obj = stateElement as? JsonObject ?: return BridgeState()
+        fun collection(name: String): Map<String, BridgeRecord> {
+            val records = obj[name] as? JsonObject ?: return emptyMap()
+            return records.mapNotNull { (id, element) ->
+                val record = runCatching {
+                    json.decodeFromJsonElement(
+                        BridgeRecord.serializer(), element,
+                    )
+                }.getOrNull() ?: return@mapNotNull null
+                id to record
+            }.toMap()
+        }
+        return sanitizeState(
+            BridgeState(
+                favorites = collection("favorites"),
+                progress = collection("progress"),
+                history = collection("history"),
+                settings = collection("settings"),
+            ),
+        ).normalized()
+    }
+
     fun encryptState(
         identity: Identity,
         state: BridgeState,
         random: SecureRandom = SecureRandom(),
     ): EncryptedState {
-        val stateJson = json.encodeToJsonElement(BridgeState.serializer(), state)
+        val stateJson = json.encodeToJsonElement(
+            BridgeState.serializer(), sanitizeState(state),
+        )
         assertClean(stateJson)
         val iv = ByteArray(12).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -228,13 +287,13 @@ object BridgeCrypto {
         cipher.init(Cipher.DECRYPT_MODE, identity.key, GCMParameterSpec(128, iv))
         val plaintext = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         val parsed = json.parseToJsonElement(plaintext).jsonObject
-        require(parsed["v"]?.jsonPrimitive?.content == "1") {
+        require((parsed["v"] as? JsonPrimitive)?.content == "1") {
             "unsupported bridge payload version"
         }
         val stateElement = parsed["state"] ?: error("bridge payload missing state")
-        assertClean(stateElement)
-        return json.decodeFromJsonElement(BridgeState.serializer(), stateElement)
-            .normalized()
+        // Per-record salvage: one poisoned record must not
+        // block every other record in the vault (Phase 5).
+        return decodeStateSalvaging(stateElement)
     }
 
     /**
@@ -422,11 +481,11 @@ class BridgeClient(
                 200 -> {
                     val remote = BridgeCrypto.json
                         .parseToJsonElement(get.body).jsonObject
-                    version = remote["version"]?.jsonPrimitive?.content
+                    version = (remote["version"] as? JsonPrimitive)?.content
                         ?.toLongOrNull() ?: 0L
-                    val iv = remote["iv"]?.jsonPrimitive?.content
+                    val iv = (remote["iv"] as? JsonPrimitive)?.content
                         ?: error("bridge pull missing iv")
-                    val ciphertext = remote["ciphertext"]?.jsonPrimitive?.content
+                    val ciphertext = (remote["ciphertext"] as? JsonPrimitive)?.content
                         ?: error("bridge pull missing ciphertext")
                     val remoteState = BridgeCrypto.decryptState(
                         identity, iv, ciphertext,
@@ -478,9 +537,9 @@ class BridgeClient(
                         .parseToJsonElement(put.body).jsonObject
                     return BridgeSyncResult(
                         state = merged,
-                        version = body["version"]?.jsonPrimitive?.content
+                        version = (body["version"] as? JsonPrimitive)?.content
                             ?.toLongOrNull() ?: (version + 1),
-                        updatedAt = body["updatedAt"]?.jsonPrimitive?.content
+                        updatedAt = (body["updatedAt"] as? JsonPrimitive)?.content
                             .orEmpty(),
                     )
                 }

@@ -12,7 +12,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.net.URI
@@ -69,6 +68,81 @@ object BridgeSync {
         val favGroups: List<FavGroup> = emptyList(),
         val hiddenCategories: List<HiddenCategory> = emptyList(),
         val tasteSignals: List<TasteEntry> = emptyList(),
+    )
+
+    /**
+     * Atomic-apply rollback decision (Phase 5), pure: when
+     * persisting an [Applied] fails after in-memory state was
+     * swapped, each field still equal to the applied value
+     * returns to [previous]; a field the user edited during
+     * the failed apply differs from applied and is kept, so
+     * rollback never eats a live edit. Identity fields
+     * (represented/held/deviceNames) carry over from current.
+     */
+    fun rollbackApplied(
+        current: Applied,
+        applied: Applied,
+        previous: Applied,
+    ): Applied = current.copy(
+        favorites = if (current.favorites == applied.favorites) {
+            previous.favorites
+        } else {
+            current.favorites
+        },
+        history = if (current.history == applied.history) {
+            previous.history
+        } else {
+            current.history
+        },
+        continueWatching =
+            if (current.continueWatching == applied.continueWatching) {
+                previous.continueWatching
+            } else {
+                current.continueWatching
+            },
+        downloads = if (current.downloads == applied.downloads) {
+            previous.downloads
+        } else {
+            current.downloads
+        },
+        globalSettings =
+            if (current.globalSettings == applied.globalSettings) {
+                previous.globalSettings
+            } else {
+                current.globalSettings
+            },
+        viewers = if (current.viewers == applied.viewers) {
+            previous.viewers
+        } else {
+            current.viewers
+        },
+        profiles = if (current.profiles == applied.profiles) {
+            previous.profiles
+        } else {
+            current.profiles
+        },
+        watched = if (current.watched == applied.watched) {
+            previous.watched
+        } else {
+            current.watched
+        },
+        favGroups = if (current.favGroups == applied.favGroups) {
+            previous.favGroups
+        } else {
+            current.favGroups
+        },
+        hiddenCategories =
+            if (current.hiddenCategories == applied.hiddenCategories) {
+                previous.hiddenCategories
+            } else {
+                current.hiddenCategories
+            },
+        tasteSignals =
+            if (current.tasteSignals == applied.tasteSignals) {
+                previous.tasteSignals
+            } else {
+                current.tasteSignals
+            },
     )
 
     data class PreparedLocal(
@@ -222,20 +296,26 @@ object BridgeSync {
 
     // ------------------------------------------------------------ helpers
 
+    // Phase 5: accessors are TOTAL. A poisoned record whose
+    // field is an object/array instead of a primitive used to
+    // throw from jsonPrimitive and abort the whole apply —
+    // every sync, forever, since the record stays in the
+    // vault. Wrong-typed fields now read as absent, so that
+    // one record is held/skipped and the rest apply.
     private fun JsonObject.str(key: String): String =
-        this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+        (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
     private fun JsonObject.long(key: String): Long =
-        this[key]?.jsonPrimitive?.longOrNull ?: 0L
+        (this[key] as? JsonPrimitive)?.longOrNull ?: 0L
 
     private fun JsonObject.int(key: String): Int = long(key).toInt()
 
     private fun JsonObject.bool(key: String): Boolean =
-        this[key]?.jsonPrimitive?.booleanOrNull ?: false
+        (this[key] as? JsonPrimitive)?.booleanOrNull ?: false
 
     private fun JsonObject.stringList(key: String): List<String> =
         (this[key] as? JsonArray)?.mapNotNull {
-            it.jsonPrimitive.contentOrNull
+            (it as? JsonPrimitive)?.contentOrNull
         } ?: emptyList()
 
     fun sanitizeArtUrl(value: String): String {
@@ -420,24 +500,52 @@ object BridgeSync {
         return JsonObject(encoded)
     }
 
+    /**
+     * Decode settings salvaging per field (Phase 5): one
+     * poisoned field (wrong JSON type from a buggy/hostile
+     * peer) used to fail the whole settings record. Fields
+     * are admitted one at a time; a field that breaks decode
+     * is dropped and the rest still apply.
+     */
+    private fun <T> decodeSettingsSalvaging(
+        base: MutableMap<String, JsonElement>,
+        incoming: JsonObject,
+        admit: (String) -> Boolean,
+        decode: (JsonObject) -> T,
+        current: T,
+    ): T {
+        val merged = base.toMutableMap()
+        var decoded = runCatching { decode(JsonObject(merged)) }
+            .getOrDefault(current)
+        for ((key, value) in incoming) {
+            if (!admit(key) || key !in merged) continue
+            val trial = merged.toMutableMap()
+            trial[key] = value
+            val result = runCatching { decode(JsonObject(trial)) }
+                .getOrNull() ?: continue
+            merged[key] = value
+            decoded = result
+        }
+        return decoded
+    }
+
     private fun applyGlobalSettings(
         current: AppSettings,
         data: JsonObject,
     ): AppSettings {
         if (data.isEmpty()) return current
-        val merged = BridgeCrypto.json.encodeToJsonElement(
+        val base = BridgeCrypto.json.encodeToJsonElement(
             AppSettings.serializer(), current,
         ).jsonObject.toMutableMap()
-        data.forEach { (key, value) ->
-            if (isGlobalSetting(key) && key in merged) {
-                merged[key] = value
-            }
-        }
-        val decoded = runCatching {
-            BridgeCrypto.json.decodeFromJsonElement(
-                AppSettings.serializer(), JsonObject(merged),
-            )
-        }.getOrDefault(current)
+        val decoded = decodeSettingsSalvaging(
+            base, data, ::isGlobalSetting,
+            { obj ->
+                BridgeCrypto.json.decodeFromJsonElement(
+                    AppSettings.serializer(), obj,
+                )
+            },
+            current,
+        )
         // Device-local/security fields always stay exactly as they are.
         return decoded.copy(
             parentalEnabled = current.parentalEnabled,
@@ -490,21 +598,19 @@ object BridgeSync {
         profileId: String,
     ): ViewerSettings {
         if (data.isEmpty()) return current
-        val merged = BridgeCrypto.json.encodeToJsonElement(
+        val base = BridgeCrypto.json.encodeToJsonElement(
             ViewerSettings.serializer(), current,
         ).jsonObject.toMutableMap()
-        data.forEach { (key, value) ->
-            if (key in SettingsRegistry.viewerFields &&
-                key in merged
-            ) {
-                merged[key] = value
-            }
-        }
-        val decoded = runCatching {
-            BridgeCrypto.json.decodeFromJsonElement(
-                ViewerSettings.serializer(), JsonObject(merged),
-            )
-        }.getOrDefault(current)
+        val decoded = decodeSettingsSalvaging(
+            base, data,
+            { it in SettingsRegistry.viewerFields },
+            { obj ->
+                BridgeCrypto.json.decodeFromJsonElement(
+                    ViewerSettings.serializer(), obj,
+                )
+            },
+            current,
+        )
         val localPhotos = current.followedActors.associate { value ->
             val parts = value.split("|")
             parts.firstOrNull().orEmpty() to parts.getOrNull(2).orEmpty()
@@ -1745,7 +1851,8 @@ object BridgeSync {
                         directUrl = current?.directUrl.orEmpty(),
                         watchedAt = data.long("watchedAt").takeIf { it > 0 }
                             ?: BridgeCrypto.timestampMs(record.updatedAt),
-                        finished = data["finished"]?.jsonPrimitive?.booleanOrNull,
+                        finished = (data["finished"] as? JsonPrimitive)
+                            ?.booleanOrNull,
                         positionMs = data.long("positionMs"),
                         durationMs = data.long("durationMs"),
                         categoryId = data.str("categoryId").take(128),
