@@ -889,15 +889,42 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                             .CHROMECAST,
                                                     )
                                                 // Exact resume spot,
-                                                // same rule as DLNA.
-                                                val castStartMs = maxOf(
-                                                    refs.player
-                                                        .currentPosition
-                                                        .coerceAtLeast(0L),
-                                                    refs.positionMs,
-                                                ).takeIf { it > 0L }
-                                                    ?: refs.request
-                                                        .resumePositionMs
+                                                // same rule as DLNA:
+                                                // the player's actual
+                                                // position, never the
+                                                // stale furthest UI
+                                                // spot (batch2).
+                                                val castStartMs =
+                                                    CastStartDecision
+                                                        .startPositionMs(
+                                                            tvPositionMs =
+                                                                null,
+                                                            playerReady =
+                                                                refs.player
+                                                                    .playbackState ==
+                                                                    androidx
+                                                                        .media3
+                                                                        .common
+                                                                        .Player
+                                                                        .STATE_READY ||
+                                                                    refs.player
+                                                                        .playbackState ==
+                                                                    androidx
+                                                                        .media3
+                                                                        .common
+                                                                        .Player
+                                                                        .STATE_BUFFERING,
+                                                            playerPositionMs =
+                                                                refs.player
+                                                                    .currentPosition,
+                                                            uiPositionMs =
+                                                                refs.positionMs,
+                                                            resumePositionMs =
+                                                                refs.request
+                                                                    .resumePositionMs,
+                                                        )
+                                                val wasPlaying =
+                                                    refs.player.isPlaying
                                                 refs.player.pause()
                                                 refs.player.stop()
                                                 // Foreground service
@@ -983,7 +1010,14 @@ fun PlayerCastDialog(refs: PlayerRefs) {
                                                                     castStartMs,
                                                                 )
                                                         }
-                                                        refs.player.play()
+                                                        if (CastStartDecision
+                                                                .resumePhoneOnFailure(
+                                                                    wasPlaying,
+                                                                )
+                                                        ) {
+                                                            refs.player
+                                                                .play()
+                                                        }
                                                         if (relay != null &&
                                                             credential
                                                         ) {
@@ -1321,21 +1355,47 @@ fun startDlnaCast(refs: PlayerRefs, device: Dlna.Device) {
                                                 // player is ready
                                                 // used to send 0 and
                                                 // restart the title).
-                                                val startPos = maxOf(
-                                                    refs.player.currentPosition
-                                                        .coerceAtLeast(0L),
-                                                    refs.positionMs,
-                                                    if (
-                                                        DlnaRelay
-                                                            .castTitle ==
-                                                            refs.request.title
-                                                    ) {
-                                                        DlnaRelay
-                                                            .lastPositionMs
-                                                    } else 0L,
-                                                ).takeIf { it > 0L }
-                                                    ?: refs.request
-                                                        .resumePositionMs
+                                                val startPos =
+                                                    CastStartDecision
+                                                        .startPositionMs(
+                                                            tvPositionMs =
+                                                                if (
+                                                                    DlnaRelay
+                                                                        .castTitle ==
+                                                                        refs.request
+                                                                            .title
+                                                                ) {
+                                                                    DlnaRelay
+                                                                        .lastPositionMs
+                                                                } else {
+                                                                    null
+                                                                },
+                                                            playerReady =
+                                                                refs.player
+                                                                    .playbackState ==
+                                                                    androidx
+                                                                        .media3
+                                                                        .common
+                                                                        .Player
+                                                                        .STATE_READY ||
+                                                                    refs.player
+                                                                        .playbackState ==
+                                                                    androidx
+                                                                        .media3
+                                                                        .common
+                                                                        .Player
+                                                                        .STATE_BUFFERING,
+                                                            playerPositionMs =
+                                                                refs.player
+                                                                    .currentPosition,
+                                                            uiPositionMs =
+                                                                refs.positionMs,
+                                                            resumePositionMs =
+                                                                refs.request
+                                                                    .resumePositionMs,
+                                                        )
+                                                val wasPlaying =
+                                                    refs.player.isPlaying
                                                 val castClaim =
                                                     refs.claimCast(
                                                         CastOwnership
@@ -1533,7 +1593,14 @@ fun startDlnaCast(refs: PlayerRefs, device: Dlna.Device) {
                                                                 startPos,
                                                             )
                                                         }
-                                                        refs.player.play()
+                                                        if (CastStartDecision
+                                                                .resumePhoneOnFailure(
+                                                                    wasPlaying,
+                                                                )
+                                                        ) {
+                                                            refs.player
+                                                                .play()
+                                                        }
                                                     }
                                                     refs.dlnaBusy = false
                                                 }

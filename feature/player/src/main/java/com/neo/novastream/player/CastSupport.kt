@@ -23,6 +23,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionProvider
 import com.google.android.gms.common.images.WebImage
+import com.neo.novastream.data.CredentialUrls
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -413,6 +414,22 @@ object CastCredentialGuard {
                 scheme, authority, segments, pathAndQuery,
             )
         }
+        // Batch2 cast safety: bare Xtream /USER/PASS/id.ts
+        // (no type segment) is credential-bearing too — the
+        // shared detector in CredentialUrls is the one place
+        // that shape is defined, so this guard cannot drift
+        // from the sync/backup guards again.
+        if (CredentialUrls.hasCredentials(trimmed)) return true
+        // Bare art form /USER/PASS/123.jpg as a poster/subtitle
+        // aux URL: same login, image extension. Cast-context
+        // fail-closed (dropping a poster beats leaking it).
+        if (segments.size == 3) {
+            val stem = segments[2]
+                .substringBeforeLast('.', segments[2])
+            if (stem.isNotEmpty() && stem.all { it.isDigit() }) {
+                return true
+            }
+        }
         // Xtream shape anywhere: type/USER/PASS/file.
         for (i in segments.indices) {
             if (segments[i].lowercase() in xtreamTypes &&
@@ -492,6 +509,45 @@ object CastCredentialGuard {
     const val RELAY_NOTE: String =
         "Plays through your phone so your server login never " +
             "reaches the TV. Keep Streamora open while casting."
+}
+
+/**
+ * Cast start / failure decisions (batch2 cast safety). Pure,
+ * unit-tested.
+ *
+ * Start position: the old code took maxOf(player position,
+ * UI position) — the FURTHEST spot ever shown. After seeking
+ * back on the phone, casting jumped forward to the stale
+ * furthest position instead of the spot on screen. The
+ * player's actual position is the truth whenever the player
+ * is ready/buffering (seek-back included, even 0); the UI
+ * position and saved resume point are only fallbacks for
+ * casting before the player is ready. When the same title
+ * is already casting to the TV, the TV's live position
+ * outranks the stopped phone player.
+ *
+ * Failure: the old code called play() unconditionally, so a
+ * title the user had paused started playing on the phone
+ * when the cast failed. Resume only if it was playing.
+ */
+object CastStartDecision {
+
+    fun startPositionMs(
+        tvPositionMs: Long?,
+        playerReady: Boolean,
+        playerPositionMs: Long,
+        uiPositionMs: Long,
+        resumePositionMs: Long,
+    ): Long = when {
+        tvPositionMs != null && tvPositionMs > 0L ->
+            tvPositionMs
+        playerReady -> playerPositionMs.coerceAtLeast(0L)
+        uiPositionMs > 0L -> uiPositionMs
+        else -> resumePositionMs.coerceAtLeast(0L)
+    }
+
+    fun resumePhoneOnFailure(wasPlaying: Boolean): Boolean =
+        wasPlaying
 }
 
 object CastSupport {

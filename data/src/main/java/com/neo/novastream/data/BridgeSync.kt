@@ -259,6 +259,28 @@ object BridgeSync {
         ) {
             return ""
         }
+        // Batch2 cast safety: bare Xtream /USER/PASS/id.ext
+        // (no type segment) slipped past the typed-shape check
+        // above and could persist the login as synced artwork.
+        // Delegate to the one credential detector, and also
+        // drop the bare art form /USER/PASS/123.jpg (numeric
+        // id, image extension) in this sync-only context.
+        // Query/fragment are stripped from the output below,
+        // so only path credentials force a drop here.
+        if (CredentialUrls.hasCredentials(
+                value.trim().substringBefore('?')
+                    .substringBefore('#'),
+            )
+        ) {
+            return ""
+        }
+        if (segments.size == 3) {
+            val stem = segments[2]
+                .substringBeforeLast('.', segments[2])
+            if (stem.isNotEmpty() && stem.all { it.isDigit() }) {
+                return ""
+            }
+        }
         return runCatching {
             URI(scheme, null, uri.host, uri.port, path, null, null).toString()
         }.getOrDefault("")

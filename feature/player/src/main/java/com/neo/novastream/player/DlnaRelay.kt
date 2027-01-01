@@ -678,36 +678,89 @@ object DlnaRelay {
         Thread(runnable, "dlna-relay").apply { isDaemon = true }
     }
 
-    /** Audit2 #24: TV upstream calls tracked as a set — a new
-     *  TV request must not cancel the stream already playing.
-     *  Capped; oldest cancelled only beyond the cap. Clip
-     *  probes use their own slot and never touch TV streams. */
-    private val activeCalls =
-        java.util.Collections.newSetFromMap(
-            java.util.concurrent.ConcurrentHashMap<Call, Boolean>(),
-        )
-    private val activeCallOrder =
-        java.util.concurrent.ConcurrentLinkedQueue<Call>()
+    /**
+     * Upstream-call registry (batch2 cast safety). Pure logic,
+     * unit-tested with fakes. Two rules fix the old set+queue:
+     *
+     *  - Completed calls are unregistered by their owner
+     *    (finally at every execute site). The old registry
+     *    never unregistered, so after four TV requests in a
+     *    session every new request cancelled the oldest
+     *    tracked call — which could be the stream currently
+     *    playing on the TV.
+     *  - Eviction beyond [cap] only ever cancels the oldest
+     *    AUX call (HEAD probe); a protected STREAM call (the
+     *    playing movie/live/clip/segment fetch) is never
+     *    evicted. If everything tracked is a stream, the
+     *    registry briefly exceeds the cap instead — the
+     *    bounded relay executor (16 handlers) is the hard
+     *    bound on concurrent calls.
+     */
+    class RelayCallRegistry<T>(
+        private val cap: Int,
+        private val cancel: (T) -> Unit,
+    ) {
+        private val entries = LinkedHashMap<T, Boolean>()
+
+        val size: Int get() = synchronized(entries) {
+            entries.size
+        }
+
+        operator fun contains(item: T): Boolean =
+            synchronized(entries) { item in entries }
+
+        fun register(item: T, protectedStream: Boolean) {
+            val evicted = mutableListOf<T>()
+            synchronized(entries) {
+                entries[item] = protectedStream
+                while (entries.size > cap) {
+                    val victim = entries.entries.firstOrNull {
+                        !it.value && it.key !== item
+                    }?.key ?: break
+                    entries.remove(victim)
+                    evicted.add(victim)
+                }
+            }
+            evicted.forEach { runCatching { cancel(it) } }
+        }
+
+        fun unregister(item: T) {
+            synchronized(entries) { entries.remove(item) }
+        }
+
+        fun cancelAll() {
+            val all = synchronized(entries) {
+                entries.keys.toList().also { entries.clear() }
+            }
+            all.forEach { runCatching { cancel(it) } }
+        }
+    }
+
+    /** Audit2 #24: TV upstream calls tracked — a new TV
+     *  request must not cancel the stream already playing.
+     *  Clip probes use their own slot and never touch TV
+     *  streams. */
+    private val activeCalls = RelayCallRegistry<Call>(cap = 4) {
+        it.cancel()
+    }
     private val probeCall = AtomicReference<Call?>(null)
 
-    private fun registerActive(call: Call) {
-        activeCalls.add(call)
-        activeCallOrder.add(call)
-        while (activeCalls.size > 4) {
-            val oldest = activeCallOrder.poll() ?: break
-            if (activeCalls.remove(oldest) && oldest !== call) {
-                runCatching { oldest.cancel() }
-            }
-        }
+    private fun registerActive(
+        call: Call,
+        protectedStream: Boolean = true,
+    ) {
+        activeCalls.register(call, protectedStream)
+    }
+
+    private fun unregisterActive(call: Call) {
+        activeCalls.unregister(call)
     }
 
     private fun cancelAllActive() {
         probeCall.getAndSet(null)?.let {
             runCatching { it.cancel() }
         }
-        activeCalls.forEach { runCatching { it.cancel() } }
-        activeCalls.clear()
-        activeCallOrder.clear()
+        activeCalls.cancelAll()
     }
 
     /**
@@ -751,9 +804,14 @@ object DlnaRelay {
         val response: okhttp3.Response,
         val prefix: ByteArray,
         val atMs: Long,
+        val call: Call,
     ) : java.io.Closeable {
         override fun close() {
             runCatching { response.close() }
+            // Batch2: completed/discarded calls leave the
+            // registry, so they can never be "evicted" later
+            // at the playing stream's expense.
+            unregisterActive(call)
         }
     }
 
@@ -776,8 +834,9 @@ object DlnaRelay {
         discardWarmedLive()
         repeat(LIVE_WARM_TRIES) { attempt ->
             if (warmed) return@repeat
+            val call = liveUpstreamCall(up)
             val response = runCatching {
-                liveUpstreamCall(up).execute()
+                call.execute()
             }.getOrNull()
             val body = response?.body
             if (response != null && response.isSuccessful &&
@@ -805,7 +864,7 @@ object DlnaRelay {
                     warmedLiveStore.store(
                         WarmedLive(
                             response, prefix,
-                            System.currentTimeMillis(),
+                            System.currentTimeMillis(), call,
                         ),
                     )
                     log(
@@ -816,6 +875,7 @@ object DlnaRelay {
                     warmed = true
                 } else {
                     runCatching { response.close() }
+                    unregisterActive(call)
                 }
             } else {
                 log(
@@ -823,6 +883,7 @@ object DlnaRelay {
                         "answered ${response?.code ?: "no reply"}",
                 )
                 runCatching { response?.close() }
+                unregisterActive(call)
             }
             if (!warmed && attempt < LIVE_WARM_TRIES - 1) {
                 Thread.sleep(LIVE_WARM_RETRY_MS)
@@ -1700,23 +1761,27 @@ object DlnaRelay {
             }
             val call = relayClient.newCall(requestBuilder.build())
             registerActive(call)
-            val response = try {
-                call.execute()
-            } catch (e: Exception) {
-                log("Clip fetch failed: ${e.javaClass.simpleName}")
-                return false
-            }
-            response.use { resp ->
-                val body = resp.body
-                if (!resp.isSuccessful || body == null) {
-                    log("Clip fetch answered ${resp.code}")
+            try {
+                val response = try {
+                    call.execute()
+                } catch (e: Exception) {
+                    log("Clip fetch failed: ${e.javaClass.simpleName}")
                     return false
                 }
-                val skip = if (resp.code == 206) 0L else upstreamStart
-                if (skip > 0L) log("Server ignored Range; slicing clip")
-                served += copyStream(
-                    body.byteStream(), output, skip, pieceLength,
-                )
+                response.use { resp ->
+                    val body = resp.body
+                    if (!resp.isSuccessful || body == null) {
+                        log("Clip fetch answered ${resp.code}")
+                        return false
+                    }
+                    val skip = if (resp.code == 206) 0L else upstreamStart
+                    if (skip > 0L) log("Server ignored Range; slicing clip")
+                    served += copyStream(
+                        body.byteStream(), output, skip, pieceLength,
+                    )
+                }
+            } finally {
+                unregisterActive(call)
             }
         }
         bytesServed.addAndGet(served)
@@ -1769,6 +1834,7 @@ object DlnaRelay {
     ) {
         val total = Dlna.LIVE_DLNA_LENGTH
         val start = liveRangeStart(rangeHeader)
+        try {
         warmed.response.use { resp ->
             val length = total - start
             val ranged = rangeHeader != null
@@ -1796,17 +1862,21 @@ object DlnaRelay {
             output.flush()
             log("Sent live ${humanBytes(served)} to TV (warmed)")
         }
+        } finally {
+            unregisterActive(warmed.call)
+        }
     }
 
     /** Cold fetch with transparent retry (max-1 slot freeing). */
     private fun fetchLiveWithRetry(
         up: Upstream,
-    ): okhttp3.Response? {
-        var response: okhttp3.Response? = null
+    ): Pair<okhttp3.Response, Call>? {
+        var fetched: Pair<okhttp3.Response, Call>? = null
         repeat(LIVE_WARM_TRIES) { attempt ->
-            if (response != null) return@repeat
+            if (fetched != null) return@repeat
+            val call = liveUpstreamCall(up)
             val candidate = runCatching {
-                liveUpstreamCall(up).execute()
+                call.execute()
             }.onFailure { e ->
                 log(
                     "Live server fetch failed: " +
@@ -1815,19 +1885,20 @@ object DlnaRelay {
                 )
             }.getOrNull()
             if (candidate != null && candidate.isSuccessful) {
-                response = candidate
+                fetched = candidate to call
             } else {
                 log(
                     "Live fetch attempt ${attempt + 1} " +
                         "answered ${candidate?.code ?: "no reply"}",
                 )
                 runCatching { candidate?.close() }
+                unregisterActive(call)
                 if (attempt < LIVE_WARM_TRIES - 1) {
                     Thread.sleep(LIVE_WARM_RETRY_MS)
                 }
             }
         }
-        return response
+        return fetched
     }
 
     private fun serveLive(
@@ -1858,11 +1929,12 @@ object DlnaRelay {
         // Stale claim: we own it, close it before cold fetch
         // (its socket still holds the max-1 slot).
         claimed?.let { runCatching { it.close() } }
-        val response = fetchLiveWithRetry(up)
-        if (response == null) {
+        val fetched = fetchLiveWithRetry(up)
+        if (fetched == null) {
             writeSimple(output, 502, "Bad Gateway")
         }
-        response?.use { resp ->
+        try {
+        fetched?.first?.use { resp ->
             val body = resp.body
             val upstreamType =
                 body?.contentType()?.toString().orEmpty()
@@ -1895,6 +1967,9 @@ object DlnaRelay {
                 output.flush()
                 log("Sent live ${humanBytes(served)} to TV")
             }
+        }
+        } finally {
+            fetched?.second?.let { unregisterActive(it) }
         }
         }
         return keepAlive
@@ -1946,7 +2021,10 @@ object DlnaRelay {
                 requestBuilder.header("Range", rangeHeader)
         }
         val call = relayClient.newCall(requestBuilder.build())
-        registerActive(call)
+        // HEAD probes are aux (evictable); a GET is the stream
+        // the TV is playing and is never evicted (batch2).
+        registerActive(call, protectedStream = !isHead)
+        try {
         val response = try {
             call.execute()
         } catch (e: Exception) {
@@ -2096,6 +2174,9 @@ object DlnaRelay {
             log("Sent ${humanBytes(served)} to TV")
             // Truncated body: keep-alive would corrupt next reply.
             return serveLength < 0L || served >= serveLength
+        }
+        } finally {
+            unregisterActive(call)
         }
     }
 

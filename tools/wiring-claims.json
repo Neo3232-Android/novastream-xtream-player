@@ -1,0 +1,74 @@
+{
+ "claims": [
+  {
+   "id": "batch1-dedupe-remakes",
+   "user_action": "Open See All",
+   "screen_path": "Home > See All grid",
+   "code_entry": "CatalogQuery.dedupeSeeAll",
+   "data_source": "Home row items",
+   "visible_result": "Rings once, Dune remakes both",
+   "failure_result": "duplicate or missing remake card",
+   "behaviour_test": "seeAllKeepsRemakesWithDifferentEvidence"
+  },
+  {
+   "id": "batch1-seed-exclusion",
+   "user_action": "Open Home",
+   "screen_path": "Home recommendations/person/franchise rows + persisted snapshot",
+   "code_entry": "Discovery.homeDiscovery",
+   "data_source": "taste seeds + catalog pool",
+   "visible_result": "seed title absent from Because rows",
+   "failure_result": "Rings inside Because-you-liked Rings",
+   "behaviour_test": "homeDiscoveryExcludesSeedProviderCopies"
+  },
+  {
+   "id": "batch1-featured-pause",
+   "user_action": "Open See All, wait 8s, close",
+   "screen_path": "Home Featured behind See All",
+   "code_entry": "HeroCarousel",
+   "data_source": "featuredActive && seeAll==null",
+   "visible_result": "Featured same title on return, no advance behind",
+   "failure_result": "Featured changed / See All jank",
+   "behaviour_test": "visibleTitleKeyKeepsRealWords"
+  },
+  {
+   "id": "batch2-bare-xtream-cast-guard",
+   "user_action": "Cast a bare /USER/PASS/id.ts stream to Chromecast",
+   "screen_path": "Player > Cast dialog > Chromecast device",
+   "code_entry": "CastCredentialGuard.isCredentialBearing",
+   "data_source": "activePlaybackUrl",
+   "visible_result": "relay route, or Send-anyway consent warning when no relay; login never sent direct silently",
+   "failure_result": "bare credential URL sent direct to TV without warning",
+   "behaviour_test": "castGuardRoutesBareXtreamThroughRelayOrConsent"
+  },
+  {
+   "id": "batch2-bare-xtream-sync-artwork",
+   "user_action": "Sync/backup a title whose icon is a bare credential URL",
+   "screen_path": "Settings > Sync / backup export",
+   "code_entry": "BridgeSync.sanitizeArtUrl",
+   "data_source": "row.icon / exported URL",
+   "visible_result": "credential artwork dropped from sync record; exported URL masked /***/***/id.ts",
+   "failure_result": "server login persisted in synced artwork or backup",
+   "behaviour_test": "bridgeSyncArtworkRejectsBareXtream"
+  },
+  {
+   "id": "batch2-dlna-relay-registry",
+   "user_action": "Cast to DLNA TV, TV makes many requests (probe/stream/seek)",
+   "screen_path": "Player > Cast dialog > DLNA TV playing",
+   "code_entry": "DlnaRelay.registerActive",
+   "data_source": "TV upstream calls",
+   "visible_result": "playing stream never cancelled by later TV requests; completed calls leave registry",
+   "failure_result": "TV stream dies after ~4 requests when oldest tracked call is cancelled",
+   "behaviour_test": "relayRegistryNeverEvictsPlayingStream"
+  },
+  {
+   "id": "batch2-cast-start-position-paused",
+   "user_action": "Seek back, pause, then cast; cast fails",
+   "screen_path": "Player > seek/pause > Cast dialog > device",
+   "code_entry": "CastStartDecision.startPositionMs",
+   "data_source": "player.currentPosition/playbackState/isPlaying",
+   "visible_result": "TV starts at actual seeked-back spot; failed cast leaves paused title paused on phone",
+   "failure_result": "TV jumps to stale furthest spot; paused title starts playing after failed cast",
+   "behaviour_test": "castStartUsesActualPositionNotStaleFurthest"
+  }
+ ]
+}
