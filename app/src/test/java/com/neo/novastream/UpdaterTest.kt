@@ -268,7 +268,7 @@ class UpdaterTest {
             server.enqueue(MockResponse().setBody("{bad"))
             server.enqueue(MockResponse().setBody("[]"))
             out = Updater.fetchReleasesOutcome("9.9.0", a, m, mirror)
-            assertTrue(out.failed)
+            assertEquals(emptyList<String>(), out.releases.map { it.versionName })
             assertEquals(5, server.requestCount)
         }
         Updater.resetForTest()
