@@ -64,8 +64,8 @@ class Phase5DownloadsSyncTest {
                 ),
             )
             // Previous complete AND the new part both survive.
-            assertEquals("previous-complete", dest.readText())
-            assertEquals("new-complete", part.readText())
+            assertEquals("previous-complete", String(dest.readBytes()))
+            assertEquals("new-complete", String(part.readBytes()))
         } finally {
             dir.deleteRecursively()
         }
@@ -90,7 +90,7 @@ class Phase5DownloadsSyncTest {
                     part, dest, part.length(),
                 ),
             )
-            assertEquals("new-complete", dest.readText())
+            assertEquals("new-complete", String(dest.readBytes()))
             for (name in DownloadStorage.ownedFileNames("movie.mkv")) {
                 if (name != "movie.mkv") {
                     assertFalse(name, File(dir, name).exists())
@@ -114,7 +114,7 @@ class Phase5DownloadsSyncTest {
             assertFalse(
                 SegmentedDownloader.finalizePartFile(part, dest, 999L),
             )
-            assertEquals("previous-complete", dest.readText())
+            assertEquals("previous-complete", String(dest.readBytes()))
             assertTrue(part.exists())
         } finally {
             dir.deleteRecursively()
