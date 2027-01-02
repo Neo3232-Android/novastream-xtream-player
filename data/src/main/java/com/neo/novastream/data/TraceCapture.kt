@@ -3,6 +3,9 @@ package com.neo.novastream.data
 import android.content.Context
 import java.io.File
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -20,6 +23,35 @@ import kotlinx.coroutines.flow.StateFlow
  * The newest finished trace is kept on the phone so it can
  * be shared after returning to Settings (or after a reopen).
  */
+/**
+ * Device-local timestamp for shareable reports
+ * (Mohammed 2027-01-02): trace/diagnostics "Generated"
+ * must read in the phone's own timezone with the zone
+ * name + offset (Egypt: Africa/Cairo GMT+02:00; another
+ * country: that device's zone), never bare UTC.
+ */
+object LocalTimestamp {
+    private val formatter: DateTimeFormatter =
+        DateTimeFormatter.ofPattern(
+            "yyyy-MM-dd HH:mm:ss.SSS", Locale.US,
+        )
+
+    fun format(
+        epochMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        val zoned = Instant.ofEpochMilli(epochMs).atZone(zone)
+        val offset = zoned.offset
+        val sign = if (offset.totalSeconds < 0) "-" else "+"
+        val abs = kotlin.math.abs(offset.totalSeconds)
+        val offsetText = "GMT%s%02d:%02d".format(
+            Locale.US, sign, abs / 3600, (abs % 3600) / 60,
+        )
+        return "${formatter.format(zoned)} ${zone.id} " +
+            "($offsetText)"
+    }
+}
+
 object TraceCapture {
 
     data class State(
@@ -326,7 +358,7 @@ object TraceCapture {
         generatedAtMs: Long,
     ): String = buildString {
         appendLine(HEADER)
-        appendLine("Generated: ${Instant.ofEpochMilli(generatedAtMs)}")
+        appendLine("Generated: ${LocalTimestamp.format(generatedAtMs)}")
         appendLine("Device/app: ${Diagnostics.safeMetadata(metadata)}")
         appendLine(
             "Planned: ${plannedMs / 1000}s " +

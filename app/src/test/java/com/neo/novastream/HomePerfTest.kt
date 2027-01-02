@@ -265,4 +265,73 @@ class HomePerfTest {
         )
     }
 
+    @Test
+    fun trace409KeepHomeComposedAcrossSections() {
+        // Trace v1.2.409: Home entry hit twice on return
+        // from Settings because the tab switch disposed
+        // Home. Plain section switches keep it composed
+        // (hidden alpha-0 layer); actor/detail/overlay
+        // still dispose it; glow clock only while
+        // Featured is the visible surface.
+        assertTrue(
+            TraceHomePerf.keepHomeComposed(
+                hasActor = false,
+                hasDetail = false,
+                hasOverlay = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.keepHomeComposed(
+                hasActor = true,
+                hasDetail = false,
+                hasOverlay = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.keepHomeComposed(
+                hasActor = false,
+                hasDetail = true,
+                hasOverlay = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.keepHomeComposed(
+                hasActor = false,
+                hasDetail = false,
+                hasOverlay = true,
+            ),
+        )
+        assertTrue(
+            TraceHomePerf.homeVisible(
+                sectionName = "HOME",
+                hasActor = false,
+                hasDetail = false,
+                hasOverlay = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.homeVisible(
+                sectionName = "SETTINGS",
+                hasActor = false,
+                hasDetail = false,
+                hasOverlay = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.homeVisible(
+                sectionName = "HOME",
+                hasActor = false,
+                hasDetail = true,
+                hasOverlay = false,
+            ),
+        )
+        assertTrue(TraceHomePerf.glowClockRuns(true))
+        assertEquals(false, TraceHomePerf.glowClockRuns(false))
+    }
+
 }

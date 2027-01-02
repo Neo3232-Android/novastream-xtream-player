@@ -673,7 +673,13 @@ fun HomeScreen(
     val homePrefetchKey = remember(homePrefetchTier) {
         homePrefetchTier.joinToString(",") { "${it.type}_${it.id}" }
     }
-    LaunchedEffect(homePrefetchKey, state.activeProfileId) {
+    LaunchedEffect(
+        homePrefetchKey, state.activeProfileId, featuredActive,
+    ) {
+        // Trace v1.2.409: Home stays composed under other
+        // sections; its art tier must not enqueue while
+        // hidden (featuredActive = Home is visible).
+        if (!featuredActive) return@LaunchedEffect
         if (homePrefetchTier.isEmpty()) return@LaunchedEffect
         if (!vm.gateAllowed(
                 com.neo.novastream.data.GateAction.PREFETCH,

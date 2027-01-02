@@ -77,6 +77,15 @@ object EffectSprings {
 internal object SharedEffectClock {
     var timeSeconds by mutableFloatStateOf(0f)
     val driverActive = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Trace v1.2.409: false while Featured is not the
+     * visible surface (Home kept composed under another
+     * section, See All/detail covering it). The driver
+     * pauses instead of invalidating hidden glow draw;
+     * phase resumes without a jump on return.
+     */
+    @Volatile var visible: Boolean = true
 }
 
 /**
@@ -169,6 +178,11 @@ internal fun rememberEffectAnimation(
                             // fling frames. Swipe lean is
                             // draw-phase and still updates;
                             // phase resumes without a jump.
+                            if (!SharedEffectClock.visible) {
+                                startNanos = -1L
+                                kotlinx.coroutines.delay(250)
+                                continue
+                            }
                             if (com.neo.novastream.ui
                                     .ScrollGate.scrolling
                             ) {

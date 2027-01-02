@@ -2,7 +2,9 @@ package com.neo.novastream
 
 import com.neo.novastream.data.Diagnostics
 import com.neo.novastream.data.PerformanceEngine
+import com.neo.novastream.data.LocalTimestamp
 import com.neo.novastream.data.TraceCapture
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -124,5 +126,28 @@ class TraceCaptureTest {
         assertEquals(report, TraceCapture.stop())
         TraceCapture.clear()
         assertFalse(TraceCapture.state.value.hasReport)
+    }
+
+    @Test
+    fun localTimestampUsesDeviceZoneWithNameAndOffset() {
+        // 2027-01-02T14:35:13.072Z is 16:35 in Egypt.
+        val epochMs = java.time.Instant
+            .parse("2027-01-02T14:35:13.072Z")
+            .toEpochMilli()
+        assertEquals(
+            "2027-01-02 16:35:13.072 Africa/Cairo " +
+                "(GMT+02:00)",
+            LocalTimestamp.format(
+                epochMs, ZoneId.of("Africa/Cairo"),
+            ),
+        )
+        // Another country: that device's own zone.
+        assertEquals(
+            "2027-01-02 09:35:13.072 America/New_York " +
+                "(GMT-05:00)",
+            LocalTimestamp.format(
+                epochMs, ZoneId.of("America/New_York"),
+            ),
+        )
     }
 }

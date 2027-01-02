@@ -1140,7 +1140,7 @@ object MediumLater {
         nowMs: Long,
     ): String = buildString {
         appendLine("Streamora diagnostics")
-        appendLine("Generated: ${java.util.Date(nowMs)}")
+        appendLine("Generated: ${LocalTimestamp.format(nowMs)}")
         appendLine("App version: $appVersion")
         appendLine("Android SDK: $androidSdk")
         appendLine("Device: $deviceModel")
@@ -1153,7 +1153,7 @@ object MediumLater {
         )
         appendLine(
             "Catalog fetched: " + if (catalogFetchedAtMs > 0) {
-                java.util.Date(catalogFetchedAtMs).toString()
+                LocalTimestamp.format(catalogFetchedAtMs)
             } else "never"
         )
         appendLine("Catalog cache: ${cacheBytes / 1024} KB")

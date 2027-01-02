@@ -387,7 +387,7 @@ object Diagnostics {
     ): String = buildString {
         appendLine(CRASH_HEADER)
         appendLine("App version: ${safeMetadata(appVersion)}")
-        appendLine("Crash time: ${Instant.ofEpochMilli(atMs)}")
+        appendLine("Crash time: ${LocalTimestamp.format(atMs)}")
         appendLine("Phone: ${safeMetadata(deviceModel)}")
         appendLine("Android: ${safeMetadata(androidVersion)}")
         appendLine("Thread: ${safeMetadata(threadName).take(120)}")

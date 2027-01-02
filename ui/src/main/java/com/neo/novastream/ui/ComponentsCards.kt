@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -690,18 +691,25 @@ fun ItemGridCard(
                         if (panelBelowPoster &&
                             panelColors != null
                         ) {
-                            Modifier.drawBehind {
-                                drawRect(
-                                    brush = Brush
-                                        .verticalGradient(
-                                            panelColors,
-                                            startY =
-                                                cardPanelGradientStartY(
-                                                    size.width,
-                                                ),
-                                            endY = size.height,
-                                        ),
-                                )
+                            // Trace v1.2.409 steady issue
+                            // avg 5ms: the panel gradient
+                            // brush was rebuilt on EVERY
+                            // card redraw. drawWithCache
+                            // builds it once per size;
+                            // same gradient, same pixels.
+                            Modifier.drawWithCache {
+                                val brush = Brush
+                                    .verticalGradient(
+                                        panelColors,
+                                        startY =
+                                            cardPanelGradientStartY(
+                                                size.width,
+                                            ),
+                                        endY = size.height,
+                                    )
+                                onDrawBehind {
+                                    drawRect(brush = brush)
+                                }
                             }
                         } else {
                             Modifier

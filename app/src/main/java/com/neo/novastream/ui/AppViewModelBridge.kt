@@ -446,7 +446,7 @@ internal suspend fun AppViewModel.diagnosticsReportPreview():
     val updaterLines = listOf(
         "Installed version: ${installedVersion().ifBlank { "unknown" }}",
         "Last update check: " + if (lastCheckMs > 0L) {
-            java.util.Date(lastCheckMs).toString()
+            com.neo.novastream.data.LocalTimestamp.format(lastCheckMs)
         } else {
             "never"
         },

@@ -1109,6 +1109,35 @@ object TraceHomePerf {
         entryFramesElapsed: Int,
         atTop: Boolean,
     ): Boolean = !atTop || entryFramesElapsed >= 2
+
+    /**
+     * Trace v1.2.409: entry still hit twice (81+86ms,
+     * then 90+90ms draw/unknown pairs) because a tab
+     * switch disposed Home and return re-recorded it
+     * + recreated Featured glow shaders. Home stays
+     * composed across plain section switches (alpha-0
+     * layer, input/semantics/focus blocked, Featured
+     * inactive); actor/detail/overlay still dispose
+     * it. Return flips layer alpha only.
+     */
+    fun keepHomeComposed(
+        hasActor: Boolean,
+        hasDetail: Boolean,
+        hasOverlay: Boolean,
+    ): Boolean = !hasActor && !hasDetail && !hasOverlay
+
+    fun homeVisible(
+        sectionName: String,
+        hasActor: Boolean,
+        hasDetail: Boolean,
+        hasOverlay: Boolean,
+    ): Boolean = keepHomeComposed(
+        hasActor, hasDetail, hasOverlay,
+    ) && sectionName == "HOME"
+
+    /** Glow clock runs only while Featured is visible. */
+    fun glowClockRuns(featuredActive: Boolean): Boolean =
+        featuredActive
 }
 
 @Composable
@@ -1128,6 +1157,21 @@ fun HeroCarousel(
     cardStyle: FeaturedCardStyle = FeaturedCardStyle.CLASSIC,
 ) {
     val classic = cardStyle == FeaturedCardStyle.CLASSIC
+    // Trace v1.2.409: Home stays composed while another
+    // section shows; the shared glow clock must pause
+    // then (and under See All/detail) instead of
+    // invalidating hidden Featured draw at ~20Hz.
+    // B vivid glow itself is unchanged when visible.
+    androidx.compose.runtime.DisposableEffect(active) {
+        com.neo.novastream.ui.effects.SharedEffectClock
+            .visible = TraceHomePerf.glowClockRuns(active)
+        onDispose {
+            if (!active) {
+                com.neo.novastream.ui.effects
+                    .SharedEffectClock.visible = false
+            }
+        }
+    }
     // Ghost deferral (trace fix above): centre page first
     // frame, ghosts two frames later.
     var entryFrames by remember {
