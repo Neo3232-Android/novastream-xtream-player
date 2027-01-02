@@ -2947,6 +2947,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             ensureVisitBaseline(profileId, catalog)
         val hiddenKeys = hiddenKeysNow()
         _state.update { it.copy(catalog = catalog, catalogError = null) }
+        // Post-publish settle (v1.2.405): deferred herd waits
+        // out a fresh settle window from publish, not from
+        // whenever the refresh/loading screen went idle.
+        if (!partial) {
+            com.neo.novastream.data.BackgroundWorkGate
+                .noteCatalogPublished()
+        }
         derivedJob?.cancel()
         indexJob?.cancel()
         val hideAdult = adultHiddenNow()
@@ -3564,41 +3571,57 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (!partial) launch {
                 var effectiveSmart = smartCollections
                 suspend fun buildSmartIfNeeded() {
-                if (effectiveSmart.isEmpty()) {
-                    effectiveSmart = withContext(Dispatchers.Default) {
-                        SmartCollections.build(
-                            catalog, hideAdult, hiddenKeys,
-                            alreadyShown = SmartCollections.shownCounts(
-                                listOf(
-                                    home.recentlyAdded, home.topRated,
-                                    home.spotlightItems,
-                                )
-                            ),
-                        ).mapNotNull { row ->
-                            val items = if (tasteHiddenKeys.isEmpty()) {
-                                row.items
-                            } else {
-                                row.items.filter {
-                                    Taste.itemKey(it) !in tasteHiddenKeys
+                    if (effectiveSmart.isEmpty()) {
+                        effectiveSmart =
+                            com.neo.novastream.data.PerformanceEngine
+                                .withLease(
+                                    com.neo.novastream.data
+                                        .PerformanceEngine.Lane.CATALOG,
+                                    label = "smart-collections",
+                                ) {
+                                    withContext(Dispatchers.Default) { SmartCollections.build(
+                                            catalog, hideAdult,
+                                            hiddenKeys,
+                                            alreadyShown =
+                                                SmartCollections
+                                                    .shownCounts(
+                                                        listOf(
+                                                            home.recentlyAdded,
+                                                            home.topRated,
+                                                            home.spotlightItems,
+                                                        )
+                                                    ),
+                                        ).mapNotNull { row ->
+                                            val items =
+                                                if (tasteHiddenKeys
+                                                        .isEmpty()
+                                                ) {
+                                                    row.items
+                                                } else {
+                                                    row.items.filter {
+                                                        Taste.itemKey(it) !in
+                                                            tasteHiddenKeys
+                                                    }
+                                                }
+                                            if (items.isEmpty()) null
+                                            else SmartCollections
+                                                .Collection(
+                                                    row.title, items,
+                                                )
+                                        }
+                                    }
                                 }
+                        if (_state.value.catalog === catalog &&
+                            effectiveSmart.isNotEmpty()
+                        ) {
+                            _state.update {
+                                it.copy(
+                                    smartCollections = effectiveSmart,
+                                    smartCollectionsKey = key,
+                                )
                             }
-                            if (items.isEmpty()) null
-                            else SmartCollections.Collection(
-                                row.title, items,
-                            )
                         }
                     }
-                    if (_state.value.catalog === catalog &&
-                        effectiveSmart.isNotEmpty()
-                    ) {
-                        _state.update {
-                            it.copy(
-                                smartCollections = effectiveSmart,
-                                smartCollectionsKey = key,
-                            )
-                        }
-                    }
-                }
                 }
                 // Badge clearing is correctness, not warmth
                 // (v1.2.176): after a manual/auto refresh it must
@@ -3840,9 +3863,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
-                val versions = withContext(Dispatchers.Default) {
-                    Discovery.versionsByItemKey(catalog)
-                }
+                // Versions index is warmth, not badge
+                // correctness: defer behind idle + serialize
+                // on the CATALOG lease (v1.2.405 herd fix).
+                // Retained versions keep painting meanwhile.
+                awaitBackgroundIdle()
+                val versions =
+                    com.neo.novastream.data.PerformanceEngine
+                        .withLease(
+                            com.neo.novastream.data
+                                .PerformanceEngine.Lane.CATALOG,
+                            label = "versions-index",
+                        ) {
+                            withContext(Dispatchers.Default) { Discovery.versionsByItemKey(catalog) }
+                        }
                 if (_state.value.catalog === catalog) {
                     _state.update {
                         it.copy(versionsByItemKey = versions)
@@ -3857,18 +3891,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         mergedDiff.items + home.recentlyAdded +
                         home.topRated + home.spotlightItems +
                         effectiveSmart.flatMap { it.items }
-                    val plan = withContext(Dispatchers.Default) {
-                        RatingPrefetch.plan(
+                    val plan =
+                        com.neo.novastream.data.PerformanceEngine
+                            .withLease(
+                                com.neo.novastream.data
+                                    .PerformanceEngine.Lane.CATALOG,
+                                label = "rating-plan",
+                            ) {
+                                withContext(Dispatchers.Default) { RatingPrefetch.plan(
                             priority = priority,
                             vod = catalog.vod,
                             series = catalog.series,
-                            visible = {
-                                Visibility.isVisible(
-                                    it, hideAdult, hiddenKeys,
-                                )
-                            },
-                        )
-                    }
+                                        visible = {
+                                            Visibility.isVisible(
+                                                it, hideAdult,
+                                                hiddenKeys,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
                     if (_state.value.catalog === catalog) {
                         RatingPrefetch.enqueue(
                             plan,
@@ -3883,8 +3925,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // Data-saver gates as rating prefetch; the
                     // unified IdentityMetadata fetch fills
                     // both queues from one fetch per identity.
-                    val artPlan = withContext(Dispatchers.Default) {
-                        val wanted = HashSet<String>()
+                    val artPlan =
+                        com.neo.novastream.data.PerformanceEngine
+                            .withLease(
+                                com.neo.novastream.data
+                                    .PerformanceEngine.Lane.CATALOG,
+                                label = "art-plan",
+                            ) {
+                                withContext(Dispatchers.Default) { val wanted = HashSet<String>()
                         allContinue.filter {
                             it.profileId == profileId &&
                                 it.itemId.isNotBlank()
@@ -3904,13 +3952,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                                 "${it.type}_${it.id}" in wanted
                             }
                         }
-                        com.neo.novastream.data.ArtRecords.plan(
-                            priority = priority + saved,
-                            vod = catalog.vod,
-                            series = catalog.series,
-                            profileId = profileId,
-                        )
-                    }
+                                    com.neo.novastream.data.ArtRecords
+                                        .plan(
+                                            priority = priority + saved,
+                                            vod = catalog.vod,
+                                            series = catalog.series,
+                                            profileId = profileId,
+                                        )
+                                }
+                            }
                     if (_state.value.catalog === catalog) {
                         val legacy = legacyBackdropArt
                         legacyBackdropArt = emptyMap()
@@ -3988,21 +4038,44 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             // SQLite cast index instead of the in-memory people map:
             // chunked off-main build, only when the catalog changed.
             val profileId = _state.value.activeProfileId
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    if (!castDb.isBuiltFor(profileId, catalog.fetchedAt)) {
-                        castDb.build(profileId, catalog)
+            // Each index pass holds the CATALOG lease
+            // (v1.2.405): indexes serialize against smart/
+            // rating/art/versions passes instead of all
+            // landing parallel right after a refresh.
+            com.neo.novastream.data.PerformanceEngine.withLease(
+                com.neo.novastream.data.PerformanceEngine.Lane.CATALOG,
+                label = "cast-index",
+                watchdogMs = 180_000L,
+            ) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (!castDb.isBuiltFor(
+                                profileId, catalog.fetchedAt,
+                            )
+                        ) {
+                            castDb.build(profileId, catalog)
+                        }
                     }
                 }
             }
             awaitBackgroundIdle()
-            val title = withContext(Dispatchers.Default) {
-                CatalogQuery.buildTitleIndex(catalog)
-            }
+            val title =
+                com.neo.novastream.data.PerformanceEngine.withLease(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.CATALOG,
+                    label = "title-index",
+                ) {
+                    withContext(Dispatchers.Default) { CatalogQuery.buildTitleIndex(catalog) }
+                }
             awaitBackgroundIdle()
-            val search = withContext(Dispatchers.Default) {
-                CatalogQuery.buildSearchIndex(catalog)
-            }
+            val search =
+                com.neo.novastream.data.PerformanceEngine.withLease(
+                    com.neo.novastream.data.PerformanceEngine
+                        .Lane.CATALOG,
+                    label = "search-index",
+                ) {
+                    withContext(Dispatchers.Default) { CatalogQuery.buildSearchIndex(catalog) }
+                }
             if (_state.value.catalog !== catalog) return@launch
             searchIndex = search
             searchIndexCatalog = catalog
@@ -5070,8 +5143,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(catalogLoading = false, showLoadingScreen = false, catalogUpdating = false)
                     }
+                    // Settle runs from refresh EXIT (v1.2.405),
+                    // so the deferred herd cannot release into
+                    // the first scroll/tap after returning.
+                    com.neo.novastream.data.BackgroundWorkGate
+                        .noteCatalogPublished()
                     viewModelScope.launch(Dispatchers.IO) {
                         delay(2_000)
+                        // Encoding/writing the 60k-title cache
+                        // is warmth: wait for idle+settle so it
+                        // never competes with first scroll.
+                        com.neo.novastream.data.BackgroundWorkGate
+                            .awaitIdleStrict(staggerMs = 2_000L)
                         // Commit-time guard: cancel/delete/clear
                         // must not resurrect this cache afterwards.
                         runCatching {

@@ -1410,6 +1410,24 @@ suspend fun prefetchArtTier(
     chunk: Int = 3,
 ) {
     if (items.isEmpty()) return
+    // Single-flight (v1.2.405): never two warmth tiers in
+    // parallel after a refresh; deferred tier posters load
+    // visibly on entry through the normal path.
+    if (!UiData.bridge.tryBeginArtTier()) return
+    try {
+        prefetchArtTierLocked(context, tier, items, slot, chunk)
+    } finally {
+        UiData.bridge.endArtTier()
+    }
+}
+
+private suspend fun prefetchArtTierLocked(
+    context: android.content.Context,
+    tier: String,
+    items: List<StreamItem>,
+    slot: ArtSlot,
+    chunk: Int,
+) {
     val started = System.currentTimeMillis()
     var stats = ArtPrefetchStats()
     var processed = 0

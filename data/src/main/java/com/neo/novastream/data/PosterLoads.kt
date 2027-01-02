@@ -225,6 +225,20 @@ object BackgroundWorkGate {
         activityVersion.value += 1
     }
 
+    /**
+     * A full catalog just published / a foreground refresh just
+     * exited (v1.2.405): restart the settle window from NOW.
+     * The refresh screen is idle for seconds, so without this
+     * the settle gate was already satisfied at exit and every
+     * deferred post-publish pass released into Mohammed's
+     * first scroll/tap (GT 6 v1.2.404: slower right after
+     * refresh, art tiers ~0.9s each, frame p95 34ms).
+     */
+    fun noteCatalogPublished() {
+        lastScrollActivityMs.set(System.currentTimeMillis())
+        activityVersion.value += 1
+    }
+
     /** Pure policy for unit tests. */
     fun canRun(
         nowMs: Long,
@@ -424,6 +438,20 @@ object ArtPrefetch {
 
     fun tierShouldContinue(elapsedMs: Long, remaining: Int): Boolean =
         remaining > 0 && elapsedMs < TIER_BUDGET_MS
+
+    // Single-flight tiers (v1.2.405): browse-first VOD and
+    // SERIES tiers ran parallel ~0.9s each right after a
+    // catalog refresh (Mohammed GT 6 diagnostics). One tier
+    // at a time; a concurrent tier is deferred warmth and
+    // its posters load visibly on entry instead.
+    private val tierRunning = AtomicBoolean(false)
+
+    fun tryBeginTier(): Boolean =
+        tierRunning.compareAndSet(false, true)
+
+    fun endTier() {
+        tierRunning.set(false)
+    }
 
     private fun distinctNonLive(
         items: Sequence<StreamItem>,

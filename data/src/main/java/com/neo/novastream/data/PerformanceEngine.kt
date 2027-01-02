@@ -570,6 +570,56 @@ object PerformanceEngine {
         budgetAlreadyChecked = false,
     ).first
 
+    /**
+     * Run [block] holding a [lane] lease, waiting (signal-driven)
+     * for admission + a free slot instead of reject-fast.
+     * Post-refresh herd fix (v1.2.405, Mohammed GT 6 v1.2.404:
+     * felt slower right after catalog refresh): the deferred
+     * post-publish passes (indexes, smart rows, rating/art
+     * plans, versions) only awaited admission, then ran in
+     * parallel on Dispatchers.Default the moment the refresh
+     * critical section ended. CATALOG is max-1, so holding its
+     * lease serializes those heavy passes one at a time.
+     * Breaker-open waits out the cooldown (bounded recheck,
+     * whose expiry no event announces) rather than dropping
+     * must-run work. Cancellation propagates and is never a
+     * breaker failure.
+     */
+    suspend fun <T> withLease(
+        lane: Lane,
+        label: String = "",
+        watchdogMs: Long = lane.watchdogMs,
+        block: suspend () -> T,
+    ): T {
+        var lease: Lease? = null
+        while (lease == null) {
+            lease = tryAcquireLease(
+                lane, label = label, watchdogMs = watchdogMs,
+            )
+            if (lease == null) {
+                val breakerMs = state(lane).breakerOpenUntilMs -
+                    System.currentTimeMillis()
+                awaitAdmissionChange(
+                    timeoutMs = when {
+                        breakerMs > 0 -> breakerMs
+                        else -> 5_000L
+                    },
+                )
+            }
+        }
+        try {
+            val value = block()
+            lease.close(success = true)
+            return value
+        } catch (e: CancellationException) {
+            lease.closeCancelled()
+            throw e
+        } catch (e: Throwable) {
+            lease.close(success = false)
+            throw e
+        }
+    }
+
     private fun acquireLease(
         lane: Lane,
         ignoreScroll: Boolean,

@@ -148,6 +148,11 @@ interface UiDataBridge {
      */
     suspend fun awaitArtPrefetchAdmission() = Unit
 
+    /** Single-flight art tier (v1.2.405): false = another
+     *  tier is running, defer this warmth tier entirely. */
+    fun tryBeginArtTier(): Boolean = true
+    fun endArtTier() = Unit
+
     companion object {
         /** No-data bridge for previews/tests/pre-install. */
         val NONE: UiDataBridge = object : UiDataBridge {

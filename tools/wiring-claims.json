@@ -718,6 +718,65 @@
    "files": [
     "data/src/main/java/com/neo/novastream/data/WatchTogetherClient.kt"
    ]
+  },
+  {
+   "id": "post-refresh-herd-flatten",
+   "user_action": "Refresh catalog then immediately scroll/tap Home or Movies",
+   "screen_path": "Settings/Home > Catalog refresh > return to browsing",
+   "code_entry": "PerformanceEngine.withLease",
+   "data_source": "deferred post-publish catalog passes",
+   "visible_result": "heavy passes serialize on CATALOG lease, settle window runs from publish/refresh exit, first scroll not competing with parallel herd",
+   "failure_result": "parallel indexes/smart/rating/art/versions passes land in first scroll frames",
+   "behaviour_test": "withLeaseSerializesCatalogPasses",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.withLease",
+    "Lane.CATALOG"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "app/build.gradle.kts"
+   ]
+  },
+  {
+   "id": "post-publish-settle-and-art-single-flight",
+   "user_action": "Return from catalog refresh to browsing",
+   "screen_path": "Catalog refresh > Home/Movies/Series",
+   "code_entry": "BackgroundWorkGate.noteCatalogPublished",
+   "data_source": "scroll/poster settle gate and art prefetch tiers",
+   "visible_result": "background herd waits fresh settle window; only one art warmth tier runs at a time",
+   "failure_result": "refresh-screen idle satisfies settle and both browse art tiers run parallel into first scroll",
+   "behaviour_test": "postPublishSettleBlocksBackgroundUntilWindow",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "BackgroundWorkGate.noteCatalogPublished",
+    "BackgroundWorkGate.canRun"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PosterLoads.kt",
+    "core/src/main/java/com/neo/novastream/data/UiDataBridge.kt",
+    "data/src/main/java/com/neo/novastream/data/DataUiBridge.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt"
+   ]
+  },
+  {
+   "id": "catalog-prompt-bottom-right",
+   "user_action": "Catalog update prompt appears while browsing Home",
+   "screen_path": "Home/Movies/Series/Search browsing, never player",
+   "code_entry": "CatalogPromptPlacement.visible",
+   "data_source": "catalogRefreshPrompt state",
+   "visible_result": "same card bottom-right just above navigation panel, Featured/buttons uncovered, Later/Refresh now unchanged",
+   "failure_result": "popup centred over Featured buttons and rows",
+   "behaviour_test": "catalogPromptBottomRightAboveNavBrowsingOnly",
+   "test_file": "app/src/test/java/com/neo/novastream/CatalogPromptPlacementTest.kt",
+   "test_must_reference": [
+    "CatalogPromptPlacement.visible",
+    "Section.HOME"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/Screens.kt"
+   ]
   }
  ],
  "bypass_allowlist": [
@@ -779,13 +838,6 @@
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "effectiveSmart\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
    "line_pattern": "else\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
    "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
    "expiry": "2027-04-01",
@@ -808,13 +860,6 @@
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
    "line_pattern": "return\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "val\\ artPlan\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
    "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
    "expiry": "2027-04-01",
    "reviewed": true
@@ -877,35 +922,7 @@
   },
   {
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "val\\ plan\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
    "line_pattern": "val\\ rec\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "val\\ search\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "val\\ title\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
-   "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
-   "expiry": "2027-04-01",
-   "reviewed": true
-  },
-  {
-   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
-   "line_pattern": "val\\ versions\\ =\\ withContext\\(Dispatchers\\.Default\\)\\ \\{",
    "reason": "user-tapped: ViewModel user-action/catalog paths; background passes routed via awaitAdmission/admit (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
    "expiry": "2027-04-01",
    "reviewed": true
@@ -2713,6 +2730,55 @@
    "file": "ui/src/main/java/com/neo/novastream/ui/colour/ColourEngine.kt",
    "line_pattern": "solveScope\\.launch\\ \\{\\ persistPool\\(key,\\ palette\\)\\ \\}",
    "reason": "routed-lane: colour compute gated by COLOUR admission via DataUiBridge (line-scoped review 2027-01-02; re-review or route via PerformanceEngine by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ SmartCollections\\.build\\(",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ Discovery\\.versionsByItemKey\\(catalog\\)\\ \\}",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ RatingPrefetch\\.plan\\(",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ val\\ wanted\\ =\\ HashSet<String>\\(\\)",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ CatalogQuery\\.buildTitleIndex\\(catalog\\)\\ \\}",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "withContext\\(Dispatchers\\.Default\\)\\ \\{\\ CatalogQuery\\.buildSearchIndex\\(catalog\\)\\ \\}",
+   "reason": "routed-lane: post-publish pass holds PerformanceEngine CATALOG lease (v1.2.405 herd flatten; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+   "line_pattern": "\\.awaitIdleStrict\\(staggerMs\\ =\\ 2_000L\\)",
+   "reason": "routed-lane: catalog cache save waits idle+settle gate after refresh (v1.2.405; re-review by expiry)",
    "expiry": "2027-04-01",
    "reviewed": true
   }

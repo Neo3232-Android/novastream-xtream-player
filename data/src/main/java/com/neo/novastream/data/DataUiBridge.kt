@@ -207,4 +207,9 @@ object DataUiBridge : UiDataBridge {
         PerformanceEngine.awaitAdmission(
             PerformanceEngine.Lane.PREFETCH,
         )
+
+    override fun tryBeginArtTier(): Boolean =
+        ArtPrefetch.tryBeginTier()
+
+    override fun endArtTier() = ArtPrefetch.endTier()
 }

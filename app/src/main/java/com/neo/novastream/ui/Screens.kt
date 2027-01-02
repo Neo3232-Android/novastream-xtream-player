@@ -211,6 +211,34 @@ internal val ContinueScrimBrush = Brush.verticalGradient(
     listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
 )
 
+/** Catalog-refresh prompt placement/visibility (v1.2.405,
+ * Mohammed screenshot: popup centred over Featured/buttons).
+ * Bottom-right, just above the navigation panel; same card
+ * design/text/buttons. The content Box already sits above
+ * the Scaffold bottom bar, so a small bottom padding clears
+ * the nav panel without floating over Featured. */
+object CatalogPromptPlacement {
+    const val WIDTH_FRACTION = 0.82f
+    const val END_PADDING_DP = 16
+    const val BOTTOM_PADDING_DP = 12
+    const val WIDE_BOTTOM_PADDING_DP = 24
+
+    fun visible(
+        prompt: Boolean,
+        section: Section,
+        playing: Boolean,
+        detailOpen: Boolean,
+        actorOpen: Boolean,
+        overlayOpen: Boolean,
+        updating: Boolean,
+    ): Boolean = prompt && !playing && !detailOpen &&
+        !actorOpen && !overlayOpen && !updating &&
+        section in setOf(
+            Section.HOME, Section.VOD,
+            Section.SERIES, Section.SEARCH,
+        )
+}
+
 enum class Section(
     @androidx.annotation.StringRes val labelRes: Int,
     val icon: ImageVector,
@@ -1791,27 +1819,40 @@ fun NovaApp(vm: AppViewModel) {
                                 )
                             }
                         }
-                        if (state.catalogRefreshPrompt &&
-                            currentSection in setOf(
-                                Section.HOME, Section.VOD,
-                                Section.SERIES, Section.SEARCH,
-                            ) &&
-                            playRequest == null &&
-                            detailItem == null && actorPerson == null &&
-                            overlay == null && !state.catalogUpdating
+                        if (CatalogPromptPlacement.visible(
+                                prompt = state.catalogRefreshPrompt,
+                                section = currentSection,
+                                playing = playRequest != null,
+                                detailOpen = detailItem != null,
+                                actorOpen = actorPerson != null,
+                                overlayOpen = overlay != null,
+                                updating = state.catalogUpdating,
+                            )
                         ) {
                             // Prompt B (approved): compact card,
                             // vertical accent line, Later /
-                            // Refresh now above the bottom panel.
+                            // Refresh now. Bottom-right just
+                            // above the navigation panel
+                            // (v1.2.405), never over Featured.
                             Column(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
+                                    .align(androidx.compose.ui.AbsoluteAlignment.BottomRight)
                                     .zIndex(11f)
                                     .padding(
-                                        start = 24.dp, end = 24.dp,
-                                        bottom = if (wide) 24.dp else 104.dp,
+                                        end = CatalogPromptPlacement
+                                            .END_PADDING_DP.dp,
+                                        bottom = if (wide) {
+                                            CatalogPromptPlacement
+                                                .WIDE_BOTTOM_PADDING_DP.dp
+                                        } else {
+                                            CatalogPromptPlacement
+                                                .BOTTOM_PADDING_DP.dp
+                                        },
                                     )
-                                    .fillMaxWidth(0.82f)
+                                    .fillMaxWidth(
+                                        CatalogPromptPlacement
+                                            .WIDTH_FRACTION
+                                    )
                                     .shadow(16.dp, RoundedCornerShape(20.dp))
                                     .clip(RoundedCornerShape(20.dp))
                                     .background(

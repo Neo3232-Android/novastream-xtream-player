@@ -1,5 +1,6 @@
 package com.neo.novastream
 
+import com.neo.novastream.data.ArtPrefetch
 import com.neo.novastream.data.BackgroundWorkGate
 import com.neo.novastream.data.BrowseSnapshotLogic
 import com.neo.novastream.data.ContentType
@@ -1030,4 +1031,91 @@ class PerformanceEngineTest {
                     java.util.concurrent.atomic.AtomicLong).set(0L)
             }
         }
+
+    @Test
+    fun withLeaseSerializesCatalogPasses() = runBlocking {
+        // Post-refresh herd: heavy CATALOG passes must run
+        // one at a time, second waits for first lease.
+        val order = java.util.Collections.synchronizedList(
+            mutableListOf<String>(),
+        )
+        val first = async {
+            PerformanceEngine.withLease(
+                PerformanceEngine.Lane.CATALOG,
+                label = "test-first",
+            ) {
+                order += "first-start"
+                delay(150)
+                order += "first-end"
+            }
+        }
+        delay(30)
+        val second = async {
+            PerformanceEngine.withLease(
+                PerformanceEngine.Lane.CATALOG,
+                label = "test-second",
+            ) {
+                order += "second-start"
+            }
+        }
+        first.await(); second.await()
+        assertEquals(
+            listOf("first-start", "first-end", "second-start"),
+            order.toList(),
+        )
+        assertEquals(
+            2L,
+            PerformanceEngine.diagnostics()
+                .getValue(PerformanceEngine.Lane.CATALOG)
+                .succeeded,
+        )
+    }
+
+    @Test
+    fun postPublishSettleBlocksBackgroundUntilWindow() {
+        // Refresh-screen idle must not satisfy settle: window
+        // runs from publish/exit stamp.
+        val publishMs = 1_000_000L
+        assertFalse(
+            BackgroundWorkGate.canRun(
+                nowMs = publishMs + 100,
+                scrollingNow = false,
+                lastScrollActivityMs = publishMs,
+                posterPending = 0,
+                lastPosterActivityMs = 0L,
+            ),
+        )
+        assertTrue(
+            BackgroundWorkGate.canRun(
+                nowMs = publishMs +
+                    BackgroundWorkGate.SETTLE_MS,
+                scrollingNow = false,
+                lastScrollActivityMs = publishMs,
+                posterPending = 0,
+                lastPosterActivityMs = 0L,
+            ),
+        )
+        BackgroundWorkGate.noteCatalogPublished()
+        try {
+            assertFalse(BackgroundWorkGate.canRunNow())
+        } finally {
+            val field = BackgroundWorkGate.javaClass
+                .getDeclaredField("lastScrollActivityMs")
+            field.isAccessible = true
+            (field.get(BackgroundWorkGate) as
+                java.util.concurrent.atomic.AtomicLong).set(0L)
+        }
+    }
+
+    @Test
+    fun artTierSingleFlightDefersConcurrentTier() {
+        assertTrue(ArtPrefetch.tryBeginTier())
+        try {
+            assertFalse(ArtPrefetch.tryBeginTier())
+        } finally {
+            ArtPrefetch.endTier()
+        }
+        assertTrue(ArtPrefetch.tryBeginTier())
+        ArtPrefetch.endTier()
+    }
 }
