@@ -207,19 +207,16 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
                             // queued behind flung-past requests.
                             .dispatcher(
                                 okhttp3.Dispatcher().apply {
-                                    // v1.2.316: 32 let a prefetch
-                                    // burst + fling decode herd
-                                    // saturate CPU/bandwidth;
-                                    // prefetch is capped at 4
-                                    // in flight, so 16 leaves
-                                    // >=12 slots for visible
-                                    // posters (8/host below).
-                                    maxRequests = 16
-                                    // Batch 4 (audit #15): 8/host
-                                    // (was 4, below OkHttp's
-                                    // default 5) so a cold fling
-                                    // queues less; GT 6 verifies.
-                                    maxRequestsPerHost = 8
+                                    // Trace v1.2.407: browse
+                                    // poster pending hit 33 with
+                                    // unknown-phase decode spikes;
+                                    // 16/8 let too many decodes
+                                    // compete with scroll frames.
+                                    // 12/6 still leaves >=8 slots
+                                    // for visible posters after
+                                    // the 4-capped prefetch.
+                                    maxRequests = 12
+                                    maxRequestsPerHost = 6
                                 }
                             )
                             .connectionPool(

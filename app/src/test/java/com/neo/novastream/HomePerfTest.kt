@@ -1,6 +1,9 @@
 package com.neo.novastream
 
 import com.neo.novastream.ui.HomeDiscoveryRouting
+import com.neo.novastream.ui.cardPanelBelowPoster
+import com.neo.novastream.ui.cardPanelGradientStartY
+import com.neo.novastream.ui.TraceHomePerf
 
 import com.neo.novastream.data.PerformanceEngine
 
@@ -175,6 +178,49 @@ class HomePerfTest {
         assertEquals(
             PerformanceEngine.Lane.DISCOVERY,
             HomeDiscoveryRouting.lane(hasPaintedRows = false),
+        )
+    }
+
+
+    @Test
+    fun traceEntryGhostsDeferAndCardPanelSkipsPosterOverdraw() {
+        // Trace v1.2.407: Home entry 149+153ms frames
+        // (three Featured pages one frame), steady scroll
+        // issue+gpu 5+5ms (panel gradient filled under
+        // opaque posters). Ghosts compose after 2 frames;
+        // panel paints below poster only, gradient mapping
+        // exact (startY = -1.5 x card width for 2:3 slot).
+        assertEquals(0, TraceHomePerf.featuredGhostPageCount(0))
+        assertEquals(0, TraceHomePerf.featuredGhostPageCount(1))
+        assertEquals(1, TraceHomePerf.featuredGhostPageCount(2))
+        assertEquals(1, TraceHomePerf.featuredGhostPageCount(9))
+        assertTrue(
+            cardPanelBelowPoster(
+                hasPanelColors = true,
+                isLive = false,
+                naturalAspect = false,
+            ),
+        )
+        assertEquals(
+            false,
+            cardPanelBelowPoster(
+                hasPanelColors = true,
+                isLive = true,
+                naturalAspect = false,
+            ),
+        )
+        assertEquals(
+            false,
+            cardPanelBelowPoster(
+                hasPanelColors = false,
+                isLive = false,
+                naturalAspect = false,
+            ),
+        )
+        assertEquals(
+            -450f,
+            cardPanelGradientStartY(300f),
+            0.001f,
         )
     }
 

@@ -862,6 +862,29 @@
     "app/src/main/java/com/neo/novastream/ui/Screens.kt",
     "ui/src/main/java/com/neo/novastream/ui/L10n.kt"
    ]
+  },
+  {
+   "id": "trace-home-entry-scroll-overdraw",
+   "user_action": "Tap Home from Settings, hard-scroll Home, open Movies/Series browse",
+   "screen_path": "Settings > Home Featured entry > Home scroll rows > Browse grid posters",
+   "code_entry": "TraceHomePerf.featuredGhostPageCount",
+   "data_source": "Mohammed GT 6 trace v1.2.407: entry draw111/unknown124, scroll issue+gpu 5+5ms avg, browse poster pending 33",
+   "visible_result": "same Featured ghosts/glow/design and card panels; entry draw spread over frames, no panel fill under posters, fewer parallel poster decodes",
+   "failure_result": "149+153ms entry hitch and steady scroll overdraw/decode herd return",
+   "behaviour_test": "traceEntryGhostsDeferAndCardPanelSkipsPosterOverdraw",
+   "test_file": "app/src/test/java/com/neo/novastream/HomePerfTest.kt",
+   "test_must_reference": [
+    "TraceHomePerf.featuredGhostPageCount",
+    "cardPanelBelowPoster",
+    "cardPanelGradientStartY"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsCards.kt",
+    "app/src/main/java/com/neo/novastream/NovaApplication.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [

@@ -1081,6 +1081,20 @@ private val heroDotIdleBrush: Brush = Brush.horizontalGradient(
     ),
 )
 
+/**
+ * Trace v1.2.407 (Mohammed GT 6): Home first entry drew
+ * 149ms + 153ms frames -- header, quick chips and THREE
+ * Featured pages (centre + both ghosts, each with art,
+ * glow shader ring, gradient text, shadowed buttons)
+ * recorded in one frame. Ghost pages compose two frames
+ * after entry instead: same peek, same glow, entry draw
+ * spread across frames. Pure for tests.
+ */
+object TraceHomePerf {
+    fun featuredGhostPageCount(entryFramesElapsed: Int): Int =
+        if (entryFramesElapsed >= 2) 1 else 0
+}
+
 @Composable
 fun HeroCarousel(
     items: List<StreamItem>,
@@ -1098,6 +1112,17 @@ fun HeroCarousel(
     cardStyle: FeaturedCardStyle = FeaturedCardStyle.CLASSIC,
 ) {
     val classic = cardStyle == FeaturedCardStyle.CLASSIC
+    // Ghost deferral (trace fix above): centre page first
+    // frame, ghosts two frames later.
+    var entryFrames by remember {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
+    LaunchedEffect(Unit) {
+        while (entryFrames < 2) {
+            androidx.compose.runtime.withFrameNanos { }
+            entryFrames++
+        }
+    }
     // Infinite Featured loop (Mohammed 2026-12-27): start in
     // the middle of a large virtual pager so ghost neighbours
     // peek BOTH left and right from the very first frame and
@@ -1423,7 +1448,8 @@ fun HeroCarousel(
             pageSpacing = if (classic) 20.dp else 6.dp,
             // Precompose the next page so its art decodes before the
             // swipe/auto-advance animation, not during it (v1.2.28).
-            beyondViewportPageCount = 1,
+            beyondViewportPageCount =
+                TraceHomePerf.featuredGhostPageCount(entryFrames),
             // Virtual page is the key: the same item repeats
             // every cycle, so item id alone would collide.
             key = { page -> page },

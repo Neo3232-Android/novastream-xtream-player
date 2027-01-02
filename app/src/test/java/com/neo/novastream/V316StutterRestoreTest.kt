@@ -42,7 +42,7 @@ class V316StutterRestoreTest {
         assertTrue(store.contains("\"coil3_disk_cache\""))
         // Prefetch counted separately; dispatcher bounded.
         assertTrue(app.contains("onPrefetchStart()"))
-        assertTrue(app.contains("maxRequests = 16"))
+        assertTrue(app.contains("maxRequests = 12"))
     }
 
     @Test fun prefetchCounterPacesAndGateWaits() {

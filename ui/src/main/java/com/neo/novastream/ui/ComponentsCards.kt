@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -179,6 +180,27 @@ fun cardMetaText(releaseDate: String, genre: String, showGenre: Boolean): String
         releaseDate.take(4),
         if (showGenre) cardGenreText(genre) else "",
     ).filter { it.isNotBlank() }.joinToString(" · ")
+
+/**
+ * Trace v1.2.407 (Mohammed GT 6): steady Home scroll
+ * issue+gpu averaged 5+5ms/frame. The card panel gradient
+ * was filled over the WHOLE card, then the opaque poster
+ * covered ~70% of it -- pure overdraw per entering card.
+ * Painting the same gradient only below the poster, with
+ * startY offset by the exact 2:3 poster height, keeps
+ * every visible pixel identical. Pure for tests.
+ */
+fun cardPanelBelowPoster(
+    hasPanelColors: Boolean,
+    isLive: Boolean,
+    naturalAspect: Boolean,
+): Boolean = hasPanelColors && !isLive && !naturalAspect
+
+/** Gradient start (px) in text-column coordinates that
+ *  reproduces the full-card vertical gradient exactly:
+ *  poster height = 1.5 x card width (2:3 slot). */
+fun cardPanelGradientStartY(cardWidthPx: Float): Float =
+    -1.5f * cardWidthPx
 
 @Composable
 fun ItemGridCard(
@@ -333,6 +355,17 @@ fun ItemGridCard(
     }
     // Remembered brushes: no per-recomposition
     // gradient allocation on scroll (no stutter).
+    val panelColors = artColors?.panel
+        ?: if (accentColour) {
+            NovaColors.accentCardColors.panel
+        } else {
+            null
+        }
+    val panelBelowPoster = cardPanelBelowPoster(
+        hasPanelColors = panelColors != null,
+        isLive = isLive,
+        naturalAspect = naturalAspect,
+    )
     val titleFillBrush = remember(artColors) {
         artColors?.let { Brush.linearGradient(it.titleFill) }
     }
@@ -414,6 +447,9 @@ fun ItemGridCard(
             .clip(shape)
             .then(
                 when {
+                    // Trace fix: panel paints below the
+                    // poster only (see cardPanelBelowPoster).
+                    panelBelowPoster -> Modifier
                     artBrush != null -> Modifier.background(
                         artBrush,
                     )
@@ -640,6 +676,27 @@ fun ItemGridCard(
             }
             Column(
                 modifier = Modifier
+                    .then(
+                        if (panelBelowPoster &&
+                            panelColors != null
+                        ) {
+                            Modifier.drawBehind {
+                                drawRect(
+                                    brush = Brush
+                                        .verticalGradient(
+                                            panelColors,
+                                            startY =
+                                                cardPanelGradientStartY(
+                                                    size.width,
+                                                ),
+                                            endY = size.height,
+                                        ),
+                                )
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(horizontal = 10.dp, vertical = 9.dp)
                     // heightIn(min): pixel-identical at 100%,
                     // large/Arabic text grows instead of

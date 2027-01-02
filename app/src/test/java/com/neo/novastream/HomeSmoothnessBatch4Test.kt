@@ -82,7 +82,7 @@ class HomeSmoothnessBatch4Test {
             "src/main/java/com/neo/novastream/" +
                 "NovaApplication.kt",
         )
-        assertTrue(main.contains("maxRequestsPerHost = 8"))
+        assertTrue(main.contains("maxRequestsPerHost = 6"))
         assertTrue(
             main.contains("SingletonImageLoader.Factory"),
         )
