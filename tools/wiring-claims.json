@@ -957,6 +957,28 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "updater-manifest-cdn-revalidate",
+   "user_action": "Tap Check for updates minutes after a release publishes",
+   "screen_path": "Settings > About > Check for updates",
+   "code_entry": "Updater.fetchReleasesOutcome",
+   "data_source": "GitHub raw manifest max-age=300 / Cloudflare mirror max-age=60; Mohammed v1.2.409 said latest 17:11 Cairo, v1.2.410 published 17:10",
+   "visible_result": "manual check revalidates past CDN cache without stale ETag and finds the new release; auto check sends no-cache",
+   "failure_result": "stale CDN manifest answers and app wrongly says You're on the latest version",
+   "behaviour_test": "manifestCheckRevalidatesPastCdnCache",
+   "test_file": "app/src/test/java/com/neo/novastream/UpdaterTest.kt",
+   "test_must_reference": [
+    "Updater.fetchReleasesOutcome",
+    "forceRefresh = true",
+    "no-cache"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/Updater.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [

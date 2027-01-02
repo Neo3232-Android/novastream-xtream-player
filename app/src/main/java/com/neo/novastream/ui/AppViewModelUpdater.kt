@@ -219,6 +219,7 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
     try {
         val outcome = Updater.fetchReleasesOutcome(
             installedVersion(),
+            forceRefresh = manual,
         )
         if (outcome.rateLimitedUntilMs > now) {
             updateRateLimitedUntilMs = outcome.rateLimitedUntilMs

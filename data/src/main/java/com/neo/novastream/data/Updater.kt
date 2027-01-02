@@ -488,6 +488,7 @@ object Updater {
         baseUrl: String = RELEASES_URL,
         manifestUrl: String = MANIFEST_URL,
         mirrorUrl: String = MANIFEST_MIRROR_URL,
+        forceRefresh: Boolean = false,
     ): FetchOutcome = withContext(Dispatchers.IO) {
         // Static manifest primary (no API quota). Skipped only
         // when a test overrides the API base without a manifest.
@@ -495,7 +496,7 @@ object Updater {
             baseUrl == RELEASES_URL
         var primaryError = FetchOutcome(failed = true)
         if (useManifest) {
-            primaryError = fetchManifest(manifestUrl)
+            primaryError = fetchManifest(manifestUrl, forceRefresh)
             if (!primaryError.failed) return@withContext primaryError
             // Cloudflare mirror second (skipped when a test
             // overrides the manifest without a mirror seam).
@@ -503,7 +504,7 @@ object Updater {
                 (manifestUrl == MANIFEST_URL ||
                     mirrorUrl != MANIFEST_MIRROR_URL)
             ) {
-                val mirror = fetchManifest(mirrorUrl)
+                val mirror = fetchManifest(mirrorUrl, forceRefresh)
                 if (!mirror.failed) return@withContext mirror
             }
         }
@@ -535,12 +536,24 @@ object Updater {
         )
     }
 
-    private fun fetchManifest(url: String): FetchOutcome {
+    private fun fetchManifest(
+        url: String,
+        forceRefresh: Boolean = false,
+    ): FetchOutcome {
         return try {
+            // Raw GitHub manifest is CDN-cached max-age=300 and
+            // the Cloudflare mirror max-age=60. Without
+            // no-cache, a check minutes after publish can be
+            // answered from the stale CDN copy and wrongly say
+            // "latest" (Mohammed v1.2.409, 2027-01-02 17:11,
+            // v1.2.410 published 17:10 Cairo). no-cache forces
+            // revalidation; manual checks also omit ETag so a
+            // stale 304 can never mask a new release.
             val builder = Request.Builder().url(url)
                 .header("User-Agent", userAgent())
                 .header("Accept", "application/json")
-            if (releasesEtag.isNotBlank()) {
+                .header("Cache-Control", "no-cache")
+            if (!forceRefresh && releasesEtag.isNotBlank()) {
                 builder.header("If-None-Match", releasesEtag)
             }
             apiClient.newCall(builder.build()).execute().use { r ->

@@ -244,6 +244,36 @@ class UpdaterTest {
     }
 
     @Test
+    fun manifestCheckRevalidatesPastCdnCache() = runBlocking {
+        Updater.resetForTest()
+        val manifest = """{"releases":[{"version":"9.9.9",
+          "apkUrl":"https://github.com/x/Streamora.apk",
+          "apkSize":1,"apkDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","notes":"n"}]}"""
+        MockWebServer().use { server ->
+            server.start()
+            val m = server.url("/update.json").toString()
+            val a = server.url("/releases").toString()
+            server.enqueue(
+                MockResponse().setBody(manifest)
+                    .setHeader("ETag", "\"old\""),
+            )
+            Updater.fetchReleasesOutcome("9.9.0", a, m)
+            val auto = server.takeRequest()
+            assertEquals("no-cache", auto.getHeader("Cache-Control"))
+            // Manual check must not send the stale ETag: a CDN
+            // 304 minutes after publish masked v1.2.410.
+            server.enqueue(MockResponse().setBody(manifest))
+            Updater.fetchReleasesOutcome(
+                "9.9.0", a, m, forceRefresh = true,
+            )
+            val manual = server.takeRequest()
+            assertEquals("no-cache", manual.getHeader("Cache-Control"))
+            assertEquals(null, manual.getHeader("If-None-Match"))
+        }
+        Updater.resetForTest()
+    }
+
+    @Test
     fun cloudflareMirrorSecondGithubApiLast() = runBlocking {
         Updater.resetForTest()
         val manifest = """{"releases":[{"version":"9.9.9",
