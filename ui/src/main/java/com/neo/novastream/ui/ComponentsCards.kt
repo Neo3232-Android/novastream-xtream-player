@@ -377,6 +377,12 @@ fun ItemGridCard(
         naturalAspect = naturalAspect,
         useArtRecord = useArtRecord,
     )
+    // Classic solid panel below poster only (120Hz):
+    // poster/placeholder is opaque in reserved 2:3 slot;
+    // Live excluded (transparent logos need the fill).
+    val classicBelowPoster = panelColors == null && !isLive &&
+        (!naturalAspect || useArtRecord) &&
+        !(dark && DesignPrefs.aurora)
     val titleFillBrush = remember(artColors) {
         artColors?.let { Brush.linearGradient(it.titleFill) }
     }
@@ -460,7 +466,7 @@ fun ItemGridCard(
                 when {
                     // Trace fix: panel paints below the
                     // poster only (see cardPanelBelowPoster).
-                    panelBelowPoster -> Modifier
+                    panelBelowPoster || classicBelowPoster -> Modifier
                     artBrush != null -> Modifier.background(
                         artBrush,
                     )
@@ -557,7 +563,7 @@ fun ItemGridCard(
                 // column; the remove-X case still drops the
                 // column to 50dp exactly as before. Static
                 // layout only — animation v2 untouched.
-                Column(
+                if (isLive || badgeLabel != null || watched) Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .fillMaxWidth()
@@ -711,6 +717,15 @@ fun ItemGridCard(
                                     drawRect(brush = brush)
                                 }
                             }
+                        } else if (classicBelowPoster) {
+                            Modifier.background(
+                                if (dark) {
+                                    MaterialTheme.colorScheme
+                                        .surfaceContainer
+                                } else {
+                                    NovaColors.lightSurface
+                                }
+                            )
                         } else {
                             Modifier
                         },

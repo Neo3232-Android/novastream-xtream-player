@@ -978,6 +978,38 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "fast-120hz-overhaul",
+   "user_action": "Scroll Home/Browse/Search, swipe Featured, open See All/Settings at 120Hz",
+   "screen_path": "Home/Browse/Live/Movies/Series/Search/See All/Settings",
+   "code_entry": "RefreshRate.apply",
+   "data_source": "Mohammed 2027-01-02 annoyed make whole app much faster smoother 120Hz; trace v409 p50 15 p95 28 issue5 gpu4, v411 alpha regression rolled back v412",
+   "visible_result": "exact design Animation v2 B vivid glow; less offscreen precompose, bounded poster decode, reach-limited glow shading, no Home draw under See All, immutable settings/slices, 120Hz preferredRefreshRate vote",
+   "failure_result": "frame cost stays >8.3ms budget, p50/p95 near v409 or worse",
+   "behaviour_test": "fast120GlowRingReachLimited",
+   "test_file": "app/src/test/java/com/neo/novastream/V413Fast120Test.kt",
+   "test_must_reference": [
+    "ambientRingRects"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/SearchScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/DownloadsScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/BrowseScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/SettingsSync.kt",
+    "app/src/main/java/com/neo/novastream/ui/StateSlices.kt",
+    "app/src/main/java/com/neo/novastream/ui/effects/AmbientEffect.kt",
+    "app/src/main/java/com/neo/novastream/NovaApplication.kt",
+    "app/src/main/java/com/neo/novastream/MainActivity.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsCards.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsBackdrop.kt",
+    "ui/src/main/java/com/neo/novastream/ui/RefreshRate.kt",
+    "core/src/main/java/com/neo/novastream/data/Models.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [

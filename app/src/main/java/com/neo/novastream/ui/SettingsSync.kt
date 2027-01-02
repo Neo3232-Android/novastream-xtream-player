@@ -883,7 +883,9 @@ internal fun SettingsGroupCard(
     // (120/90/60 Hz) because the spring is time-based, not frame-count.
     val fraction = remember { Animatable(if (expanded) 1f else 0f) }
     var contentComposed by remember { mutableStateOf(expanded) }
+    var settled by remember { mutableStateOf(expanded) }
     LaunchedEffect(expanded) {
+        settled = false
         if (expanded) contentComposed = true
         fraction.animateTo(
             targetValue = if (expanded) 1f else 0f,
@@ -896,6 +898,7 @@ internal fun SettingsGroupCard(
             },
         )
         if (!expanded) contentComposed = false
+        settled = expanded
     }
     // Automirrored chevron points left in RTL, so it rotates
     // -90 (to down) there instead of +90.
@@ -1015,14 +1018,17 @@ internal fun SettingsGroupCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        val f = fraction.value.coerceIn(0f, 1f)
-                        translationY = (1f - f) * -42f
-                        scaleX = 0.97f + f * 0.03f
-                        scaleY = 0.97f + f * 0.03f
-                        transformOrigin =
-                            androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
-                    }
+                    .then(
+                        // 120Hz: no screen-height layer at rest.
+                        if (settled) Modifier else Modifier.graphicsLayer {
+                            val f = fraction.value.coerceIn(0f, 1f)
+                            translationY = (1f - f) * -42f
+                            scaleX = 0.97f + f * 0.03f
+                            scaleY = 0.97f + f * 0.03f
+                            transformOrigin =
+                                androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                        }
+                    )
                     .padding(horizontal = 16.dp)
                     // Animated clipped height, layout-phase only: measure
                     // the content at full height once, report

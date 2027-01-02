@@ -214,6 +214,7 @@ data class EpgProgram(
     val end: Long = 0L,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class Catalog(
     val liveCategories: List<Category> = emptyList(),
@@ -429,6 +430,7 @@ data class DownloadEntry(
     val releaseYear: Int = 0,
 )
 
+@androidx.compose.runtime.Immutable
 @Serializable
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

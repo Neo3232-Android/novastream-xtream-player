@@ -242,7 +242,8 @@ class MainActivity : AppCompatActivity() {
         // records to the UI snapshot before Home paints.
         com.neo.novastream.data.ArtRecordResolver.preload(this)
         AppLog.init(this)
-        Diagnostics.init(this)
+        // Diagnostics.init once in NovaApplication (120Hz:
+        // duplicate did package IPC + reset enabled).
         runCatching {
             val thread = android.os.HandlerThread(
                 "streamora-frame-metrics",

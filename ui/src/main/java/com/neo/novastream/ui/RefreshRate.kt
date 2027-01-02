@@ -93,8 +93,15 @@ object RefreshRate {
             // resume schedules a traversal/relayout hitch
             // even when nothing changed.
             val bestId = best?.first?.modeId ?: 0
-            if (attrs.preferredDisplayModeId != bestId) {
+            // Pre-API35 vote: preferredRefreshRate (never
+            // set before) so vendor LTPO cannot vote the
+            // window down between touches on older panels.
+            val bestRate = best?.second ?: 0f
+            if (attrs.preferredDisplayModeId != bestId ||
+                attrs.preferredRefreshRate != bestRate
+            ) {
                 attrs.preferredDisplayModeId = bestId
+                attrs.preferredRefreshRate = bestRate
                 activity.window.attributes = attrs
             }
         }
@@ -130,8 +137,11 @@ object RefreshRate {
                 kotlin.math.abs(it.refreshRate - target)
             } ?: return
             val attrs = activity.window.attributes
-            if (attrs.preferredDisplayModeId != best.modeId) {
+            if (attrs.preferredDisplayModeId != best.modeId ||
+                attrs.preferredRefreshRate != best.refreshRate
+            ) {
                 attrs.preferredDisplayModeId = best.modeId
+                attrs.preferredRefreshRate = best.refreshRate
                 activity.window.attributes = attrs
             }
             // ARR vote must agree with the matched mode

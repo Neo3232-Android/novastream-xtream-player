@@ -55,6 +55,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -475,9 +477,10 @@ fun HomeScreen(
         state.smartCollectionsKey.startsWith(state.activeProfileId + "|")
     } ?: emptyList()
     var showWatchTogetherJoin by remember { mutableStateOf(false) }
-    var seeAll by remember {
+    val seeAllState = remember {
         mutableStateOf<Pair<String, List<StreamItem>>?>(null)
     }
+    var seeAll by seeAllState
     // Phase 3 screen budget: See All grid is strict;
     // background lanes defer behind it, ratings/art for
     // the grid and Featured effect stay admitted.
@@ -725,7 +728,13 @@ fun HomeScreen(
         homeEntryFrames, homeEntryAtTop,
     )
     Box(modifier = Modifier.fillMaxSize()) {
-    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f), modifier = Modifier.fillMaxSize()
+        // 120Hz: See All is opaque over Home; skip Home
+        // draw underneath (no alpha/offscreen layer, state
+        // and scroll position kept exactly).
+        .drawWithContent {
+            if (seeAllState.value == null) drawContent()
+        }) {
         item(key = "home_header", contentType = "header") {
             Row(
                 modifier = Modifier
@@ -946,6 +955,8 @@ fun HomeScreen(
 
         if (homeRowsReady) item(key = "home_quick", contentType = "home-quick") {
             LazyRow(
+
+                cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                 state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1202,6 +1213,8 @@ fun HomeScreen(
             }
             item(key = "continue_row", contentType = "home-row") {
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("continue"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1447,6 +1460,8 @@ fun HomeScreen(
                 }
                 if (groups.isNotEmpty()) {
                     LazyRow(
+
+                        cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                         state = homeRowState("fav_groups"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1476,6 +1491,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("favorites"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1543,6 +1560,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("diff"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1612,6 +1631,8 @@ fun HomeScreen(
             64,
         )
                     LazyRow(
+
+                        cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                         state = homeRowState("recommended"),
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1693,6 +1714,8 @@ fun HomeScreen(
             64,
         )
                             LazyRow(
+
+                                cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                                 state = homeRowState("personal_${rowTitle.hashCode()}"),
                                 contentPadding = PaddingValues(horizontal = 20.dp),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1752,6 +1775,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("recently_added"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1801,6 +1826,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("top_rated"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1853,6 +1880,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("top10"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1918,6 +1947,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("recently_watched"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1980,6 +2011,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("smart_${collection.title}"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2038,6 +2071,8 @@ fun HomeScreen(
             64,
         )
                 LazyRow(
+
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     state = homeRowState("spotlight"),
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2243,6 +2278,7 @@ fun HomeScreen(
         )
                 LazyVerticalGrid(
                     state = seeAllGridState,
+                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.25f),
                     columns = GridCells.Fixed(
                         state.settings.gridColumns.coerceIn(2, 6)
                     ),

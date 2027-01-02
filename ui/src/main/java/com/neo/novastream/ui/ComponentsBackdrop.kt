@@ -181,6 +181,7 @@ private fun renderAuroraBitmap(): android.graphics.Bitmap {
     )
     canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
     paint.shader = null
+    bmp.setHasAlpha(false) // fully opaque base; skip blend
     return bmp
 }
 
@@ -203,6 +204,7 @@ private fun renderNebulaBitmap(context: android.content.Context): android.graphi
     // stays true in every pack; packs only recolor subtle card/
     // surface/border tokens. The neutral dim above is readability,
     // not tint, and is identical in every pack.
+    bmp.setHasAlpha(false) // opaque artwork + dim; skip blend
     return bmp
 }
 

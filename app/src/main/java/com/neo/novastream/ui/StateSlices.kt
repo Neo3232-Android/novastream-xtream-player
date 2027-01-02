@@ -160,6 +160,7 @@ class BrowseSlice(
 }
 
 
+@androidx.compose.runtime.Immutable
 class SearchSlice(
     val catalog: Catalog? = null,
     val settings: AppSettings = AppSettings(),
@@ -201,6 +202,7 @@ class DetailSlice(
 }
 
 
+@androidx.compose.runtime.Immutable
 class SettingsSlice(
     val settings: AppSettings = AppSettings(),
     val profiles: List<Profile> = emptyList(),
@@ -234,6 +236,7 @@ data class PlayerSlice(
     val activeProfileId: String = "",
 )
 
+@androidx.compose.runtime.Immutable
 class DownloadsSlice(
     val activeProfileId: String = "",
     val activeViewerId: String = "",

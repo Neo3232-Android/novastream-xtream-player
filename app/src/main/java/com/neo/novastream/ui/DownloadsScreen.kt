@@ -1631,7 +1631,7 @@ L10n.date(entry.createdAt),
                     state = downloadsGridState,
                     cacheWindow = androidx.compose.foundation
                         .lazy.layout.LazyLayoutCacheWindow(
-                            aheadFraction = 0.5f,
+                            aheadFraction = 0.25f,
                             behindFraction = 0.25f,
                         ),
                     columns = GridCells.Fixed(

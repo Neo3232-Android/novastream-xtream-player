@@ -127,8 +127,15 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
                 }
             }
         })
-        // Coil 3 has no decoder/fetcher dispatcher knobs;
-        // OkHttp per-host caps below bound fetch parallelism.
+        // 120Hz overhaul: bound decode parallelism (Coil 3.7
+        // decoderCoroutineContext verified in pinned jar).
+        // Unbounded decode fed by 12 fetches competed with
+        // scroll frames (Browse posterPending 22, unknown
+        // spikes). Fetch caps below stay 12/6.
+        .decoderCoroutineContext(
+            kotlinx.coroutines.Dispatchers.IO
+                .limitedParallelism(3)
+        )
         .components {
             add(
                 OkHttpNetworkFetcherFactory(
@@ -221,7 +228,7 @@ override fun newImageLoader(context: android.content.Context): ImageLoader {
                             )
                             .connectionPool(
                                 okhttp3.ConnectionPool(
-                                    16, 5, java.util.concurrent.TimeUnit.MINUTES
+                                    8, 5, java.util.concurrent.TimeUnit.MINUTES
                                 )
                             )
                             .build()

@@ -816,12 +816,18 @@ fun BrowseScreen(
         // over the whole catalog. Refresh insertion
         // changes the fingerprint, so old assignments
         // never paint at new positions.
-        ColourListEffect(
+        val browseColorSession = remember(
+            type, selectedCategory, sort, query, filters,
+            slice.settings.gridColumns,
+        ) {
             "browse|" + type + "|" +
                 selectedCategory.orEmpty() + "|" +
                 sort + "|" + query + "|" +
                 filters.toString() + "|" +
-                slice.settings.gridColumns,
+                slice.settings.gridColumns
+        }
+        ColourListEffect(
+            browseColorSession,
             sorted,
             slice.settings.gridColumns.coerceIn(2, 6),
         ) { "${it.type}|${it.id}" }
@@ -839,11 +845,7 @@ fun BrowseScreen(
                     // only (Mohammed approved preview).
                     showGenre = type == ContentType.LIVE,
                     gridColumns = slice.settings.gridColumns.coerceIn(2, 6),
-                    colorSession = "browse|" + type + "|" +
-                        selectedCategory.orEmpty() + "|" +
-                        sort + "|" + query + "|" +
-                        filters.toString() + "|" +
-                        slice.settings.gridColumns,
+                    colorSession = browseColorSession,
                     item = item,
                     isFavorite = cardKey in slice.favoriteKeys,
                     onClick = remember(cardKey) {

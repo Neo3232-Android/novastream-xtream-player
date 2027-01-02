@@ -1049,6 +1049,13 @@ object PerformanceEngine {
         // clears instead of starting into a fling. Signal-
         // driven wait (core hardening), no polling; the
         // watchdog below only bounds the work itself.
+        var lease: Lease? = null
+        var reject: LeaseReject? = null
+        // 120Hz admission race: scroll starting during the
+        // settle wait used to still get a lease and run into
+        // the fling. Re-admit after settle; BUDGET loops back
+        // to the signal wait instead of running or dropping.
+        while (lease == null) {
         if (!isExempt(lane)) {
             val (admitted, _) = waitForAdmission(lane)
             // Startup herd (v1.2.406, Mohammed GT 6
@@ -1067,18 +1074,23 @@ object PerformanceEngine {
         // Bounded slot via the same lease path routed
         // callers use: breaker + learned concurrency +
         // semaphore + in-flight registry, one implementation.
-        val (lease, reject) = acquireLease(
+        val acquired = acquireLease(
             lane, ignoreScroll = false, label = label,
             watchdogMs = watchdogMs,
-            budgetAlreadyChecked = true,
+            budgetAlreadyChecked = isExempt(lane) ||
+                lane == Lane.EFFECTS,
         )
-        if (lease == null) {
+        lease = acquired.first
+        reject = acquired.second
+        if (lease == null && reject != LeaseReject.BUDGET) {
             return if (reject == LeaseReject.BREAKER) {
                 Outcome.RejectedBreakerOpen
             } else {
                 Outcome.RejectedBackpressure
             }
         }
+        }
+        val heldLease = lease ?: return Outcome.RejectedBackpressure
         // Perfetto trace section per lane (state-tagged by
         // lane name; visible in GT 6 traces, zero cost when
         // no trace is recording).
@@ -1087,16 +1099,16 @@ object PerformanceEngine {
         }
         try {
             val value = withTimeout(watchdogMs) { block() }
-            lease.close(success = true)
+            heldLease.close(success = true)
             return Outcome.Completed(value)
         } catch (e: TimeoutCancellationException) {
-            lease.closeWatchdog()
+            heldLease.closeWatchdog()
             return Outcome.WatchdogTimeout
         } catch (e: CancellationException) {
-            lease.closeCancelled()
+            heldLease.closeCancelled()
             throw e
         } catch (e: Throwable) {
-            lease.close(success = false)
+            heldLease.close(success = false)
             return Outcome.Failed(e)
         } finally {
             runCatching { android.os.Trace.endSection() }

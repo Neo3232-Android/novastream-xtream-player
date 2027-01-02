@@ -1005,7 +1005,7 @@ fun SearchScreen(
             state = uiState.gridState,
             cacheWindow = androidx.compose.foundation.lazy
                 .layout.LazyLayoutCacheWindow(
-                    aheadFraction = 0.5f,
+                    aheadFraction = 0.25f,
                     behindFraction = 0.25f,
                 ),
             contentPadding = PaddingValues(
@@ -1652,9 +1652,21 @@ internal fun SearchResultCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
                 .clip(shape)
-                .background(
-                    if (dark) MaterialTheme.colorScheme.surfaceContainer
-                    else NovaColors.lightSurfaceVariant
+                .then(
+                    // Non-live art/placeholder is opaque:
+                    // this fill was never visible (120Hz).
+                    if (item.type == ContentType.LIVE) {
+                        Modifier.background(
+                            if (dark) {
+                                MaterialTheme.colorScheme
+                                    .surfaceContainer
+                            } else {
+                                NovaColors.lightSurfaceVariant
+                            }
+                        )
+                    } else {
+                        Modifier
+                    }
                 )
                 .border(
                     1.dp,

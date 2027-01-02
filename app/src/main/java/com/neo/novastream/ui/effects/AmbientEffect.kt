@@ -126,6 +126,9 @@ private val AMBIENT_AGSL = """
             * (1.0 - smoothstep(0.0, 1.0, uIn));
         float fall = 1.0 - (1.0 - fallOuter) * (1.0 - fallInner);
         if (dist <= 0.0) { fall = 1.0; }
+        // Beyond reach alpha is exactly zero (dither <1/255):
+        // skip palette/bloom/sheen maths there. Same pixels.
+        if (fall <= 0.0) { return half4(0.0); }
 
         // Even all around (B): no dimming inside the
         // reach on any side; mask only guards beyond it,
@@ -332,15 +335,19 @@ internal fun ambientRingRects(
     height: Float,
     pad: Float,
     radius: Float,
+    reach: Float = pad,
 ): List<AmbientRect> {
     val r = radius.coerceIn(0f, minOf(width, height) / 2f)
+    // 120Hz: shade only where falloff can be non-zero.
+    // Reach already includes beam/lean headroom at call site;
+    // beyond it alpha is zero, so pixels are identical while
+    // shaded area drops ~half at idle (pad 52dp, reach ~28dp).
+    val e = reach.coerceIn(0f, pad)
     return listOf(
-        // Top and bottom strips (full padded width).
-        AmbientRect(-pad, -pad, width + pad, 0f),
-        AmbientRect(-pad, height, width + pad, height + pad),
-        // Left and right strips (card height only).
-        AmbientRect(-pad, 0f, 0f, height),
-        AmbientRect(width, 0f, width + pad, height),
+        AmbientRect(-e, -e, width + e, 0f),
+        AmbientRect(-e, height, width + e, height + e),
+        AmbientRect(-e, 0f, 0f, height),
+        AmbientRect(width, 0f, width + e, height),
         // Corner squares: glow showing through the rounded
         // corner cutouts; the card paints over the rest.
         AmbientRect(0f, 0f, r, r),
@@ -368,6 +375,7 @@ private class AmbientShaderCache {
     var height: Float = 0f
     var padPx: Float = 0f
     var rects: List<AmbientRect> = emptyList()
+    var reachPx: Float = -1f
 }
 
 /**
@@ -435,9 +443,6 @@ private fun DrawScope.drawAmbientShader(
         cache.width = w
         cache.height = h
         cache.padPx = padPx
-        cache.rects = ambientRingRects(
-            w, h, padPx, spec.cornerRadiusDp * density,
-        )
     }
     shader.setFloatUniform(
         "uTime", if (motion) anim.timeSeconds else 1.7f,
@@ -462,9 +467,26 @@ private fun DrawScope.drawAmbientShader(
     shader.setFloatUniform(
         "uSheen", if (motion) anim.sheenPhase else 2f,
     )
-    // Ring-only draw (home-perf batch 1): same shader, same
-    // fragCoord space, only the pixels that can actually be
-    // seen -- never the card interior the opaque card covers.
+    // Reach-limited ring: max shader reach incl. beam
+    // (x1.05) and lean (x1+0.45|lean|), +2px guard, capped
+    // at pad. Quantized cache avoids per-draw list allocs.
+    val reachPx = minOf(
+        padPx,
+        maxOf(
+            effectSpreadDp(spec, bloom) *
+                effectSwipeReachFactor(pageDistance),
+            effectVerticalReachDp(spec, bloom),
+        ) * density * 1.05f *
+            (1f + 0.45f * kotlin.math.abs(lean)) + 2f,
+    )
+    val quantized = (reachPx / 8f).toInt() * 8f + 8f
+    if (cache.reachPx != quantized || staticChanged) {
+        cache.reachPx = quantized
+        cache.rects = ambientRingRects(
+            w, h, padPx, spec.cornerRadiusDp * density,
+            reach = quantized,
+        )
+    }
     for (rect in cache.rects) {
         drawRect(
             brush = brush,
