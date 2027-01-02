@@ -177,6 +177,30 @@ internal object CatalogRouting {
         !hasCache -> Decision.URGENT_FIRST_LOAD
         else -> Decision.AWAIT_ADMISSION
     }
+
+    /**
+     * v1.2.415 startup jump fix: never replace an already
+     * painted Home with the full loading screen seconds
+     * after open. A due automatic refresh with a usable
+     * cache painting runs behind the existing Updating
+     * catalog pill; the exact sequential loading screen
+     * remains for manual Refresh now, profile edits, and
+     * no-cache first load (Mohammed's settled refresh
+     * design for explicit refresh is unchanged).
+     */
+    fun showLoadingScreen(
+        manualRefresh: Boolean,
+        profileEdited: Boolean,
+        background: Boolean,
+        hasCache: Boolean,
+        homePainting: Boolean,
+    ): Boolean = when {
+        background -> false
+        manualRefresh || profileEdited -> true
+        !hasCache -> true
+        homePainting -> false
+        else -> true
+    }
 }
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -4485,11 +4509,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 CatalogRouting.Decision.URGENT_MANUAL -> Unit
             }
             _catalogLoadState.value = CatalogLoadState(loadStep = "account")
+            val loadingScreen = CatalogRouting.showLoadingScreen(
+                manualRefresh = manualRefresh,
+                profileEdited = profileEdited,
+                background = background,
+                hasCache = cached != null,
+                homePainting = _state.value.catalog != null ||
+                    _state.value.heroItems.isNotEmpty(),
+            )
             _state.update {
                 it.copy(
                     catalogLoading = true,
-                    showLoadingScreen = !background,
-                    catalogUpdating = background,
+                    showLoadingScreen = loadingScreen,
+                    catalogUpdating = !loadingScreen,
                     serverNotice = null,
                     // Keep old indexes alive until replacements swap
                     // in at publish (polish audit): clearing them made

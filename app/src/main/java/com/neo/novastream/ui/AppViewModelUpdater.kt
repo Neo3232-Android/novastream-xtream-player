@@ -287,14 +287,34 @@ suspend fun AppViewModel.checkForUpdates(manual: Boolean) {
         val suppressed = UpdaterFlow.laterSuppressesPop(
             manual, dismissed, newer.first().versionName, now,
         )
+        // v1.2.415: badge/status immediately, but an
+        // automatic dialog never pops mid-scroll or into
+        // the startup settle. Manual checks still show at
+        // once; auto-pop waits for gate idle, then shows
+        // only if that exact update is still available.
         _updateState.update {
             it.copy(
                 availableUpdates = newer,
-                showUpdateDialog = !suppressed,
+                showUpdateDialog = manual && !suppressed,
                 updateStatus = UpdaterFlow.availableStatus(
                     newer.first().versionName,
                 ),
             )
+        }
+        if (!manual && !suppressed) {
+            val version = newer.first().versionName
+            viewModelScope.launch {
+                com.neo.novastream.data.BackgroundWorkGate
+                    .awaitIdleStrict(staggerMs = 2_000L)
+                if (_updateState.value.availableUpdates
+                        .firstOrNull()?.versionName == version &&
+                    !_updateState.value.updateInstalling
+                ) {
+                    _updateState.update {
+                        it.copy(showUpdateDialog = true)
+                    }
+                }
+            }
         }
     } finally {
         _updateState.update { it.copy(updateChecking = false) }

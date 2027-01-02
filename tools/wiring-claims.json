@@ -1033,6 +1033,27 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "startup-no-home-loading-swap",
+   "user_action": "Open app when catalog refresh is due",
+   "screen_path": "Splash -> Home Featured -> background updating pill",
+   "code_entry": "CatalogRouting.showLoadingScreen",
+   "data_source": "Startup audits 2027-01-02: painted Home replaced by loading screen seconds after open; awaitAdmission stale after settle; update dialog pops mid-scroll",
+   "visible_result": "Painted Home stays; due auto refresh updates behind pill; manual refresh keeps exact loading screen; admission rechecked after settle; auto update dialog waits gate idle",
+   "failure_result": "Home flash then loading screen, background work into fling, or dialog mid-scroll",
+   "behaviour_test": "startupDueRefreshNeverReplacesPaintedHome",
+   "test_file": "app/src/test/java/com/neo/novastream/V415StartupNoSwapTest.kt",
+   "test_must_reference": [
+    "CatalogRouting.showLoadingScreen"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [
@@ -3035,6 +3056,13 @@
    "file": "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
    "line_pattern": "\\.awaitIdleStrict\\(staggerMs\\ =\\ 2_000L\\)",
    "reason": "routed-lane: catalog cache save waits idle+settle gate after refresh (v1.2.405; re-review by expiry)",
+   "expiry": "2027-04-01",
+   "reviewed": true
+  },
+  {
+   "file": "app/src/main/java/com/neo/novastream/ui/AppViewModelUpdater.kt",
+   "line_pattern": "\\.awaitIdleStrict\\(staggerMs\\ =\\ 2_000L\\)",
+   "reason": "visible-ui: auto update dialog deferral waits idle+settle gate, no background work (v1.2.415; re-review by expiry)",
    "expiry": "2027-04-01",
    "reviewed": true
   }

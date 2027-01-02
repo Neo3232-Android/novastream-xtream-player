@@ -894,10 +894,20 @@ object PerformanceEngine {
         lane: Lane,
         staggerMs: Long = 0L,
     ) {
-        // Breaker open: return at once (no gate wait) so the
-        // caller takes its fallback path immediately.
-        if (!waitForAdmission(lane).first) return
-        BackgroundWorkGate.awaitIdleStrict(staggerMs = staggerMs)
+        // v1.2.415: re-admit AFTER the settle wait, same
+        // race run() already fixed. Admission checked
+        // before the wait went stale: scrolling/critical/
+        // degraded starting during settle still released
+        // catalog/sync/metadata work into the first fling.
+        while (true) {
+            // Breaker open: return at once (no gate wait)
+            // so the caller takes its fallback path.
+            if (!waitForAdmission(lane).first) return
+            BackgroundWorkGate.awaitIdleStrict(
+                staggerMs = staggerMs,
+            )
+            if (admit(lane, countDeferred = false)) return
+        }
     }
 
     /** Signal wait shared by awaitAdmission/run.
