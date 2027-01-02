@@ -564,6 +564,22 @@ object ArtRecords {
      *  - no record, no usable provider art: pending
      *    monogram + resolve request; detail resolves
      *    urgently, skipping the background settle gate.
+     *  - Featured exception (Mohammed v1.2.416 screenshots:
+     *    Featured pics started wrong/low, then switched to
+     *    the proper art): the hero NEVER freezes provider
+     *    art while no record exists. Before this, Home
+     *    composed before the snapshot preload landed (or
+     *    before a never-resolved title's record existed),
+     *    provider backdrop/poster painted instantly frozen
+     *    non-pending, the startup gate accepted ANY loaded
+     *    art, the palette sampled the provider picture —
+     *    then the proper record art swapped in on the next
+     *    entry/republish. Featured now stays pending +
+     *    urgent-resolves (3 pager pages, deduped, metadata
+     *    budget-capped — not a herd) until the record
+     *    lands; trusted provider art rides along as a
+     *    bounded-wait fallback only. Every other slot keeps
+     *    the instant-provider rule above.
      * Batch 4/6: [providerTrusted] false (detail quarantine:
      * provider grouped franchise films as episodes) never
      * paints provider art, including a provider-miss record
@@ -589,6 +605,8 @@ object ArtRecords {
                     slot = slot,
                     version = record.version,
                     fromRecord = true,
+                    // Definitive blank record: final art.
+                    properArt = true,
                 )
             }
             val posterFirst = !slot.wide
@@ -614,6 +632,9 @@ object ArtRecords {
                 version = record.version,
                 wideArt = path.isNotBlank() && !usePoster,
                 fromRecord = true,
+                // Landed record (incl. definitive
+                // provider-miss): the proper final art.
+                properArt = true,
             )
         }
         val cid = normalizedCanonicalId(item.canonicalId)
@@ -640,6 +661,29 @@ object ArtRecords {
             if (usedBackdrop) slot.backdropSize
             else slot.posterSize,
         )
+        if (providerUrl.isNotBlank() &&
+            slot == ArtSlot.BACKDROP_FEATURED
+        ) {
+            // Featured proper-from-beginning: hold the
+            // provider picture back as bounded fallback,
+            // pending until the record lands. While the
+            // snapshot preload is still running (!loaded)
+            // no resolve is requested — the persisted
+            // record is about to publish; once loaded with
+            // still no record, resolve urgently (the hero
+            // is what Mohammed is looking at). Suspect art
+            // never reaches here (path blank above).
+            return UiArtDecision(
+                identityKey = key,
+                slot = slot,
+                pending = true,
+                requestResolve = loaded,
+                urgentResolve = true,
+                wideArt = usedBackdrop,
+                fallbackUrl = providerUrl,
+                fallbackWideArt = usedBackdrop,
+            )
+        }
         if (providerUrl.isNotBlank()) {
             // Known art paints now; the record still resolves
             // (identity known) so the NEXT entry paints the
@@ -669,12 +713,15 @@ object ArtRecords {
             // find art the provider never stamped); suspect
             // art resolves for the clean canonical record.
             requestResolve = loaded,
-            urgentResolve = slot == ArtSlot.POSTER_DETAIL,
+            urgentResolve = slot == ArtSlot.POSTER_DETAIL ||
+                slot == ArtSlot.BACKDROP_FEATURED,
             // Reserve the detail wide banner only when no
             // trusted provider poster keeps the portrait
             // layout (old fetch-pending prediction).
-            wideArt = slot == ArtSlot.POSTER_DETAIL &&
-                (item.icon.isBlank() || suspect),
+            // Featured pending reserves its wide shape.
+            wideArt = slot == ArtSlot.BACKDROP_FEATURED ||
+                (slot == ArtSlot.POSTER_DETAIL &&
+                    (item.icon.isBlank() || suspect)),
         )
     }
 

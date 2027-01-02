@@ -1129,6 +1129,10 @@ object TraceHomePerf {
      * real palettes assigned and ghosts composed, so
      * first visible frame is final Featured. Bounded
      * by caller timeout; never a placeholder swap.
+     * Centre/ghost inputs are PROPER-art loaded only
+     * (Mohammed v1.2.416): any-art-loaded revealed the
+     * wrong/low provider picture, then proper art
+     * swapped in. ArtImage only reports proper art.
      */
     fun featuredFirstFrameReady(
         entryFramesElapsed: Int,
@@ -1138,6 +1142,25 @@ object TraceHomePerf {
     ): Boolean = entryFramesElapsed >= 2 &&
         centreArtLoaded && ghostArtLoaded &&
         palettesAssigned
+
+    /**
+     * Palettes reveal-ready: every non-Live title either
+     * sampled its PROPER art this entry (genuine charcoal
+     * counts — it is the real colour, not a placeholder)
+     * or restored a real assigned palette. Live titles
+     * never sample (logo art) and must not block reveal
+     * forever on their charcoal fallback.
+     */
+    fun featuredPalettesReady(
+        live: List<Boolean>,
+        sampled: List<Boolean>,
+        assignedReal: List<Boolean>,
+    ): Boolean = live.isNotEmpty() &&
+        live.size == sampled.size &&
+        live.size == assignedReal.size &&
+        live.indices.all { i ->
+            live[i] || sampled[i] || assignedReal[i]
+        }
 }
 
 /**
@@ -1146,6 +1169,10 @@ object TraceHomePerf {
  * force-stop, so cold start paints correct colours/glow
  * and exact last title on first frame, not charcoal /
  * page zero. Keyed by owner + identity list.
+ * Palette key pal2 (Mohammed v1.2.416): palettes saved
+ * under the old key could be sampled from wrong/low
+ * provider art; they are discarded, and pal2 entries
+ * are only ever assigned from proper-art samples.
  */
 internal object FeaturedBundlePrefs {
     private fun prefs(context: android.content.Context) =
@@ -1160,7 +1187,7 @@ internal object FeaturedBundlePrefs {
         count: Int,
     ): List<FeaturedPalette>? {
         val raw = prefs(context).getString(
-            "pal|$ownerKey|$itemsKey", null,
+            "pal2|$ownerKey|$itemsKey", null,
         ) ?: return null
         val parts = raw.split(";")
         if (parts.size != count) return null
@@ -1193,7 +1220,7 @@ internal object FeaturedBundlePrefs {
                 ),
             )
         prefs(context).edit().putString(
-            "pal|$ownerKey|$itemsKey",
+            "pal2|$ownerKey|$itemsKey",
             palettes.joinToString(";") {
                 hex(it.primary) + "," +
                     (it.secondary?.let(::hex) ?: "")
@@ -1599,9 +1626,14 @@ fun HeroCarousel(
                 }
                 // Pin every sampled title's assigned colour
                 // once; later insertions search around it.
+                // Genuine charcoal never pins (hue 0 would
+                // force a red candidate on a later list).
                 items.forEachIndexed { index, item ->
                     val key = "${item.type}_${item.id}"
-                    if (sampled.containsKey(key)) {
+                    if (sampled.containsKey(key) &&
+                        next[index].primary !=
+                        Color.hsl(0f, 0f, 0.13f)
+                    ) {
                         FeaturedAssignmentPins.pin(
                             key, next[index].primary,
                         )
@@ -1617,28 +1649,44 @@ fun HeroCarousel(
                 }
             }
     }
-    // Reveal-ready: centre+ghost art decoded, real
-    // palettes (persisted or sampled, never charcoal
-    // placeholder unless genuine), ghosts composed.
-    val palettesReady = assignedPalettes.isNotEmpty() &&
-        assignedPalettes.all {
-            FeaturedColorTool.hslOf(it.primary)
-                .saturation >= 0.07f ||
-                it.primary != Color.hsl(0f, 0f, 0.13f)
-        }
+    // Reveal-ready: centre+ghost PROPER art decoded
+    // (loadedArtPages only ever set by proper art),
+    // palettes sampled from proper art or restored real
+    // (genuine charcoal / Live never block), ghosts
+    // composed.
+    val palettesReady = TraceHomePerf.featuredPalettesReady(
+        live = items.map { it.type == ContentType.LIVE },
+        // Plain-map read, no snapshot subscription:
+        // recomposition arrives with the assignment
+        // landing, which is when this can flip true.
+        // (Reading sampledPalettes here would recompose
+        // the whole carousel on every sample landing.)
+        sampled = items.map {
+            colorCache.assignedSampled
+                ?.containsKey("${it.type}_${it.id}") == true
+        },
+        assignedReal = items.indices.map { i ->
+            assignedPalettes.getOrNull(i)?.let {
+                FeaturedColorTool.hslOf(it.primary)
+                    .saturation >= 0.07f ||
+                    it.primary != Color.hsl(0f, 0f, 0.13f)
+            } == true
+        },
+    )
     LaunchedEffect(
         entryFrames, loadedArtPages.toMap(),
         palettesReady, pagerState.currentPage,
     ) {
         val centre = pagerState.currentPage
+        fun pageReady(page: Int): Boolean =
+            loadedArtPages[page] == true ||
+                items.getOrNull(realIndex(page))
+                    ?.type == ContentType.LIVE
         val ghostReady = items.size <= 1 ||
-            loadedArtPages[centre - 1] == true ||
-            loadedArtPages[centre + 1] == true
+            pageReady(centre - 1) || pageReady(centre + 1)
         if (TraceHomePerf.featuredFirstFrameReady(
                 entryFrames,
-                loadedArtPages[centre] == true ||
-                    items.getOrNull(realIndex(centre))
-                        ?.type == ContentType.LIVE,
+                pageReady(centre),
                 ghostReady,
                 palettesReady,
             )
@@ -1984,8 +2032,33 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
+                                // Proper art only (ArtImage
+                                // gate): provider fallback
+                                // never marks reveal-ready.
                                 onArtLoaded = {
                                     loadedArtPages[page] = true
+                                },
+                                // Genuine grey proper art:
+                                // charcoal is its real
+                                // palette, sampled-final so
+                                // reveal never waits on it.
+                                onArtNoColour = {
+                                    val key =
+                                        "${item.type}_${item.id}"
+                                    val charcoal = FeaturedPalette(
+                                        primary = Color.hsl(
+                                            0f, 0f, 0.13f,
+                                        ),
+                                        secondary = null,
+                                    )
+                                    if (sampledPalettes[key] !=
+                                        charcoal
+                                    ) {
+                                        sampledPalettes[key] =
+                                            charcoal
+                                        colorCache.sampled[key] =
+                                            charcoal
+                                    }
                                 },
                                 onArtColor = { palette, _ ->
                                     val key = "${item.type}_${item.id}"

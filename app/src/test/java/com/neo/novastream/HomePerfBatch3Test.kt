@@ -61,6 +61,6 @@ class HomePerfBatch3Test {
             "ui/src/main/java/com/neo/novastream/ui/" +
                 "ComponentsPoster.kt",
         )
-        assertTrue(source.contains("if (frozen.pending)"))
+        assertTrue(source.contains("if (frozen.pending && !fallbackAccepted)"))
     }
 }

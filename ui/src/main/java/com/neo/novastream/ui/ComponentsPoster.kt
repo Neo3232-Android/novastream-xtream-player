@@ -74,6 +74,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 
 val PrefetchExtraKey = coil3.Extras.Key(default = false)
 
+/** Featured proper-art wait: how long pending Featured
+ *  holds provider art back for the proper record before
+ *  the bounded provider fallback paints (offline safety).
+ *  Recorded titles land from the local snapshot preload
+ *  far inside this; only a first-ever network resolve or
+ *  a transient failure ever reaches it. */
+const val FEATURED_PROPER_ART_WAIT_MS = 2_500L
+
 // Shimmer + poster/art/avatar art, extracted verbatim
 // from Components.kt (audit J). Same package. PosterImage
 // (live logos + remaining legacy surfaces) and ArtImage
@@ -752,16 +760,40 @@ private fun ArtDecisionImage(
     var frozen by remember(freezeKey, slot) {
         mutableStateOf(live)
     }
+    // Featured proper-art wait (Mohammed v1.2.416): pending
+    // Featured holds provider art back until the proper
+    // record lands. Bounded safety only: if no record
+    // lands within the wait (offline / transient failure),
+    // the provider fallback paints frozen for this entry —
+    // and a record landing after that must NOT swap it
+    // mid-view, so the freeze effect stops accepting.
+    var fallbackAccepted by remember(freezeKey, slot) {
+        mutableStateOf(false)
+    }
+    if (frozen.pending && frozen.fallbackUrl.isNotBlank() &&
+        !fallbackAccepted
+    ) {
+        LaunchedEffect(frozen.identityKey) {
+            delay(FEATURED_PROPER_ART_WAIT_MS)
+            fallbackAccepted = true
+        }
+    }
     // Home-perf batch 3: a landed (non-pending) decision is
     // frozen for the entry by design, so most Home cards need
     // no freeze effect at all. Only pending art watches for
     // its record to land (placeholder -> first art, once).
-    if (frozen.pending) {
+    if (frozen.pending && !fallbackAccepted) {
         LaunchedEffect(live) {
             frozen = freezeArtDecision(frozen, live)
         }
     }
-    val decision = frozen
+    val decision = if (fallbackAccepted && frozen.pending &&
+        frozen.fallbackUrl.isNotBlank()
+    ) {
+        frozen.withFallback()
+    } else {
+        frozen
+    }
     // Audit #3: load state is keyed by the DECISION, not
     // just the entry. A provider-art error must not block
     // the landed record art, and loaded-cover from the old
@@ -838,7 +870,15 @@ private fun ArtDecisionImage(
         } == true
     }
     val showCover = loadedCover || memoryWarmCover
-    if (memoryWarmCover && onArtLoaded != null) {
+    // First-frame gate counts PROPER art only (Mohammed
+    // v1.2.416): provider fallback art loading must never
+    // reveal Home as "final Featured". A definitive blank
+    // record is final too — its monogram is the art, and
+    // no Coil success will ever fire for it.
+    if (onArtLoaded != null && decision.properArt &&
+        (memoryWarmCover ||
+            (decision.url.isBlank() && !decision.pending))
+    ) {
         LaunchedEffect(decision.cacheKey) { onArtLoaded() }
     }
     Box(
@@ -883,8 +923,22 @@ private fun ArtDecisionImage(
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
                 onSuccess = { state ->
-                    onArtLoaded?.invoke()
-                    if (onArtColor != null) {
+                    // Proper art only for the first-frame
+                    // gate (see memoryWarmCover above).
+                    if (decision.properArt) {
+                        onArtLoaded?.invoke()
+                    }
+                    // Featured palette/glow samples the
+                    // PROPER picture only: sampling provider
+                    // fallback art persisted wrong colours
+                    // that painted first next launch, then
+                    // swapped when proper art sampled.
+                    // Title cards keep sampling their
+                    // showing art exactly as before.
+                    if (onArtColor != null &&
+                        (slot != ArtSlot.BACKDROP_FEATURED ||
+                            decision.properArt)
+                    ) {
                         val bitmap = (state.result.image as?
                             coil3.BitmapImage)?.bitmap
                         val key = decision.cacheKey
@@ -1211,10 +1265,22 @@ fun artImageRequest(
                 "|${decode.first}x${decode.second}"
         )
         .diskCacheKey(decision.pictureKey + "|" + tmdbSizeSegment(decision.url))
+        // Featured never paints the low w300 backdrop-thumb
+        // under the w1280 hero (Mohammed v1.2.416: pics
+        // started low, then switched to proper art): the
+        // first Featured picture is the proper hero decode
+        // itself, over the monogram/gradient until it
+        // lands. Detail keeps its same-picture grid
+        // placeholder (navigated from that exact card).
         .placeholderMemoryCacheKey(
-            decision.placeholderCacheKey +
-                "|${placeholderDecode.first}" +
-                "x${placeholderDecode.second}"
+            if (decision.slot == ArtSlot.BACKDROP_FEATURED) {
+                decision.cacheKey +
+                    "|${decode.first}x${decode.second}"
+            } else {
+                decision.placeholderCacheKey +
+                    "|${placeholderDecode.first}" +
+                    "x${placeholderDecode.second}"
+            }
         )
         .allowHardware(true)
         .apply { extras[PrefetchExtraKey] = prefetch }

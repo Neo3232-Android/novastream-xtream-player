@@ -1081,18 +1081,24 @@ fun NovaApp(vm: AppViewModel) {
         com.neo.novastream.data.PerformanceEngine
             .noteScreenState(section?.name ?: "home")
     }
-    // Startup reveal gate (Mohammed 2027-01-02): Home
-    // composes/loads under splash; first visible frame
-    // is final Featured. Bounded timeout below.
-    var startupRevealed by remember { mutableStateOf(false) }
-    LaunchedEffect(state.ready, state.profiles.isEmpty()) {
-        if (state.ready && state.profiles.isNotEmpty() &&
-            !startupRevealed
-        ) {
-            kotlinx.coroutines.delay(1_800)
-            startupRevealed = true
-        }
+    // Startup splash logic (Mohammed exact, 2027-01-02):
+    // Home ready inside the decide grace -> NO splash at
+    // all. Home not ready -> Liquid Silk splash, and once
+    // shown the full sting + hold completes before the
+    // gentle dissolve, even if Home readies mid-sting.
+    // Featured timeout is gate-aware (SplashGate): starts
+    // when Home actually composes, runs past the 2.5s
+    // proper-art wait, never reveals proper Featured early
+    // and never cuts the sting. Driver loop below, after
+    // the navigation state it reads is declared.
+    var splashPhase by remember {
+        mutableStateOf(SplashGate.Phase.DECIDING)
     }
+    var featuredReady by remember { mutableStateOf(false) }
+    val startupRevealed =
+        splashPhase == SplashGate.Phase.NO_SPLASH ||
+            splashPhase == SplashGate.Phase.DISSOLVING ||
+            splashPhase == SplashGate.Phase.DONE
     var savedDetailKey by rememberSaveable { mutableStateOf("") }
     // Process-death restore (audit2 #40): navigation
     // chrome is saveable; the player request and PIN
@@ -1138,6 +1144,78 @@ fun NovaApp(vm: AppViewModel) {
     var searchGenre by rememberSaveable { mutableStateOf("") }
     var appUnlocked by remember { mutableStateOf(false) }
     var kidsUnlocked by remember { mutableStateOf(false) }
+    // Splash driver: 16ms ticks only until reveal, then the
+    // loop exits for good. Inputs recomputed every
+    // recomposition; time transitions happen here.
+    val splashHomeDestination = state.ready &&
+        state.profiles.isNotEmpty() && !showProfiles &&
+        !(state.settings.kidsMode && !kidsUnlocked) &&
+        !(state.settings.appLockEnabled && !appUnlocked) &&
+        (section == null || section == Section.HOME) &&
+        !state.showLoadingScreen
+    val splashDestinationReady = state.ready &&
+        (state.showLoadingScreen ||
+            state.profiles.isEmpty() || showProfiles ||
+            (state.settings.kidsMode && !kidsUnlocked) ||
+            (state.settings.appLockEnabled && !appUnlocked) ||
+            (section != null && section != Section.HOME) ||
+            featuredReady)
+    val splashSuperseded = playRequest != null ||
+        detailItem != null || actorPerson != null ||
+        overlay != null
+    val splashInputs = rememberUpdatedState(
+        Triple(
+            splashDestinationReady,
+            splashHomeDestination,
+            splashSuperseded,
+        ),
+    )
+    LaunchedEffect(Unit) {
+        val startMs = android.os.SystemClock.uptimeMillis()
+        var splashStartMs: Long? = null
+        var dissolveStartMs: Long? = null
+        var homeComposedAtMs: Long? = null
+        while (splashPhase != SplashGate.Phase.DONE &&
+            splashPhase != SplashGate.Phase.NO_SPLASH
+        ) {
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            val elapsedMs = nowMs - startMs
+            val (ready, homeDest, superseded) =
+                splashInputs.value
+            if (homeDest && homeComposedAtMs == null) {
+                homeComposedAtMs = elapsedMs
+            }
+            val next = SplashGate.nextPhase(
+                phase = splashPhase,
+                sinceStartMs = elapsedMs,
+                splashElapsedMs = splashStartMs
+                    ?.let { nowMs - it },
+                dissolveElapsedMs = dissolveStartMs
+                    ?.let { nowMs - it },
+                destinationReady = ready,
+                gateDeadlineMs = homeComposedAtMs?.plus(
+                    SplashGate.FEATURED_GATE_TIMEOUT_MS,
+                ),
+                superseded = superseded,
+                reduceMotion = AnimationPrefs.reduceMotion,
+            )
+            if (next != splashPhase) {
+                if (next == SplashGate.Phase.SPLASH) {
+                    splashStartMs = nowMs
+                }
+                if (next == SplashGate.Phase.DISSOLVING) {
+                    dissolveStartMs = nowMs
+                }
+                splashPhase = next
+            }
+            if (next == SplashGate.Phase.DONE ||
+                next == SplashGate.Phase.NO_SPLASH
+            ) {
+                break
+            }
+            delay(16)
+        }
+    }
     LaunchedEffect(state.settings.kidsMode) {
         if (state.settings.kidsMode) {
             kidsUnlocked = false
@@ -1511,6 +1589,7 @@ fun NovaApp(vm: AppViewModel) {
             }
         }
     }
+    Box(Modifier.fillMaxSize()) {
     NovaStreamTheme(state.settings) {
         if (state.ready && state.settings.appLockEnabled && !appUnlocked &&
             playRequest == null
@@ -1729,7 +1808,8 @@ fun NovaApp(vm: AppViewModel) {
         }
 
         if (!state.ready) {
-            StartupSplash()
+            // Cover/splash overlay below paints this state;
+            // Home composes under it once ready.
             return@NovaStreamTheme
         }
 
@@ -2181,7 +2261,7 @@ fun NovaApp(vm: AppViewModel) {
                                     overlay == null &&
                                     playRequest == null,
                                 onFeaturedReady = {
-                                    startupRevealed = true
+                                    featuredReady = true
                                 },
                             )
                             Section.LIVE -> BrowseHost(
@@ -2234,24 +2314,6 @@ fun NovaApp(vm: AppViewModel) {
                 }
             }
         }
-        if (!startupRevealed &&
-            currentSection == Section.HOME &&
-            detailItem == null && actorPerson == null &&
-            overlay == null
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize().zIndex(20f)
-                    .clickable(
-                        interactionSource = remember {
-                            androidx.compose.foundation.interaction
-                                .MutableInteractionSource()
-                        },
-                        indication = null,
-                    ) {},
-            ) {
-                StartupSplash()
-            }
-        }
         if (showViewers) {
             ViewerSwitcherHost(
                 vm = vm,
@@ -2262,6 +2324,37 @@ fun NovaApp(vm: AppViewModel) {
                 },
             )
         }
+    }
+    // Startup cover/splash: ONE call site above every
+    // destination, so the sting clock never restarts when
+    // state.ready flips the branch underneath. DECIDING is
+    // a plain Deep Ocean cover (Home proving ready — if it
+    // does, no splash ever showed); SPLASH/DISSOLVING is
+    // the Liquid Silk sting completing + gentle dissolve.
+    if (splashPhase == SplashGate.Phase.DECIDING ||
+        splashPhase == SplashGate.Phase.SPLASH ||
+        splashPhase == SplashGate.Phase.DISSOLVING
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().zIndex(20f)
+                .clickable(
+                    interactionSource = remember {
+                        androidx.compose.foundation.interaction
+                            .MutableInteractionSource()
+                    },
+                    indication = null,
+                ) {},
+        ) {
+            if (splashPhase == SplashGate.Phase.DECIDING) {
+                StartupDecideCover()
+            } else {
+                StartupSplash(
+                    dissolving = splashPhase ==
+                        SplashGate.Phase.DISSOLVING,
+                )
+            }
+        }
+    }
     }
 }
 

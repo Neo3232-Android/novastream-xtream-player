@@ -1060,20 +1060,65 @@
    "user_action": "Open app cold/warm",
    "screen_path": "Window splash -> Stream River splash -> Home Featured",
    "code_entry": "StreamRiverSplash.flowAt",
-   "data_source": "Mohammed chose L Stream River 2027-01-02 premium pass; approved motion preview geometry/timing; exact transparent logo no black box",
-   "visible_result": "River of light flows S-curve, sparkles wake, exact transparent logo ignites at bend, Streamora/FLOW INTO THE STORY rises; ~1.25s sting, reveal never gated on animation, Home ready shows immediately, reduce-motion static final frame",
+   "data_source": "Mohammed chose M Liquid Silk Current 2027-01-02 (L river lines rejected as fake); preview option-m-liquid-silk-current geometry/timing; exact transparent logo no black box",
+   "visible_result": "Volumetric liquid-silk current flows S-curve through logo centre, motes carried downstream, exact transparent logo ignites, Streamora/FLOW INTO THE STORY lands ~1.45s; Home ready = no splash, shown splash completes sting+hold+dissolve; reduce-motion static final frame",
    "failure_result": "basic/black-box splash, logo swap, animation delays Home, janky splash",
-   "behaviour_test": "streamRiverSplashIgnitesAtBendThenWordmark",
+   "behaviour_test": "liquidSilkTimingMatchesPreviewM",
    "test_file": "app/src/test/java/com/neo/novastream/V416StreamRiverSplashTest.kt",
    "test_must_reference": [
     "StreamRiverSplash.flowAt",
-    "StreamRiverSplash.igniteAt"
+    "StreamRiverSplash.igniteAt",
+    "StreamRiverSplash.textAt"
    ],
    "files": [
     "ui/src/main/java/com/neo/novastream/ui/StartupSplash.kt",
     "ui/src/main/java/com/neo/novastream/ui/ComponentsCards.kt",
     "app/src/main/java/com/neo/novastream/ui/Screens.kt",
     "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
+  },
+  {
+   "id": "featured-proper-art-first-frame",
+   "user_action": "Open app / return Home, Featured centre+ghost",
+   "screen_path": "Splash -> Home Featured carousel",
+   "code_entry": "ArtRecords.decide",
+   "data_source": "Mohammed v1.2.416 screenshots: Featured pics start wrong/low then switch proper art; provider art froze before record snapshot loaded/existed, gate accepted any art, palette sampled provider pic, w300 thumb under w1280 hero",
+   "visible_result": "Proper record backdrop w1280 (or poster w780 / definitive miss/blank) is first Featured picture; provider art held as 2.5s bounded fallback only, never gate/palette; palette/glow sampled from proper art only; no low thumb placeholder",
+   "failure_result": "Wrong/low provider pic first then proper swap, wrong palette/glow first frame",
+   "behaviour_test": "featuredBeforeSnapshotLoadsNeverFreezesProviderArt",
+   "test_file": "app/src/test/java/com/neo/novastream/FeaturedProperArtTest.kt",
+   "test_must_reference": [
+    "ArtRecords.decide"
+   ],
+   "files": [
+    "core/src/main/java/com/neo/novastream/data/ArtSlot.kt",
+    "data/src/main/java/com/neo/novastream/data/ArtRecord.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
+    "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+    "app/src/test/java/com/neo/novastream/FeaturedProperArtTest.kt",
+    "tools/wiring-claims.json"
+   ]
+  },
+  {
+   "id": "splash-liquid-silk-gate-logic",
+   "user_action": "Open app cold/warm",
+   "screen_path": "Window splash -> (no splash | Liquid Silk splash) -> Home Featured",
+   "code_entry": "SplashGate.nextPhase",
+   "data_source": "Mohammed 2027-01-02 logic exact + preview M option-m-liquid-silk-current/render_river.py: Home ready = no splash at all; not ready = splash completes full sting; fake river lines rejected",
+   "visible_result": "Home ready in 300ms decide grace shows no splash; otherwise volumetric AGSL liquid-silk current (domain-warped fBm, breathing width, pools/gaps, motes, Deep Ocean, exact transparent logo) completes 1.45s wordmark sting + hold + 500ms gentle dissolve, never mini-second cut; Featured timeout gate-aware 2.8s after Home composes past 2.5s proper-art wait; reduce-motion static final frame",
+   "failure_result": "splash flash when Home ready, sting cut mid-flow, fake drawn river lines, proper Featured revealed early by blind timer, janky splash",
+   "behaviour_test": "splashOnlyWhenHomeNotReadyAndStingCompletes",
+   "test_file": "app/src/test/java/com/neo/novastream/V416StreamRiverSplashTest.kt",
+   "test_must_reference": [
+    "SplashGate.nextPhase",
+    "SplashGate.Phase.NO_SPLASH",
+    "StreamRiverSplash.HOLD_END_MS"
+   ],
+   "files": [
+    "ui/src/main/java/com/neo/novastream/ui/StartupSplash.kt",
+    "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+    "app/src/test/java/com/neo/novastream/V416StreamRiverSplashTest.kt",
     "tools/wiring-claims.json"
    ]
   }

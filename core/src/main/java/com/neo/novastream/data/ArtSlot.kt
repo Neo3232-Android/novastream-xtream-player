@@ -101,7 +101,36 @@ data class UiArtDecision(
     // Explicit placeholder key when the slot default is not
     // the same picture (episode fallback vs own still).
     val placeholderKeyOverride: String = "",
+    // Featured proper-art gate (Mohammed screenshots
+    // v1.2.416): true only when this decision is the FINAL
+    // art for the title — a landed record (canonical /
+    // search / cache, a definitive provider-miss, or a
+    // definitive blank). Provider art painted while no
+    // record exists is NOT proper: it must never satisfy
+    // the startup first-frame gate and never be sampled
+    // for the Featured palette/glow, or the wrong/low
+    // provider picture (and its colours) paint first and
+    // the proper TMDB backdrop swaps in on a later entry.
+    val properArt: Boolean = false,
+    // Pending Featured only: the trusted provider art held
+    // back while the proper record resolves. The UI paints
+    // it only after a bounded wait (offline / transient
+    // failure safety), frozen for that entry; it is never
+    // the first picture while a record can still land.
+    val fallbackUrl: String = "",
+    val fallbackWideArt: Boolean = false,
 ) {
+    /** Bounded-wait fallback accepted: provider art frozen
+     *  for this entry (properArt stays false, so the gate
+     *  and palette still never claim it). Copy recomputes
+     *  the stored cache/picture keys for the new URL. */
+    fun withFallback(): UiArtDecision = copy(
+        url = fallbackUrl,
+        pending = false,
+        requestResolve = false,
+        urgentResolve = false,
+        wideArt = fallbackWideArt,
+    )
     /** Normalized picture identity: TMDB size segment
      *  stripped, so provider v0 and record v1 of the SAME
      *  picture share one Coil entry (no re-download, no
