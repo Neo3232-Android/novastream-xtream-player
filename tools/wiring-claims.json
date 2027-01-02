@@ -777,6 +777,65 @@
    "files": [
     "app/src/main/java/com/neo/novastream/ui/Screens.kt"
    ]
+  },
+  {
+   "id": "startup-reopen-herd-settle",
+   "user_action": "Update app, reopen, immediately scroll Home",
+   "screen_path": "Cold start > Home first frames/scroll",
+   "code_entry": "BackgroundWorkGate.noteProcessStart",
+   "data_source": "scroll/poster settle gate + PerformanceEngine.run admission",
+   "visible_result": "background discovery/prewarm/art work waits startup settle from launch; run() work settles even when immediately admitted; Cast/updater staged past settle; visible paint/posters/urgent taps never wait",
+   "failure_result": "epoch gate stamps + immediately-admitted run() release full-pool scans into first frames beside JIT/shader/poster decode",
+   "behaviour_test": "runWaitsStartupSettleEvenWhenImmediatelyAdmitted",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "BackgroundWorkGate.noteProcessStart",
+    "PerformanceEngine.run",
+    "Lane.DISCOVERY"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PosterLoads.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/src/main/java/com/neo/novastream/MainActivity.kt",
+    "app/build.gradle.kts"
+   ]
+  },
+  {
+   "id": "forever-stutter-frame-budget-gate",
+   "user_action": "Scroll Home/See All/Browse on GT 6 then export diagnostics",
+   "screen_path": "Home/See All/Browse > Settings diagnostics",
+   "code_entry": "PerformanceEngine.frameBudgetVerdict",
+   "data_source": "JankStats frames/janky per screen + engine bypass counters",
+   "visible_result": "diagnostics frameBudget verdict PASS/FAIL/UNPROVEN per strict screen (<=2% janky, min 300 frames), bypassed/unrouted/unregistered shown; UNPROVEN/FAIL blocks smooth claim",
+   "failure_result": "build called smooth from sampler/CI while GT 6 jank exceeds budget or sample too small",
+   "behaviour_test": "frameBudgetGatePerScreenPassFailUnproven",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "PerformanceEngine.frameBudgetVerdict",
+    "FrameBudgetVerdict.UNPROVEN"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt"
+   ]
+  },
+  {
+   "id": "forever-stutter-startup-choreographer-scroll",
+   "user_action": "Reopen app and immediately scroll Home",
+   "screen_path": "Cold start > Home first seconds/scroll",
+   "code_entry": "StartupChoreographer.phaseAt",
+   "data_source": "startup settle window + scroll state + PerformanceEngine admission/checkpoint",
+   "visible_result": "first seconds visible-only, background warmth after settle, no new non-urgent admission while scrolling, in-flight discovery yields/aborts keeping painted rows, Animation v2/glow measured not downgraded",
+   "failure_result": "background herd or mid-scan discovery competes with first scroll/touch/playback",
+   "behaviour_test": "startupChoreographerVisibleOnlyThenWarmth",
+   "test_file": "app/src/test/java/com/neo/novastream/PerformanceEngineTest.kt",
+   "test_must_reference": [
+    "StartupChoreographer.phaseAt",
+    "StartupChoreographer.backgroundAllowed"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/PosterLoads.kt",
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt"
+   ]
   }
  ],
  "bypass_allowlist": [

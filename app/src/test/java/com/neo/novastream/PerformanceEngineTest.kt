@@ -7,6 +7,7 @@ import com.neo.novastream.data.ContentType
 import com.neo.novastream.data.DegradationTiers
 import com.neo.novastream.data.Discovery
 import com.neo.novastream.data.PerformanceEngine
+import com.neo.novastream.data.StartupChoreographer
 import com.neo.novastream.data.StreamItem
 import com.neo.novastream.data.TitleCardStyle
 import kotlinx.coroutines.async
@@ -1099,6 +1100,170 @@ class PerformanceEngineTest {
         try {
             assertFalse(BackgroundWorkGate.canRunNow())
         } finally {
+            val field = BackgroundWorkGate.javaClass
+                .getDeclaredField("lastScrollActivityMs")
+            field.isAccessible = true
+            (field.get(BackgroundWorkGate) as
+                java.util.concurrent.atomic.AtomicLong).set(0L)
+        }
+    }
+
+    @Test
+    fun startupSettleRunsFromProcessStartNotEpoch() {
+        // Reopen herd (v1.2.406): epoch timestamps made the
+        // settle already satisfied at cold start.
+        val startMs = 2_000_000L
+        assertFalse(
+            BackgroundWorkGate.canRun(
+                nowMs = startMs + 100,
+                scrollingNow = false,
+                lastScrollActivityMs = startMs,
+                posterPending = 0,
+                lastPosterActivityMs = startMs,
+            ),
+        )
+        assertTrue(
+            BackgroundWorkGate.canRun(
+                nowMs = startMs +
+                    BackgroundWorkGate.SETTLE_MS,
+                scrollingNow = false,
+                lastScrollActivityMs = startMs,
+                posterPending = 0,
+                lastPosterActivityMs = startMs,
+            ),
+        )
+    }
+
+    @Test
+    fun runWaitsStartupSettleEvenWhenImmediatelyAdmitted() =
+        runBlocking {
+            // Home discovery at cold start: nothing scrolling
+            // yet, so admission passes at once; run() must
+            // still hold the scan out of the first frames.
+            BackgroundWorkGate.noteProcessStart()
+            val started = java.util.concurrent.atomic
+                .AtomicBoolean(false)
+            val job = async {
+                PerformanceEngine.run(
+                    PerformanceEngine.Lane.DISCOVERY,
+                    label = "test-startup-settle",
+                ) {
+                    started.set(true)
+                }
+            }
+            try {
+                delay(400)
+                assertFalse(started.get())
+                assertFalse(BackgroundWorkGate.canRunNow())
+            } finally {
+                job.cancel()
+                // Restore epoch stamps so later tests are not
+                // held by this settle window.
+                val field = BackgroundWorkGate.javaClass
+                    .getDeclaredField("lastScrollActivityMs")
+                field.isAccessible = true
+                (field.get(BackgroundWorkGate) as
+                    java.util.concurrent.atomic.AtomicLong).set(0L)
+                com.neo.novastream.data.PosterLoads
+                    .noteActivityAt(0L)
+                BackgroundWorkGate.onPosterActivity()
+            }
+        }
+
+    @Test
+    fun frameBudgetGatePerScreenPassFailUnproven() {
+        // Forever-stutter ship criteria: strict scroll
+        // screens <=2% JankStats janky, too few frames is
+        // UNPROVEN never PASS.
+        assertEquals(
+            PerformanceEngine.FrameBudgetVerdict.UNPROVEN,
+            PerformanceEngine.frameBudgetVerdict(
+                PerformanceEngine.ScreenBudget.HOME,
+                frames = 100, janky = 0,
+            ),
+        )
+        assertEquals(
+            PerformanceEngine.FrameBudgetVerdict.PASS,
+            PerformanceEngine.frameBudgetVerdict(
+                PerformanceEngine.ScreenBudget.HOME,
+                frames = 1_052, janky = 8,
+            ),
+        )
+        assertEquals(
+            PerformanceEngine.FrameBudgetVerdict.FAIL,
+            PerformanceEngine.frameBudgetVerdict(
+                PerformanceEngine.ScreenBudget.SEE_ALL,
+                frames = 1_000, janky = 50,
+            ),
+        )
+        assertEquals(
+            PerformanceEngine.FrameBudgetVerdict.PASS,
+            PerformanceEngine.frameBudgetVerdict(
+                PerformanceEngine.ScreenBudget.SETTINGS,
+                frames = 1_000, janky = 50,
+            ),
+        )
+        assertTrue(
+            PerformanceEngine.frameBudgetLine()
+                .contains("frameBudget["),
+        )
+    }
+
+    @Test
+    fun startupChoreographerVisibleOnlyThenWarmth() {
+        assertEquals(
+            StartupChoreographer.Phase.VISIBLE_ONLY,
+            StartupChoreographer.phaseAt(0L),
+        )
+        assertEquals(
+            StartupChoreographer.Phase.VISIBLE_ONLY,
+            StartupChoreographer.phaseAt(
+                BackgroundWorkGate.SETTLE_MS - 1,
+            ),
+        )
+        assertEquals(
+            StartupChoreographer.Phase.WARMTH,
+            StartupChoreographer.phaseAt(
+                BackgroundWorkGate.SETTLE_MS,
+            ),
+        )
+        assertFalse(
+            StartupChoreographer.backgroundAllowed(
+                elapsedMs = 100L, urgent = false,
+            ),
+        )
+        // Urgent tapped/visible work is never choreographed.
+        assertTrue(
+            StartupChoreographer.backgroundAllowed(
+                elapsedMs = 100L, urgent = true,
+            ),
+        )
+    }
+
+    @Test
+    fun scrollProtectionBlocksNewAdmissionExceptEffects() {
+        BackgroundWorkGate.onScrollingChanged(true)
+        try {
+            for (lane in PerformanceEngine.Lane.entries) {
+                val allowed = PerformanceEngine.admit(
+                    lane, countDeferred = false,
+                )
+                when (lane) {
+                    PerformanceEngine.Lane.URGENT,
+                    PerformanceEngine.Lane.RECORDING,
+                    PerformanceEngine.Lane.EFFECTS ->
+                        assertTrue("$lane", allowed)
+                    else -> assertFalse("$lane", allowed)
+                }
+            }
+            // In-flight work checkpoints/yields to scroll.
+            assertTrue(
+                PerformanceEngine.shouldYield(
+                    PerformanceEngine.Lane.DISCOVERY,
+                ),
+            )
+        } finally {
+            BackgroundWorkGate.onScrollingChanged(false)
             val field = BackgroundWorkGate.javaClass
                 .getDeclaredField("lastScrollActivityMs")
             field.isAccessible = true

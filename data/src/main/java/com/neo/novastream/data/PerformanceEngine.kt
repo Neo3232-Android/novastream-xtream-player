@@ -1050,12 +1050,17 @@ object PerformanceEngine {
         // driven wait (core hardening), no polling; the
         // watchdog below only bounds the work itself.
         if (!isExempt(lane)) {
-            val (admitted, wasDeferred) = waitForAdmission(lane)
-            // Preserve the old release shape: only work that
-            // actually deferred also waits for scroll/poster
-            // settle; immediately-admitted work starts now,
-            // and breaker-open rejects without a gate wait.
-            if (admitted && wasDeferred) {
+            val (admitted, _) = waitForAdmission(lane)
+            // Startup herd (v1.2.406, Mohammed GT 6
+            // v1.2.405 reopen stutter): immediately-admitted
+            // work used to skip the scroll/poster settle
+            // entirely, so Home discovery's full-pool scan
+            // started into the first frames at cold start
+            // (nothing scrolling yet = admitted). Non-urgent
+            // run() work now always waits out the settle;
+            // EFFECTS keeps its visible-glow exemption and
+            // breaker-open still rejects without a gate wait.
+            if (admitted && lane != Lane.EFFECTS) {
                 BackgroundWorkGate.awaitIdleStrict()
             }
         }
@@ -1165,7 +1170,8 @@ object PerformanceEngine {
         } + engineLine() + " crit=${criticalDepth.get()}" +
             " degraded=${isDegraded()} " + jankLine() +
         phaseLine().takeIf { it.isNotEmpty() }
-            ?.let { " phases[$it]" }.orEmpty()
+            ?.let { " phases[$it]" }.orEmpty() +
+            " " + frameBudgetLine()
 
     /** Phase 3 totals: admitted/deferred/cancelled/
      *  bypassed/urgent across lanes + screen + learned
@@ -1305,6 +1311,68 @@ object PerformanceEngine {
         val screen = states["screen"] ?: "unknown"
         jankByScreen.getOrPut(screen) { AtomicLong(0) }
             .incrementAndGet()
+    }
+
+    /**
+     * Forever-stutter frame budget (Mohammed approved
+     * 2027-01-02): per-screen GT 6 proof criteria, pure
+     * and behaviour-tested. A screen with too few frames
+     * is UNPROVEN, never PASS. JankStats is the verdict
+     * source (expected-duration jank); the FrameMetrics
+     * TOTAL sampler counts idle-paced glow/backdrop
+     * frames over 16ms and is phase evidence only, which
+     * is why sampler 48% and JankStats <1% can both be
+     * honest. Animation v2 / B vivid glow are measured
+     * (anim/gpu/issue phases), never downgraded to pass.
+     */
+    enum class FrameBudgetVerdict { PASS, FAIL, UNPROVEN }
+
+    fun frameBudgetVerdict(
+        screen: ScreenBudget,
+        frames: Long,
+        janky: Long,
+    ): FrameBudgetVerdict {
+        if (frames < FRAME_BUDGET_MIN_FRAMES) {
+            return FrameBudgetVerdict.UNPROVEN
+        }
+        // Strict screens Mohammed scrolls: <=2% janky.
+        // Player/settings/other: <=5% (controls/idle).
+        val limitPercent = when (screen) {
+            ScreenBudget.HOME, ScreenBudget.SEE_ALL,
+            ScreenBudget.BROWSE -> 2L
+            else -> 5L
+        }
+        return if (janky * 100L <= frames * limitPercent) {
+            FrameBudgetVerdict.PASS
+        } else {
+            FrameBudgetVerdict.FAIL
+        }
+    }
+
+    const val FRAME_BUDGET_MIN_FRAMES = 300L
+
+    /** GT 6 proof line: overall + scrolling verdicts and
+     *  the bypass counters that must stay zero. Ship
+     *  claims need PASS here AND Mohammed's felt verdict;
+     *  UNPROVEN/FAIL blocks calling a build smooth. */
+    fun frameBudgetLine(): String {
+        val overall = frameBudgetVerdict(
+            screenBudget, jankTotalFrames.get(),
+            jankFrames.get(),
+        )
+        val scrolling = frameBudgetVerdict(
+            ScreenBudget.HOME, jankTotalFrames.get(),
+            jankWhileScrolling.get(),
+        )
+        val d = diagnostics().values
+        return "frameBudget[screen=" +
+            "${screenBudget.name.lowercase()} " +
+            "verdict=$overall scrolling=$scrolling " +
+            "minFrames=$FRAME_BUDGET_MIN_FRAMES " +
+            "bypassed=${d.sumOf { it.bypassed }} " +
+            "unrouted=${d.sumOf { it.activeUnrouted }} " +
+            "unregistered=" +
+            "${d.sumOf { it.unregisteredInFlight }}]"
     }
 
     fun jankLine(): String {

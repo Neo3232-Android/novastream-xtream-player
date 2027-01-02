@@ -126,7 +126,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    private fun runWhenIdle(fallbackMs: Long, block: () -> Unit) {
+    private fun runWhenIdle(
+        fallbackMs: Long,
+        minDelayMs: Long = 0L,
+        block: () -> Unit,
+    ) {
         var ran = false
         fun runOnce() {
             if (!ran) {
@@ -134,13 +138,19 @@ class MainActivity : AppCompatActivity() {
                 block()
             }
         }
-        window.decorView.post {
+        // Cold-start staging (v1.2.406): a Looper idle moment
+        // can occur between the first frames, so idle alone
+        // let Cast init + updater check land in the reopen
+        // herd. minDelayMs holds them past the startup
+        // settle window first; the idle/fallback shape and
+        // the work itself are unchanged.
+        window.decorView.postDelayed({
             android.os.Looper.myQueue().addIdleHandler {
                 runOnce()
                 false
             }
             window.decorView.postDelayed({ runOnce() }, fallbackMs)
-        }
+        }, minDelayMs)
     }
 
     private fun initCastDeferred() {
@@ -192,6 +202,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         createdAtMs = System.currentTimeMillis()
+        // Startup settle runs from launch, not epoch
+        // (v1.2.406 reopen herd): background lanes wait out
+        // the first frames instead of releasing into them.
+        com.neo.novastream.data.BackgroundWorkGate
+            .noteProcessStart(createdAtMs)
         // Gated logging: debug builds only, URLs redacted.
         // :ui reads data singletons through the :core bridge
         // (integration K); install before first composition.
@@ -272,7 +287,9 @@ class MainActivity : AppCompatActivity() {
         }
         // After first frame + idle (4s fallback): Cast init
         // must not compete with cold composition/scroll.
-        runWhenIdle(fallbackMs = 4_000) { initCastDeferred() }
+        runWhenIdle(fallbackMs = 4_000, minDelayMs = 3_500) {
+            initCastDeferred()
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -308,7 +325,7 @@ class MainActivity : AppCompatActivity() {
             if (castInitDone) {
                 vm.checkForUpdatesOnForeground()
             } else {
-                runWhenIdle(fallbackMs = 4_000) {
+                runWhenIdle(fallbackMs = 4_000, minDelayMs = 3_500) {
                     vm.checkForUpdatesOnForeground()
                 }
             }

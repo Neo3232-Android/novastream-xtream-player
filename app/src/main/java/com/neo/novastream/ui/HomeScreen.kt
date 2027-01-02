@@ -422,7 +422,19 @@ fun HomeScreen(
                 franchise = seedItems.take(8).map { seed ->
                     seed to vm.cachedFranchise(seed).orEmpty()
                 },
-                shouldContinue = { scope.isActive },
+                // Scroll protection (forever-stutter): a
+                // fling/player/critical/degraded window
+                // starting mid-scan pauses the scan by
+                // aborting it; painted rows stay (below).
+                shouldContinue = {
+                    scope.isActive &&
+                        !com.neo.novastream.data
+                            .PerformanceEngine.shouldYield(
+                                com.neo.novastream.data
+                                    .PerformanceEngine
+                                    .Lane.DISCOVERY,
+                            )
+                },
             )
                 }
             }
@@ -435,8 +447,15 @@ fun HomeScreen(
         ) {
             HomeDiscoveryCache.put(discoveryKey, computed)
             vm.saveHomeDiscovery(computed)
+            value = computed
+        } else if (value.recommendations.isEmpty() &&
+            value.personalizedRows.isEmpty()
+        ) {
+            // Nothing painted and nothing computed (genuine
+            // empty or yield-aborted first compute): keep
+            // the empty state, never blank painted rows.
+            value = computed
         }
-        value = computed
     }
     val recommendations = homeDiscovery.recommendations
     val personalizedRows = homeDiscovery.personalizedRows

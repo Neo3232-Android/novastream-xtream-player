@@ -151,6 +151,11 @@ object PosterLoads {
 
     fun lastActivityMs(): Long = lastActivityMs.get()
 
+    /** Stamp poster activity (startup settle, v1.2.406). */
+    fun noteActivityAt(nowMs: Long) {
+        lastActivityMs.set(nowMs)
+    }
+
     /** Pending count, or 0 when it is provably stale. */
     fun effectivePending(nowMs: Long): Int {
         val count = pending.get()
@@ -178,6 +183,37 @@ object PosterLoads {
  * section with nothing painted, search/filter the user just
  * asked for) bypasses the gate.
  */
+/**
+ * Startup choreographer (forever-stutter system,
+ * Mohammed approved 2027-01-02): the first seconds after
+ * launch/reopen are visible-only — first paint, Featured,
+ * posters, touch and Animation v2/glow own the frame;
+ * background warmth (discovery, indexes, prefetch,
+ * metadata, Cast/updater staging) releases only after
+ * the settle window. Pure phase policy, behaviour-tested;
+ * BackgroundWorkGate.noteProcessStart stamps the window
+ * and PerformanceEngine is the controller that enforces
+ * it through admission/leases/checkpoints.
+ */
+object StartupChoreographer {
+    enum class Phase { VISIBLE_ONLY, WARMTH }
+
+    fun phaseAt(elapsedMs: Long): Phase =
+        if (elapsedMs < BackgroundWorkGate.SETTLE_MS) {
+            Phase.VISIBLE_ONLY
+        } else {
+            Phase.WARMTH
+        }
+
+    /** Background lane work may start only in WARMTH;
+     *  urgent tapped/visible and recording alarms are
+     *  never choreographed. */
+    fun backgroundAllowed(
+        elapsedMs: Long,
+        urgent: Boolean,
+    ): Boolean = urgent || phaseAt(elapsedMs) == Phase.WARMTH
+}
+
 object BackgroundWorkGate {
     const val SETTLE_MS = 2_500L
 
@@ -191,6 +227,7 @@ object BackgroundWorkGate {
         activityVersion.value += 1
     }
     private val lastScrollActivityMs = AtomicLong(0L)
+    private val processStartMs = AtomicLong(0L)
     // Signal instead of 120ms polling per waiter (v1.2.217):
     // dozens of badge/fallback coroutines each polled during
     // a fling. Waiters suspend on this version and wake once.
@@ -239,6 +276,25 @@ object BackgroundWorkGate {
         activityVersion.value += 1
     }
 
+    /**
+     * Cold start / reopen after update (v1.2.406, Mohammed
+     * GT 6 v1.2.405: stutters once updated and app
+     * reopened): gate timestamps used to start at epoch, so
+     * the 2.5s settle was already satisfied at process
+     * start and background work (Home discovery scan,
+     * browse prewarm, art/rating tiers) released into the
+     * first frames beside JIT/shader compile and poster
+     * decode. Stamp both activity clocks at launch so the
+     * settle window runs from process start; visible
+     * paint/posters and urgent tapped work never wait.
+     */
+    fun noteProcessStart(nowMs: Long = System.currentTimeMillis()) {
+        processStartMs.set(nowMs)
+        lastScrollActivityMs.set(nowMs)
+        PosterLoads.noteActivityAt(nowMs)
+        activityVersion.value += 1
+    }
+
     /** Pure policy for unit tests. */
     fun canRun(
         nowMs: Long,
@@ -266,6 +322,18 @@ object BackgroundWorkGate {
         // call sites that used to ask the coordinator.
         if (!urgent && (PerformanceEngine.isCritical() ||
                 PerformanceEngine.isDegraded(now))
+        ) {
+            return false
+        }
+        // Startup choreographer enforcement: visible-only
+        // phase blocks every non-urgent gate waiter, even
+        // if poster/scroll clocks look quiet.
+        val startedAt = processStartMs.get()
+        if (startedAt > 0L &&
+            !StartupChoreographer.backgroundAllowed(
+                elapsedMs = now - startedAt,
+                urgent = urgent,
+            )
         ) {
             return false
         }
