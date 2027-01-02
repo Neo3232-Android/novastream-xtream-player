@@ -3280,7 +3280,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     // 2.5) rematches today instead of waiting
                     // for tomorrow's rotation.
                     displayedFeatured.any {
-                        CatalogQuery.knownRating(it) <
+                        val rating =
+                            CatalogQuery.knownRating(it)
+                        rating > 0.0 && rating <
                             com.neo.novastream.data.Featured.MIN_RATING
                     })
             _state.update {
@@ -3294,7 +3296,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 // adult/hidden rules, until a real replacement
                 // lands. Profile switch clears hero first, so
                 // keeping can never leak another profile.
-                val keptHero = if (displayedFeatured.isEmpty() &&
+                val keptHero = if (
+                    it.heroItems.isNotEmpty() &&
+                    it.heroProfileId == profileId &&
+                    it.heroItems.all { item ->
+                        Visibility.isVisible(
+                            item, hideAdult, hiddenKeys,
+                        )
+                    }
+                ) {
+                    // Session freeze (Mohammed 2027-01-02):
+                    // visible Featured never swaps on
+                    // catalog publish/reconcile/repair;
+                    // next selection persists for next
+                    // launch. Dead copy resolves on tap.
+                    it.heroItems
+                } else if (displayedFeatured.isEmpty() &&
                     it.heroProfileId == profileId
                 ) {
                     it.heroItems.filter { item ->
@@ -3337,7 +3354,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 it.copy(
                     heroItems = keptHero,
-                    heroIsFeatured = if (displayedFeatured.isEmpty()) {
+                    heroIsFeatured = if (
+                        keptHero === it.heroItems ||
+                        displayedFeatured.isEmpty()
+                    ) {
                         it.heroIsFeatured && keptHero.isNotEmpty()
                     } else {
                         !partial
@@ -3482,12 +3502,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         displayedFeatured, true, displayedFeaturedDay,
                     ),
                 )
-                featuredNeedsRepair -> persistSnapshot(
-                    snapshotWith(emptyList(), false, -1),
-                )
-                smartCollections.isNotEmpty() && snapshot != null ->
+                featuredNeedsRepair &&
+                    displayedFeatured.isNotEmpty() ->
                     persistSnapshot(
-                        snapshotWith(emptyList(), false, -1),
+                        snapshotWith(
+                            displayedFeatured, true,
+                            displayedFeaturedDay,
+                        ),
+                    )
+                smartCollections.isNotEmpty() && snapshot != null &&
+                    displayedFeatured.isNotEmpty() ->
+                    persistSnapshot(
+                        snapshotWith(
+                            displayedFeatured, true,
+                            displayedFeaturedDay,
+                        ),
                     )
             }
             // Featured refresh: famous/popular only (TMDB trending+
@@ -3535,9 +3564,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         // Else: keep showing last session's Featured;
                         // today's selection appears next launch.
                     }
-                    displayedFeatured.isEmpty() ||
-                        (featuredNeedsRepair &&
-                            home.heroItems.isNotEmpty()) -> {
+                    displayedFeatured.isEmpty() &&
+                        home.heroItems.isNotEmpty() -> {
                         // Offline / no match, or cached selection
                         // failed the 6.0 proof: rating hero (itself
                         // 6.0+ only), once only.

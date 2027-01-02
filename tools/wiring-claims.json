@@ -1010,6 +1010,29 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "startup-featured-first-frame",
+   "user_action": "Open app cold/warm to Home",
+   "screen_path": "Splash -> Home Featured",
+   "code_entry": "TraceHomePerf.featuredFirstFrameReady",
+   "data_source": "Mohammed 2027-01-02 worst on open jumpy Featured changes art; first visible frame correct title/art/colors/glow",
+   "visible_result": "Home under splash until centre+ghost art decoded, persisted palettes/page, ghosts composed; session-frozen selection; quick row reserved; bounded 1800ms reveal",
+   "failure_result": "placeholder/charcoal/title swap or jump after reveal, or splash hang > bound",
+   "behaviour_test": "startupFeaturedFirstFrameReady",
+   "test_file": "app/src/test/java/com/neo/novastream/V414StartupFeaturedTest.kt",
+   "test_must_reference": [
+    "TraceHomePerf.featuredFirstFrameReady"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+    "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/AppViewModel.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsPoster.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [

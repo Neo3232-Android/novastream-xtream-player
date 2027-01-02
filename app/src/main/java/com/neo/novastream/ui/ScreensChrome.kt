@@ -1122,6 +1122,109 @@ object TraceHomePerf {
     /** Glow clock runs only while Featured is visible. */
     fun glowClockRuns(featuredActive: Boolean): Boolean =
         featuredActive
+
+    /**
+     * Startup reveal (Mohammed 2027-01-02): Home stays
+     * under splash until centre+ghost art decoded,
+     * real palettes assigned and ghosts composed, so
+     * first visible frame is final Featured. Bounded
+     * by caller timeout; never a placeholder swap.
+     */
+    fun featuredFirstFrameReady(
+        entryFramesElapsed: Int,
+        centreArtLoaded: Boolean,
+        ghostArtLoaded: Boolean,
+        palettesAssigned: Boolean,
+    ): Boolean = entryFramesElapsed >= 2 &&
+        centreArtLoaded && ghostArtLoaded &&
+        palettesAssigned
+}
+
+/**
+ * Persisted Featured bundle bits (Mohammed 2027-01-02):
+ * assigned palettes + selected identity/page survive
+ * force-stop, so cold start paints correct colours/glow
+ * and exact last title on first frame, not charcoal /
+ * page zero. Keyed by owner + identity list.
+ */
+internal object FeaturedBundlePrefs {
+    private fun prefs(context: android.content.Context) =
+        context.getSharedPreferences(
+            "featured_bundle", android.content.Context.MODE_PRIVATE,
+        )
+
+    fun palettes(
+        context: android.content.Context,
+        ownerKey: String,
+        itemsKey: String,
+        count: Int,
+    ): List<FeaturedPalette>? {
+        val raw = prefs(context).getString(
+            "pal|$ownerKey|$itemsKey", null,
+        ) ?: return null
+        val parts = raw.split(";")
+        if (parts.size != count) return null
+        return runCatching {
+            parts.map { part ->
+                val rgb = part.split(",")
+                FeaturedPalette(
+                    primary = Color(rgb[0].toLong(16).toInt()),
+                    secondary = rgb.getOrNull(1)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { Color(it.toLong(16).toInt()) },
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun savePalettes(
+        context: android.content.Context,
+        ownerKey: String,
+        itemsKey: String,
+        palettes: List<FeaturedPalette>,
+    ) {
+        fun hex(c: Color): String =
+            "%08x".format(
+                android.graphics.Color.argb(
+                    (c.alpha * 255).toInt(),
+                    (c.red * 255).toInt(),
+                    (c.green * 255).toInt(),
+                    (c.blue * 255).toInt(),
+                ),
+            )
+        prefs(context).edit().putString(
+            "pal|$ownerKey|$itemsKey",
+            palettes.joinToString(";") {
+                hex(it.primary) + "," +
+                    (it.secondary?.let(::hex) ?: "")
+            },
+        ).apply()
+    }
+
+    fun page(
+        context: android.content.Context,
+        ownerKey: String,
+    ): Pair<String, Int>? {
+        val raw = prefs(context).getString(
+            "page|$ownerKey", null,
+        ) ?: return null
+        val i = raw.lastIndexOf('|')
+        if (i <= 0) return null
+        val page = raw.substring(i + 1).toIntOrNull()
+            ?: return null
+        return raw.substring(0, i) to page
+    }
+
+    fun savePage(
+        context: android.content.Context,
+        ownerKey: String,
+        identity: String,
+        page: Int,
+    ) {
+        prefs(context).edit()
+            .putString("page|$ownerKey", "$identity|$page")
+            .apply()
+    }
 }
 
 @Composable
@@ -1139,8 +1242,14 @@ fun HeroCarousel(
     // owners (v1.2.316).
     ownerKey: String = "",
     cardStyle: FeaturedCardStyle = FeaturedCardStyle.CLASSIC,
+    onFirstFrameReady: () -> Unit = {},
 ) {
     val classic = cardStyle == FeaturedCardStyle.CLASSIC
+    val bundleContext =
+        androidx.compose.ui.platform.LocalContext.current
+    val loadedArtPages = remember {
+        androidx.compose.runtime.mutableStateMapOf<Int, Boolean>()
+    }
     // Trace v1.2.409: Home stays composed while another
     // section shows; the shared glow clock must pause
     // then (and under See All/detail) instead of
@@ -1211,11 +1320,23 @@ fun HeroCarousel(
     }
     fun recordFeatured(identity: String, page: Int) {
         FeaturedPageCache.record(ownerKey, identity, page)
+        FeaturedBundlePrefs.savePage(
+            bundleContext, ownerKey, identity, page,
+        )
         if (savedIdentity != identity) savedIdentity = identity
         if (savedPage != page) savedPage = page
     }
     val restoredPage = remember(itemsKey, ownerKey) {
-        // Re-seed from saveable after process death.
+        // Re-seed from persisted bundle after force-stop,
+        // then saveable after process death.
+        if (FeaturedPageCache.identityFor(ownerKey) == null) {
+            FeaturedBundlePrefs.page(bundleContext, ownerKey)
+                ?.let { (identity, page) ->
+                    FeaturedPageCache.record(
+                        ownerKey, identity, page,
+                    )
+                }
+        }
         if (FeaturedPageCache.identityFor(ownerKey) == null &&
             savedIdentity != null && savedPage >= 0
         ) {
@@ -1347,7 +1468,7 @@ fun HeroCarousel(
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
-    LaunchedEffect(pagerState, items.size, active, resumed) {
+    LaunchedEffect(pagerState, itemsKey, active, resumed) {
         snapshotFlow {
             pagerState.currentPage to
                 pagerState.isScrollInProgress
@@ -1367,6 +1488,15 @@ fun HeroCarousel(
                 while (ScrollGate.scrolling) {
                     kotlinx.coroutines.delay(400)
                 }
+                if (!FeaturedPauseDecision.shouldAutoAdvance(
+                        active = active,
+                        resumed = resumed,
+                        itemCount = items.size,
+                        scrolling = pagerState.isScrollInProgress,
+                        dataSaverEnabled = DataSaverPrefs.enabled,
+                        bouncyEnabled = AnimationPrefs.bouncy,
+                    )
+                ) return@collectLatest
                 val next = pagerState.currentPage + 1
                 runCatching {
                     pagerState.animateScrollToPage(
@@ -1430,6 +1560,10 @@ fun HeroCarousel(
                             ).saturation < 0.07f
                     }
             }
+                ?: FeaturedBundlePrefs.palettes(
+                    bundleContext, ownerKey, itemsKey,
+                    items.size,
+                )?.also { colorCache.assigned = it }
                 ?: items.indices.map {
                     // Neutral charcoal until real art colours
                     // land; never an invented hue.
@@ -1475,10 +1609,42 @@ fun HeroCarousel(
                 }
                 colorCache.assignedSampled = sampled
                 colorCache.assigned = next
+                FeaturedBundlePrefs.savePalettes(
+                    bundleContext, ownerKey, itemsKey, next,
+                )
                 if (next != assignedPalettes) {
                     assignedPalettes = next
                 }
             }
+    }
+    // Reveal-ready: centre+ghost art decoded, real
+    // palettes (persisted or sampled, never charcoal
+    // placeholder unless genuine), ghosts composed.
+    val palettesReady = assignedPalettes.isNotEmpty() &&
+        assignedPalettes.all {
+            FeaturedColorTool.hslOf(it.primary)
+                .saturation >= 0.07f ||
+                it.primary != Color.hsl(0f, 0f, 0.13f)
+        }
+    LaunchedEffect(
+        entryFrames, loadedArtPages.toMap(),
+        palettesReady, pagerState.currentPage,
+    ) {
+        val centre = pagerState.currentPage
+        val ghostReady = items.size <= 1 ||
+            loadedArtPages[centre - 1] == true ||
+            loadedArtPages[centre + 1] == true
+        if (TraceHomePerf.featuredFirstFrameReady(
+                entryFrames,
+                loadedArtPages[centre] == true ||
+                    items.getOrNull(realIndex(centre))
+                        ?.type == ContentType.LIVE,
+                ghostReady,
+                palettesReady,
+            )
+        ) {
+            onFirstFrameReady()
+        }
     }
     Column(modifier = Modifier.padding(top = 6.dp)) {
         HorizontalPager(
@@ -1818,6 +1984,9 @@ fun HeroCarousel(
                                 modifier = Modifier.fillMaxSize(),
                                 reserveAspect = false,
                                 cropArt = true,
+                                onArtLoaded = {
+                                    loadedArtPages[page] = true
+                                },
                                 onArtColor = { palette, _ ->
                                     val key = "${item.type}_${item.id}"
                                     if (sampledPalettes[key] != palette) {

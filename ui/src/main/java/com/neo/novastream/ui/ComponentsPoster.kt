@@ -647,6 +647,7 @@ fun ArtImage(
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)? = null,
     onArtColor: ((FeaturedPalette, String) -> Unit)? = null,
     onArtNoColour: ((String) -> Unit)? = null,
+    onArtLoaded: (() -> Unit)? = null,
     // Title cards (B2/B3): sampling is scroll-gated
     // and pool loading lives in chunk preparation
     // only. Featured/detail extraction passes false
@@ -687,6 +688,7 @@ fun ArtImage(
         onWideArtChanged = onWideArtChanged,
         onArtColor = onArtColor,
         onArtNoColour = onArtNoColour,
+        onArtLoaded = onArtLoaded,
         titleCardColour = titleCardColour,
     )
 }
@@ -741,6 +743,7 @@ private fun ArtDecisionImage(
     onWideArtChanged: ((wideArt: Boolean, pending: Boolean) -> Unit)?,
     onArtColor: ((FeaturedPalette, String) -> Unit)?,
     onArtNoColour: ((String) -> Unit)? = null,
+    onArtLoaded: (() -> Unit)? = null,
     titleCardColour: Boolean = false,
 ) {
     val slot = live.slot
@@ -835,6 +838,9 @@ private fun ArtDecisionImage(
         } == true
     }
     val showCover = loadedCover || memoryWarmCover
+    if (memoryWarmCover && onArtLoaded != null) {
+        LaunchedEffect(decision.cacheKey) { onArtLoaded() }
+    }
     Box(
         modifier = modifier
             .then(
@@ -877,6 +883,7 @@ private fun ArtDecisionImage(
                 placeholder = TransparentPainter,
                 error = TransparentPainter,
                 onSuccess = { state ->
+                    onArtLoaded?.invoke()
                     if (onArtColor != null) {
                         val bitmap = (state.result.image as?
                             coil3.BitmapImage)?.bitmap

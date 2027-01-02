@@ -241,6 +241,7 @@ fun HomeScreen(
     onRecordings: () -> Unit = {},
     onStalker: () -> Unit = {},
     featuredActive: Boolean = true,
+    onFeaturedReady: () -> Unit = {},
 ) {
     val profile = state.activeProfile
     // Hot progress slice collected at Home/LiveNow leaves only.
@@ -953,6 +954,15 @@ fun HomeScreen(
             }
         }
 
+        if (!homeRowsReady) item(
+            key = "home_quick_reserve",
+            contentType = "home-quick-reserve",
+        ) {
+            // Exact quick-row height (48 pill + 6 top +
+            // 2 bottom): Featured never jumps when chips
+            // join two frames after entry.
+            Spacer(Modifier.height(56.dp))
+        }
         if (homeRowsReady) item(key = "home_quick", contentType = "home-quick") {
             LazyRow(
 
@@ -1054,7 +1064,7 @@ fun HomeScreen(
             state.heroProfileId.isBlank() ||
                 state.heroProfileId == state.activeProfileId
         }.orEmpty()
-        if (catalog != null || heroItems.isNotEmpty()) {
+        run {
             item(key = "home_hero", contentType = "home-hero") {
                 // Direct swap (audit1 #11): AnimatedContent
                 // double-composed the whole carousel (art,
@@ -1089,6 +1099,7 @@ fun HomeScreen(
                                 "|" + state.activeViewerId,
                             cardStyle =
                                 state.settings.featuredCardStyle,
+                            onFirstFrameReady = onFeaturedReady,
                         )
                     } else {
                         // Reserved Featured slot: EXACT carousel

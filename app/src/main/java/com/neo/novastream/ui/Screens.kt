@@ -1081,6 +1081,18 @@ fun NovaApp(vm: AppViewModel) {
         com.neo.novastream.data.PerformanceEngine
             .noteScreenState(section?.name ?: "home")
     }
+    // Startup reveal gate (Mohammed 2027-01-02): Home
+    // composes/loads under splash; first visible frame
+    // is final Featured. Bounded timeout below.
+    var startupRevealed by remember { mutableStateOf(false) }
+    LaunchedEffect(state.ready, state.profiles.isEmpty()) {
+        if (state.ready && state.profiles.isNotEmpty() &&
+            !startupRevealed
+        ) {
+            kotlinx.coroutines.delay(1_800)
+            startupRevealed = true
+        }
+    }
     var savedDetailKey by rememberSaveable { mutableStateOf("") }
     // Process-death restore (audit2 #40): navigation
     // chrome is saveable; the player request and PIN
@@ -2163,10 +2175,14 @@ fun NovaApp(vm: AppViewModel) {
                                 onStalker = {
                                     overlay = "stalker"
                                 },
-                                featuredActive = detailItem == null &&
+                                featuredActive = startupRevealed &&
+                                    detailItem == null &&
                                     actorPerson == null &&
                                     overlay == null &&
                                     playRequest == null,
+                                onFeaturedReady = {
+                                    startupRevealed = true
+                                },
                             )
                             Section.LIVE -> BrowseHost(
                                 vm, ContentType.LIVE,
@@ -2216,6 +2232,24 @@ fun NovaApp(vm: AppViewModel) {
                         }
                     }
                 }
+            }
+        }
+        if (!startupRevealed &&
+            currentSection == Section.HOME &&
+            detailItem == null && actorPerson == null &&
+            overlay == null
+        ) {
+            Box(
+                modifier = Modifier.fillMaxSize().zIndex(20f)
+                    .clickable(
+                        interactionSource = remember {
+                            androidx.compose.foundation.interaction
+                                .MutableInteractionSource()
+                        },
+                        indication = null,
+                    ) {},
+            ) {
+                StartupSplash()
             }
         }
         if (showViewers) {
@@ -2455,6 +2489,7 @@ private fun HomeHost(
     onRecordings: () -> Unit = {},
     onStalker: () -> Unit = {},
     featuredActive: Boolean = true,
+    onFeaturedReady: () -> Unit = {},
 ) {
     // v1.2.221: Home finally collects its slice (exposed
     // since v1.2.212 but never collected); unrelated UiState
@@ -2465,6 +2500,7 @@ private fun HomeHost(
         onSection, onProfiles, onMyList, onGuide,
         onMultiView, onRecordings, onStalker,
         featuredActive = featuredActive,
+        onFeaturedReady = onFeaturedReady,
     )
 }
 
