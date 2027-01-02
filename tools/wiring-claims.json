@@ -1054,6 +1054,28 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "splash-stream-river-premium",
+   "user_action": "Open app cold/warm",
+   "screen_path": "Window splash -> Stream River splash -> Home Featured",
+   "code_entry": "StreamRiverSplash.flowAt",
+   "data_source": "Mohammed chose L Stream River 2027-01-02 premium pass; approved motion preview geometry/timing; exact transparent logo no black box",
+   "visible_result": "River of light flows S-curve, sparkles wake, exact transparent logo ignites at bend, Streamora/FLOW INTO THE STORY rises; ~1.25s sting, reveal never gated on animation, Home ready shows immediately, reduce-motion static final frame",
+   "failure_result": "basic/black-box splash, logo swap, animation delays Home, janky splash",
+   "behaviour_test": "streamRiverSplashIgnitesAtBendThenWordmark",
+   "test_file": "app/src/test/java/com/neo/novastream/V416StreamRiverSplashTest.kt",
+   "test_must_reference": [
+    "StreamRiverSplash.flowAt",
+    "StreamRiverSplash.igniteAt"
+   ],
+   "files": [
+    "ui/src/main/java/com/neo/novastream/ui/StartupSplash.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsCards.kt",
+    "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [
