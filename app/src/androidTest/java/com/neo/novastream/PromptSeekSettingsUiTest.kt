@@ -1,3 +1,4 @@
+// v1.2.417: splash constants changed; layout weights below unchanged.
 package com.neo.novastream
 
 import android.app.Application

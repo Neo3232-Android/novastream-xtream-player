@@ -1,3 +1,4 @@
+// v1.2.417: splash constants changed; effect guards below unchanged.
 // Colour extraction family quota ratio 0.01 (v1.2.365 derived engine).
 package com.neo.novastream
 
