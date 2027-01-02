@@ -910,19 +910,18 @@
    ]
   },
   {
-   "id": "trace409-keep-home-composed",
+   "id": "trace411-alpha-layer-rollback",
    "user_action": "Tap Home from Settings/Browse, hard-scroll Home and Browse",
    "screen_path": "Settings/Browse > Home entry > Home/Browse scroll",
-   "code_entry": "TraceHomePerf.keepHomeComposed",
-   "data_source": "Mohammed GT 6 trace v1.2.409: entry 81ms draw57 + 86ms unknown71 then 90ms draw74 + 90ms unknown76, home 199/634 >16ms, issue avg 5ms dominant 247, browse 168/358, poster pending 6",
-   "visible_result": "same design/Animation v2/B vivid glow; Home stays composed across section switches (hidden alpha-0, input/semantics/focus blocked, Featured inactive, glow clock + Home prefetch paused), return flips layer alpha only; card panel brush cached per size",
-   "failure_result": "Home re-composes/re-records and glow shaders recreate on every tab return; hidden glow/prefetch compete with visible scroll",
-   "behaviour_test": "trace409KeepHomeComposedAcrossSections",
+   "code_entry": "TraceHomePerf.glowClockRuns",
+   "data_source": "Mohammed GT 6 trace v1.2.411 local time correct: 698 frames p50 26ms p95 48ms >16ms 552/698 home 294/372 browse 250/280 anim total 1882 unknown avg 5ms issue avg 6ms poster pending 22; v1.2.409 was 1042 frames p50 15ms p95 28ms >16ms 372/1042",
+   "visible_result": "same design/Animation v2/B vivid glow; Home back to v1.2.409 dispose-on-switch path (no full-screen alpha layer), entry spread + glow-clock pause + cached panel brush + local timestamps retained",
+   "failure_result": "full-screen alpha layer forces offscreen compositing every frame on Home and Browse, steady scroll regresses app-wide",
+   "behaviour_test": "trace411AlphaLayerRollbackGlowClock",
    "test_file": "app/src/test/java/com/neo/novastream/HomePerfTest.kt",
    "test_must_reference": [
-    "TraceHomePerf.keepHomeComposed",
-    "TraceHomePerf.homeVisible",
-    "TraceHomePerf.glowClockRuns"
+    "TraceHomePerf.glowClockRuns",
+    "TraceHomePerf.homeEntryRowsReady"
    ],
    "files": [
     "app/src/main/java/com/neo/novastream/ui/Screens.kt",

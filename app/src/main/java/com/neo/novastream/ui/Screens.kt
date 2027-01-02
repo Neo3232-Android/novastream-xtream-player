@@ -182,10 +182,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -2019,107 +2015,6 @@ fun NovaApp(vm: AppViewModel) {
                         UpdateDialogHost(vm = vm)
                         val actor = actorPerson
                         val detail = detailItem
-                        // Trace v1.2.409: Home entry still hit
-                        // twice (81ms draw57 + 86ms unknown71,
-                        // then 90ms draw74 + 90ms unknown76)
-                        // because a tab switch DISPOSED Home:
-                        // return re-composed + re-recorded
-                        // header/Featured/rows and recreated
-                        // every Featured glow shader. Home now
-                        // stays composed across plain section
-                        // switches in its own alpha layer;
-                        // hidden = alpha 0, touch/semantics/
-                        // focus blocked, Featured inactive
-                        // (no auto-advance, glow clock paused,
-                        // no Home prefetch). Return only flips
-                        // the layer alpha: display lists and
-                        // shaders are reused, nothing records.
-                        // Actor/detail/overlay keep the old
-                        // dispose path (opaque screens).
-                        val keepHome = TraceHomePerf
-                            .keepHomeComposed(
-                                hasActor = actor != null,
-                                hasDetail = detail != null,
-                                hasOverlay = overlay != null,
-                            )
-                        val homeVisible = TraceHomePerf
-                            .homeVisible(
-                                sectionName = currentSection.name,
-                                hasActor = actor != null,
-                                hasDetail = detail != null,
-                                hasOverlay = overlay != null,
-                            )
-                        if (keepHome) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(0f)
-                                    .graphicsLayer {
-                                        alpha = if (homeVisible) {
-                                            1f
-                                        } else {
-                                            0f
-                                        }
-                                    }
-                                    .then(
-                                        if (homeVisible) {
-                                            Modifier
-                                        } else {
-                                            Modifier
-                                                .clearAndSetSemantics { }
-                                                .focusProperties {
-                                                    canFocus = false
-                                                }
-                                                .pointerInput(
-                                                    currentSection,
-                                                ) {
-                                                    awaitPointerEventScope {
-                                                        while (true) {
-                                                            awaitPointerEvent(
-                                                                PointerEventPass.Initial,
-                                                            ).changes
-                                                                .forEach {
-                                                                    it.consume()
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                        },
-                                    ),
-                            ) {
-                                HomeHost(
-                                    vm = vm,
-                                    listState = homeListState,
-                                    onOpenItem = { item, siblings ->
-                                        detailItem = item
-                                        detailSiblings = siblings
-                                    },
-                                    onPlay = { playRequest = it },
-                                    onSection = {
-                                        downloadsType = null
-                                        section = it
-                                    },
-                                    onProfiles = {
-                                        showViewers = true
-                                    },
-                                    onMyList = {
-                                        overlay = "mylist"
-                                    },
-                                    onGuide = { overlay = "guide" },
-                                    onMultiView = {
-                                        overlay = "multiview"
-                                    },
-                                    onRecordings = {
-                                        overlay = "recordings"
-                                    },
-                                    onStalker = {
-                                        overlay = "stalker"
-                                    },
-                                    featuredActive = homeVisible &&
-                                        playRequest == null,
-                                )
-                            }
-                        }
                         // Screen entrance (v1.2.31): keyed so each new
                         // screen springs in; outgoing screen is not kept
                         // composed (no AnimatedContent double-compose).
@@ -2127,7 +2022,7 @@ fun NovaApp(vm: AppViewModel) {
                             ?: detail?.let { "detail_${it.type}_${it.id}" }
                             ?: overlay
                             ?: currentSection.name
-                        if (!homeVisible) key(screenKey) {
+                        key(screenKey) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2248,12 +2143,30 @@ fun NovaApp(vm: AppViewModel) {
                             }
                         }
                         when (currentSection) {
-                            // Home is composed above (kept
-                            // alive); this branch is unreachable
-                            // because the key block is skipped
-                            // while Home is visible.
-                            Section.HOME -> Box(
-                                modifier = Modifier.fillMaxSize(),
+                            Section.HOME -> HomeHost(
+                                vm = vm,
+                                listState = homeListState,
+                                onOpenItem = { item, siblings ->
+                                    detailItem = item; detailSiblings = siblings
+                                },
+                                onPlay = { playRequest = it },
+                                onSection = { downloadsType = null; section = it },
+                                onProfiles = { showViewers = true },
+                                onMyList = { overlay = "mylist" },
+                                onGuide = { overlay = "guide" },
+                                onMultiView = {
+                                    overlay = "multiview"
+                                },
+                                onRecordings = {
+                                    overlay = "recordings"
+                                },
+                                onStalker = {
+                                    overlay = "stalker"
+                                },
+                                featuredActive = detailItem == null &&
+                                    actorPerson == null &&
+                                    overlay == null &&
+                                    playRequest == null,
                             )
                             Section.LIVE -> BrowseHost(
                                 vm, ContentType.LIVE,
