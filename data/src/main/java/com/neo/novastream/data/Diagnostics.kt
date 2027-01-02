@@ -74,6 +74,10 @@ object Diagnostics {
             .ifBlank { "unknown" }
         androidVersion = "${Build.VERSION.RELEASE ?: "unknown"} " +
             "(API ${Build.VERSION.SDK_INT})"
+        TraceCapture.init(
+            context,
+            "Streamora $appVersion $deviceModel Android $androidVersion",
+        )
         setEnabled(optIn)
         if (!handlerInstalled) {
             handlerInstalled = true
@@ -261,6 +265,13 @@ object Diagnostics {
         appendLine(
             "perf " + PerformanceEngine.diagnosticsLine(),
         )
+        val trace = TraceCapture.state.value
+        appendLine(
+            "trace active=${trace.active} " +
+                "hasReport=${trace.hasReport} " +
+                "reportFrames=${trace.reportFrames} " +
+                "reportWorstMs=${trace.reportWorstMs}",
+        )
         if (enabled) {
             val frames = frameStats()
             appendLine(
@@ -286,6 +297,7 @@ object Diagnostics {
             frameDurationsMs.clear()
             frameSamples.clear()
         }
+        TraceCapture.clear()
     }
 
     /** Newest saved crash report, or null. Always readable

@@ -1160,6 +1160,20 @@ object PerformanceEngine {
         }
     }
 
+    /** Cheap lane snapshot for TraceCapture worst frames:
+     *  in-flight + leases per lane, atomics only, sampled
+     *  at most every 100ms during an explicit trace. */
+    fun traceLaneLine(): String =
+        Lane.entries.joinToString(" ") { lane ->
+            val leases = inFlightRegistry.values.count {
+                it.lane == lane
+            }
+            "${lane.name.lowercase()}" +
+                "[fly=${state(lane).inFlight.get()} " +
+                "leases=$leases]"
+        } + " crit=${criticalDepth.get()}" +
+            " degraded=${isDegraded()}"
+
     /** One-line diagnostics export (no titles/credentials). */
     fun diagnosticsLine(): String =
         diagnostics().entries.joinToString(" ") { (lane, d) ->

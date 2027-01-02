@@ -124,6 +124,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.paging.LoadState
 import androidx.paging.PagingData
@@ -237,6 +238,95 @@ object CatalogPromptPlacement {
             Section.HOME, Section.VOD,
             Section.SERIES, Section.SEARCH,
         )
+}
+
+
+/** Floating trace pill (Mohammed 2027-01-02): visible only
+ * while an explicit trace runs, bottom-left above the nav
+ * panel so it never covers Featured or the catalog prompt
+ * (bottom-right). Stop/share are his tap only. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TraceCaptureOverlay(wide: Boolean) {
+    val trace by com.neo.novastream.data.TraceCapture.state
+        .collectAsStateWithLifecycle()
+    if (!trace.active) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(trace.startedAtMs) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            com.neo.novastream.data.TraceCapture.tick(nowMs)
+            delay(250)
+        }
+    }
+    val remaining = ((trace.endsAtMs - nowMs + 999) / 1000)
+        .coerceAtLeast(0)
+    Row(
+        modifier = Modifier
+            .align(androidx.compose.ui.AbsoluteAlignment.BottomLeft)
+            .zIndex(12f)
+            .padding(
+                start = 16.dp,
+                bottom = if (wide) 24.dp else 12.dp,
+            )
+            .shadow(12.dp, RoundedCornerShape(50))
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xF23A0A14))
+            .border(
+                1.dp, Color(0xFFFF2E7E).copy(alpha = 0.75f),
+                RoundedCornerShape(50),
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "● Trace ${remaining}s",
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            L10n.t("Stop"),
+            color = Color(0xFFFF8FAB),
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.clickable {
+                com.neo.novastream.data.TraceCapture.stop()
+            },
+        )
+        Text(
+            L10n.t("Share trace…"),
+            color = Color.White,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.clickable {
+                com.neo.novastream.data.TraceCapture.stop()
+                    ?.let { text ->
+                        val intent = android.content.Intent(
+                            android.content.Intent.ACTION_SEND,
+                        ).apply {
+                            type = "text/plain"
+                            putExtra(
+                                android.content.Intent.EXTRA_SUBJECT,
+                                "Streamora trace capture",
+                            )
+                            putExtra(
+                                android.content.Intent.EXTRA_TEXT,
+                                text,
+                            )
+                        }
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent.createChooser(
+                                    intent, L10n.t("Share trace…"),
+                                ),
+                            )
+                        }
+                    }
+            },
+        )
+    }
 }
 
 enum class Section(
@@ -1921,6 +2011,7 @@ fun NovaApp(vm: AppViewModel) {
                                 }
                             }
                         }
+                        TraceCaptureOverlay(wide = wide)
                         UpdateDialogHost(vm = vm)
                         val actor = actorPerson
                         val detail = detailItem

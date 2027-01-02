@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.TraceCapture
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -382,6 +383,147 @@ internal fun SettingsDataGroup(
                         }
                     },
                 )
+            }
+        }
+        // Exact-action trace (Mohammed 2027-01-02): start
+        // here, go do the one stuttering action, stop from
+        // the floating pill, share only by tap. Local and
+        // fixed-field redacted; never auto-sent.
+        val traceState by TraceCapture.state
+            .collectAsStateWithLifecycle()
+        val traceClipboard = LocalClipboardManager.current
+        fun shareTrace(text: String) {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(
+                    Intent.EXTRA_SUBJECT,
+                    "Streamora trace capture",
+                )
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            runCatching {
+                refs.context.startActivity(
+                    Intent.createChooser(
+                        intent, L10n.t("Share trace…"),
+                    ),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+                .border(
+                    1.dp,
+                    NovaColors.Violet.copy(alpha = 0.35f),
+                    RoundedCornerShape(20.dp),
+                )
+                .padding(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    L10n.t("Stutter trace capture"),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Text(
+                    L10n.t("Start, do the exact stuttering action, then tap Stop on the red pill. Local only, no titles or URLs."),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme
+                        .onSurfaceVariant,
+                )
+                if (traceState.active) {
+                    Row(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        GradientButton(
+                            text = L10n.t("Stop & share trace"),
+                            compact = true,
+                            fitText = true,
+                            minHeight = 44.dp,
+                            modifier = Modifier.weight(1.4f),
+                            onClick = {
+                                TraceCapture.stop()
+                                    ?.let { shareTrace(it) }
+                            },
+                        )
+                        GlassButton(
+                            text = L10n.t("Stop"),
+                            small = true,
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = { TraceCapture.stop() },
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(10L, 20L, 30L).forEach { seconds ->
+                            GlassButton(
+                                text = "${seconds}s",
+                                small = true,
+                                compact = true,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    TraceCapture.start(
+                                        seconds * 1_000L,
+                                    )
+                                    NovaToast.makeText(
+                                        refs.context,
+                                        "Trace started: do the " +
+                                            "stuttering action now",
+                                        NovaToast.LENGTH_LONG,
+                                    ).show()
+                                },
+                            )
+                        }
+                    }
+                }
+                if (traceState.hasReport && !traceState.active) {
+                    Text(
+                        L10n.t("Last trace ready") +
+                            ": ${traceState.reportFrames} frames, " +
+                            "worst ${traceState.reportWorstMs}ms",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
+                    )
+                    Row(
+                        horizontalArrangement =
+                            Arrangement.spacedBy(8.dp),
+                    ) {
+                        GradientButton(
+                            text = L10n.t("Share trace…"),
+                            compact = true,
+                            fitText = true,
+                            minHeight = 44.dp,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                TraceCapture.lastReport()
+                                    ?.let { shareTrace(it) }
+                            },
+                        )
+                        GlassButton(
+                            text = L10n.t("Copy trace"),
+                            small = true,
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                TraceCapture.lastReport()?.let {
+                                    traceClipboard.setText(
+                                        AnnotatedString(it),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
         crashReport?.let {

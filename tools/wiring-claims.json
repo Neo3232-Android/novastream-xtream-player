@@ -836,6 +836,32 @@
     "data/src/main/java/com/neo/novastream/data/PosterLoads.kt",
     "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt"
    ]
+  },
+  {
+   "id": "trace-capture-exact-action",
+   "user_action": "Settings Diagnostics Start trace 10/20/30s, do exact stuttering action, tap Stop/Share on floating pill",
+   "screen_path": "Settings Diagnostics > any screen exact action > floating trace pill > share sheet",
+   "code_entry": "TraceCapture.start",
+   "data_source": "FrameMetrics phases + JankStats + PerformanceEngine screen/lanes + BackgroundWorkGate scroll/playback + PosterLoads poster counts",
+   "visible_result": "red trace pill with countdown and Stop/Share; finished local redacted report with per-second timeline, worst frames, phases, poster load and background lanes; share/copy only by tap",
+   "failure_result": "summary diagnostics keep guessing the stutter second/cause, or trace leaks content/auto-sends",
+   "behaviour_test": "traceCaptureExactActionWorstFramesAndAutoStop",
+   "test_file": "app/src/test/java/com/neo/novastream/TraceCaptureTest.kt",
+   "test_must_reference": [
+    "TraceCapture.start",
+    "TraceCapture.recordFrameForTest",
+    "TraceCapture.tick",
+    "TraceCapture.lastReport"
+   ],
+   "files": [
+    "data/src/main/java/com/neo/novastream/data/TraceCapture.kt",
+    "data/src/main/java/com/neo/novastream/data/Diagnostics.kt",
+    "data/src/main/java/com/neo/novastream/data/PerformanceEngine.kt",
+    "app/src/main/java/com/neo/novastream/MainActivity.kt",
+    "app/src/main/java/com/neo/novastream/ui/SettingsData.kt",
+    "app/src/main/java/com/neo/novastream/ui/Screens.kt",
+    "ui/src/main/java/com/neo/novastream/ui/L10n.kt"
+   ]
   }
  ],
  "bypass_allowlist": [

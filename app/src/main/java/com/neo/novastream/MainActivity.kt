@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.neo.novastream.data.AppLog
 import com.neo.novastream.data.CacheBudget
 import com.neo.novastream.data.Diagnostics
+import com.neo.novastream.data.TraceCapture
 import com.neo.novastream.data.MemoryScaling
 import com.neo.novastream.data.PlaybackTuning
 import com.neo.novastream.data.CatalogQuery
@@ -70,58 +71,68 @@ class MainActivity : AppCompatActivity() {
     private val frameMetricsListener =
         android.view.Window.OnFrameMetricsAvailableListener {
                 _, frameMetrics, _ ->
-            if (Diagnostics.enabled) {
+            if (Diagnostics.enabled || TraceCapture.isActive()) {
                 fun phase(metric: Int): Long =
                     frameMetrics.getMetric(metric) / 1_000_000L
                 // Phase breakdown + startup separation
                 // (v1.2.386): TOTAL alone disagreed with
                 // JankStats 539-vs-6 janky and could not
-                // name the slow pipeline phase.
+                // name the slow pipeline phase. Computed
+                // once and shared with the exact-action
+                // trace so measuring adds no duplicate work.
+                val totalMs = phase(
+                    android.view.FrameMetrics.TOTAL_DURATION,
+                )
+                val startup = createdAtMs > 0L &&
+                    System.currentTimeMillis() -
+                    createdAtMs < 3_000L
+                val phasesMs = mapOf(
+                    "input" to phase(
+                        android.view.FrameMetrics
+                            .INPUT_HANDLING_DURATION,
+                    ),
+                    "anim" to phase(
+                        android.view.FrameMetrics
+                            .ANIMATION_DURATION,
+                    ),
+                    "layout" to phase(
+                        android.view.FrameMetrics
+                            .LAYOUT_MEASURE_DURATION,
+                    ),
+                    "draw" to phase(
+                        android.view.FrameMetrics
+                            .DRAW_DURATION,
+                    ),
+                    "sync" to phase(
+                        android.view.FrameMetrics
+                            .SYNC_DURATION,
+                    ),
+                    "issue" to phase(
+                        android.view.FrameMetrics
+                            .COMMAND_ISSUE_DURATION,
+                    ),
+                    "swap" to phase(
+                        android.view.FrameMetrics
+                            .SWAP_BUFFERS_DURATION,
+                    ),
+                    "gpu" to phase(
+                        android.view.FrameMetrics
+                            .GPU_DURATION,
+                    ),
+                    "unknown" to phase(
+                        android.view.FrameMetrics
+                            .UNKNOWN_DELAY_DURATION,
+                    ),
+                )
                 Diagnostics.recordFrame(
-                    durationMs = phase(
-                        android.view.FrameMetrics.TOTAL_DURATION,
-                    ),
-                    startup = createdAtMs > 0L &&
-                        System.currentTimeMillis() -
-                        createdAtMs < 3_000L,
-                    phasesMs = mapOf(
-                        "input" to phase(
-                            android.view.FrameMetrics
-                                .INPUT_HANDLING_DURATION,
-                        ),
-                        "anim" to phase(
-                            android.view.FrameMetrics
-                                .ANIMATION_DURATION,
-                        ),
-                        "layout" to phase(
-                            android.view.FrameMetrics
-                                .LAYOUT_MEASURE_DURATION,
-                        ),
-                        "draw" to phase(
-                            android.view.FrameMetrics
-                                .DRAW_DURATION,
-                        ),
-                        "sync" to phase(
-                            android.view.FrameMetrics
-                                .SYNC_DURATION,
-                        ),
-                        "issue" to phase(
-                            android.view.FrameMetrics
-                                .COMMAND_ISSUE_DURATION,
-                        ),
-                        "swap" to phase(
-                            android.view.FrameMetrics
-                                .SWAP_BUFFERS_DURATION,
-                        ),
-                        "gpu" to phase(
-                            android.view.FrameMetrics
-                                .GPU_DURATION,
-                        ),
-                        "unknown" to phase(
-                            android.view.FrameMetrics
-                                .UNKNOWN_DELAY_DURATION,
-                        ),
-                    ),
+                    durationMs = totalMs,
+                    startup = startup,
+                    phasesMs = phasesMs,
+                )
+                TraceCapture.recordFrame(
+                    totalMs = totalMs,
+                    startup = startup,
+                    phasesMs = phasesMs,
                 )
             }
         }
@@ -264,6 +275,13 @@ class MainActivity : AppCompatActivity() {
                                 it.key to it.value
                             },
                         )
+                    TraceCapture.noteJankFrame(
+                        isJank = frameData.isJank,
+                        scrolling = frameData.states.any {
+                            it.key == "scrolling" &&
+                                it.value == "true"
+                        },
+                    )
                 }
             stats.isTrackingEnabled = true
             jankStats = stats
