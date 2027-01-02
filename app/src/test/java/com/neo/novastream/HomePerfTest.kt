@@ -224,4 +224,45 @@ class HomePerfTest {
         )
     }
 
+    @Test
+    fun trace408BrowsePanelAndHomeEntrySpread() {
+        // Trace v1.2.408: Browse cards pass
+        // naturalAspect=true + useArtRecord=true
+        // (reserved 2:3 slot), so the panel fix must
+        // apply there; natural-aspect without a
+        // reserved slot must not. Home entry rows
+        // defer 2 frames at top only.
+        assertTrue(
+            cardPanelBelowPoster(
+                hasPanelColors = true,
+                isLive = false,
+                naturalAspect = true,
+                useArtRecord = true,
+            ),
+        )
+        assertEquals(
+            false,
+            cardPanelBelowPoster(
+                hasPanelColors = true,
+                isLive = false,
+                naturalAspect = true,
+                useArtRecord = false,
+            ),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.homeEntryRowsReady(0, atTop = true),
+        )
+        assertEquals(
+            false,
+            TraceHomePerf.homeEntryRowsReady(1, atTop = true),
+        )
+        assertTrue(
+            TraceHomePerf.homeEntryRowsReady(2, atTop = true),
+        )
+        assertTrue(
+            TraceHomePerf.homeEntryRowsReady(0, atTop = false),
+        )
+    }
+
 }

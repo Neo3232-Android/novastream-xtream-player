@@ -697,6 +697,27 @@ fun HomeScreen(
             chunk = ArtPrefetch.CHUNK,
         )
     }
+    // Trace v1.2.408 entry spread (see TraceHomePerf):
+    // header + Featured record first frame on return
+    // from another section; chips + rows join two
+    // frames later. Mid-scroll restore: everything now.
+    val homeEntryAtTop = remember {
+        listState.firstVisibleItemIndex == 0
+    }
+    var homeEntryFrames by remember {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
+    LaunchedEffect(Unit) {
+        if (homeEntryAtTop) {
+            repeat(2) {
+                androidx.compose.runtime.withFrameNanos { }
+            }
+            homeEntryFrames = 2
+        }
+    }
+    val homeRowsReady = TraceHomePerf.homeEntryRowsReady(
+        homeEntryFrames, homeEntryAtTop,
+    )
     Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "home_header", contentType = "header") {
@@ -917,7 +938,7 @@ fun HomeScreen(
             }
         }
 
-        item(key = "home_quick", contentType = "home-quick") {
+        if (homeRowsReady) item(key = "home_quick", contentType = "home-quick") {
             LazyRow(
                 state = homeRowState("quick"),
                 contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1148,7 +1169,7 @@ fun HomeScreen(
         }
 
         // Live Now: favorite/recent channels with EPG now-playing.
-        if (catalog != null) {
+        if (catalog != null && homeRowsReady) {
             item(key = "home_live_now", contentType = "home-now") {
                 LiveNowRow(
                     vm = vm,
@@ -1162,7 +1183,7 @@ fun HomeScreen(
             }
         }
 
-        if (continueItems.isNotEmpty() && "continue" !in hiddenRows) {
+        if (continueItems.isNotEmpty() && "continue" !in hiddenRows && homeRowsReady) {
             item(key = "continue_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1412,7 +1433,7 @@ fun HomeScreen(
             }
         }
 
-        if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows) {
+        if ((visibleFavorites.isNotEmpty() || groups.isNotEmpty()) && catalog != null && "mylist" !in hiddenRows && homeRowsReady) {
             item(key = "mylist_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) { SectionHeader(L10n.t("My List")) }
@@ -1479,7 +1500,7 @@ fun HomeScreen(
         // catalog against the visit-start baseline, precomputed
         // off-main in publishCatalog. NEW = brand-new title,
         // NEW EP = series whose server stamp moved.
-        if (diffItems.isNotEmpty()) {
+        if (diffItems.isNotEmpty() && homeRowsReady) {
             item(key = "diff_header", contentType = "home-header") {
                 Column {
                     SectionHeader(L10n.t("New since your last visit"))
@@ -1561,7 +1582,7 @@ fun HomeScreen(
             when (rowId) {
                 "recommended" -> {
         // Smart recommendations from watch history (computed above)
-        if (recommendations.isNotEmpty() && "recommended" !in hiddenRows) {
+        if (recommendations.isNotEmpty() && "recommended" !in hiddenRows && homeRowsReady) {
                 item(key = "recommended_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
@@ -1637,7 +1658,7 @@ fun HomeScreen(
                 }
         }
                 // Distinct personalized rows, same exact card/header.
-                personalizedRows.forEach { (rowTitle, rowItems) ->
+                if (homeRowsReady) personalizedRows.forEach { (rowTitle, rowItems) ->
                     if (rowItems.isNotEmpty()) {
                         item(key = "personal_${rowTitle.hashCode()}_header", contentType = "home-header") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1704,7 +1725,7 @@ fun HomeScreen(
                 }
                 "recentAdded" -> {
         // Recently Added + Top Rated (precomputed off-main)
-        if (state.recentlyAdded.isNotEmpty() && "recentAdded" !in hiddenRows) {
+        if (state.recentlyAdded.isNotEmpty() && "recentAdded" !in hiddenRows && homeRowsReady) {
             item(key = "recent_added_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
@@ -1753,7 +1774,7 @@ fun HomeScreen(
         }
                 }
                 "topRated" -> {
-        if (state.topRated.isNotEmpty() && "topRated" !in hiddenRows) {
+        if (state.topRated.isNotEmpty() && "topRated" !in hiddenRows && homeRowsReady) {
             item(key = "top_rated_header", contentType = "home-header") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
@@ -1805,7 +1826,7 @@ fun HomeScreen(
                 "top10" -> {
         // Top 10 today: Featured/trending first, then top rated,
         // ranked 1-10 (hideable/reorderable like other rows).
-        if (top10Items.isNotEmpty() && "top10" !in hiddenRows) {
+        if (top10Items.isNotEmpty() && "top10" !in hiddenRows && homeRowsReady) {
             item(key = "top10_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1868,7 +1889,7 @@ fun HomeScreen(
         // default) so it no longer sits directly under Continue
         // watching repeating the same posters (v1.2.156). It is a
         // discovery row now: hideable/reorderable in Customize Home.
-        if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows) {
+        if (recent.isNotEmpty() && catalog != null && "recent" !in hiddenRows && homeRowsReady) {
             item(key = "recent_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1932,7 +1953,7 @@ fun HomeScreen(
                 }
                 "smart" -> {
         // Smart collections (v1.2.63): auto rows from catalog metadata
-        if ("smart" !in hiddenRows) smartCollections.forEach { collection ->
+        if (homeRowsReady && "smart" !in hiddenRows) smartCollections.forEach { collection ->
             item(key = "smart_header_${collection.title}", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -1987,7 +2008,7 @@ fun HomeScreen(
                 }
                 "spotlight" -> {
         // Category spotlight (rotates daily, precomputed off-main)
-        if (state.spotlightItems.isNotEmpty() && "spotlight" !in hiddenRows) {
+        if (state.spotlightItems.isNotEmpty() && "spotlight" !in hiddenRows && homeRowsReady) {
             item(key = "spotlight_header", contentType = "home-header") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.weight(1f)) {
@@ -2045,7 +2066,7 @@ fun HomeScreen(
 
         // Surprise Me + downloads/storage mini-cards
         if (catalog != null) {
-            item(key = "surprise_downloads", contentType = "home-downloads") {
+            if (homeRowsReady) item(key = "surprise_downloads", contentType = "home-downloads") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

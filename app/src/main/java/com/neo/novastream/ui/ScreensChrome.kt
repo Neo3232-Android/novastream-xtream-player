@@ -1093,6 +1093,22 @@ private val heroDotIdleBrush: Brush = Brush.horizontalGradient(
 object TraceHomePerf {
     fun featuredGhostPageCount(entryFramesElapsed: Int): Int =
         if (entryFramesElapsed >= 2) 1 else 0
+
+    /**
+     * Trace v1.2.408: ghost deferral alone did not cut
+     * Home entry (136ms draw85 + 147ms unknown100) --
+     * header + quick chips + centre Featured + first
+     * row below still recorded in ONE frame on return
+     * from Settings (section switch disposes Home).
+     * Entry spreads: header + Featured first frame,
+     * chips + rows two frames later, only when Home
+     * opens at the top (mid-scroll restore paints
+     * everything immediately, never a blank list).
+     */
+    fun homeEntryRowsReady(
+        entryFramesElapsed: Int,
+        atTop: Boolean,
+    ): Boolean = !atTop || entryFramesElapsed >= 2
 }
 
 @Composable
@@ -1118,10 +1134,13 @@ fun HeroCarousel(
         androidx.compose.runtime.mutableIntStateOf(0)
     }
     LaunchedEffect(Unit) {
-        while (entryFrames < 2) {
+        // Trace v1.2.408: writing entryFrames every frame
+        // recomposed the whole carousel on entry frames
+        // 1-2. Wait two frames silently, flip once.
+        repeat(2) {
             androidx.compose.runtime.withFrameNanos { }
-            entryFrames++
         }
+        entryFrames = 2
     }
     // Infinite Featured loop (Mohammed 2026-12-27): start in
     // the middle of a large virtual pager so ghost neighbours
@@ -1678,11 +1697,13 @@ fun HeroCarousel(
                         borderBrush,
                         RoundedCornerShape(36.dp),
                     )
-                    .drawBehind {
-                        // Draw-phase animated colour: panel
-                        // crossfades without recomposing page.
-                        drawRect(panelBrush())
-                    }
+                    // Trace v1.2.408: no outer panelBrush
+                    // draw here -- the info box below paints
+                    // the identical panel gradient and the
+                    // art covers the top, so this was a
+                    // full-card gradient recorded + rastered
+                    // under opaque content every entry/idle
+                    // glow frame. Visible pixels identical.
                     .drawWithContent {
                         drawContent()
                         val distance = kotlin.math.abs(

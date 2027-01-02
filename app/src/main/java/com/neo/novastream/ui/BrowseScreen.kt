@@ -1153,7 +1153,14 @@ fun BrowseScreen(
             LazyVerticalGrid(
                 state = staggeredState,
                 cacheWindow = LazyLayoutCacheWindow(
-                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                    // Trace v1.2.408: 0.5 ahead precomposed
+                    // half a viewport of offscreen cards
+                    // during every fling frame, competing
+                    // with visible scroll (browse issue+gpu
+                    // 5+5ms avg). 0.25 still precomposes
+                    // the next rows; art prefetch tier is
+                    // separate and unchanged.
+                    aheadFraction = 0.25f, behindFraction = 0.25f,
                 ),
                 columns = GridCells.Fixed(
                     slice.settings.gridColumns.coerceIn(2, 6)
@@ -1233,7 +1240,14 @@ fun BrowseScreen(
             LazyVerticalGrid(
                 state = gridState,
                 cacheWindow = LazyLayoutCacheWindow(
-                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                    // Trace v1.2.408: 0.5 ahead precomposed
+                    // half a viewport of offscreen cards
+                    // during every fling frame, competing
+                    // with visible scroll (browse issue+gpu
+                    // 5+5ms avg). 0.25 still precomposes
+                    // the next rows; art prefetch tier is
+                    // separate and unchanged.
+                    aheadFraction = 0.25f, behindFraction = 0.25f,
                 ),
                 columns = GridCells.Fixed(slice.settings.gridColumns.coerceIn(2, 6)),
                 contentPadding = PaddingValues(
@@ -1296,7 +1310,14 @@ fun BrowseScreen(
             LazyColumn(
                 state = listState,
                 cacheWindow = LazyLayoutCacheWindow(
-                    aheadFraction = 0.5f, behindFraction = 0.25f,
+                    // Trace v1.2.408: 0.5 ahead precomposed
+                    // half a viewport of offscreen cards
+                    // during every fling frame, competing
+                    // with visible scroll (browse issue+gpu
+                    // 5+5ms avg). 0.25 still precomposes
+                    // the next rows; art prefetch tier is
+                    // separate and unchanged.
+                    aheadFraction = 0.25f, behindFraction = 0.25f,
                 ),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 0.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -885,6 +885,29 @@
     "app/build.gradle.kts",
     "tools/wiring-claims.json"
    ]
+  },
+  {
+   "id": "trace408-browse-panel-home-entry-spread",
+   "user_action": "Tap Home from Settings, hard-scroll Home, open Movies/Series browse and fling",
+   "screen_path": "Settings > Home entry > Home rows > Browse grid",
+   "code_entry": "TraceHomePerf.homeEntryRowsReady",
+   "data_source": "Mohammed GT 6 trace v1.2.408: entry 136ms draw85 + 147ms unknown100, browse 306/492 >16ms, issue+gpu 5+5ms avg, poster pending 22",
+   "visible_result": "same design/Animation v2/B vivid glow; Browse panel paints below reserved poster, Home chips+rows join 2 frames after header+Featured, Featured panel painted once",
+   "failure_result": "entry hitch and Browse overdraw/fling precomposition return",
+   "behaviour_test": "trace408BrowsePanelAndHomeEntrySpread",
+   "test_file": "app/src/test/java/com/neo/novastream/HomePerfTest.kt",
+   "test_must_reference": [
+    "TraceHomePerf.homeEntryRowsReady",
+    "cardPanelBelowPoster"
+   ],
+   "files": [
+    "app/src/main/java/com/neo/novastream/ui/HomeScreen.kt",
+    "app/src/main/java/com/neo/novastream/ui/ScreensChrome.kt",
+    "app/src/main/java/com/neo/novastream/ui/BrowseScreen.kt",
+    "ui/src/main/java/com/neo/novastream/ui/ComponentsCards.kt",
+    "app/build.gradle.kts",
+    "tools/wiring-claims.json"
+   ]
   }
  ],
  "bypass_allowlist": [

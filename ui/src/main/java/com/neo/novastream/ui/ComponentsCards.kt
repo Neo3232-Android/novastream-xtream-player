@@ -194,7 +194,16 @@ fun cardPanelBelowPoster(
     hasPanelColors: Boolean,
     isLive: Boolean,
     naturalAspect: Boolean,
-): Boolean = hasPanelColors && !isLive && !naturalAspect
+    // Trace v1.2.408: Browse Movies/Series pass
+    // naturalAspect=true BUT useArtRecord=true, whose
+    // ArtImage reserves the exact 2:3 POSTER_GRID slot --
+    // so the v1.2.408 overdraw fix never applied on
+    // Browse (306/492 frames >16ms) while Home improved.
+    // A reserved-slot card is safe regardless of the
+    // naturalAspect flag.
+    useArtRecord: Boolean = false,
+): Boolean = hasPanelColors && !isLive &&
+    (!naturalAspect || useArtRecord)
 
 /** Gradient start (px) in text-column coordinates that
  *  reproduces the full-card vertical gradient exactly:
@@ -365,6 +374,7 @@ fun ItemGridCard(
         hasPanelColors = panelColors != null,
         isLive = isLive,
         naturalAspect = naturalAspect,
+        useArtRecord = useArtRecord,
     )
     val titleFillBrush = remember(artColors) {
         artColors?.let { Brush.linearGradient(it.titleFill) }
